@@ -15,11 +15,15 @@ __pycache__/
 .mypy_cache/
 
 # 数据：只忽略这三个，不要写 /data/
-#   /data/corpus/  语料真源
-#   /data/eval/    评测集与实验结果
-/data/external/
-/data/index/
-/data/tmp/
+#   /data/corpus/  语料真源（进仓库）
+#   /data/eval/    评测集与实验结果（进仓库）
+# 注意 external 用 "目录/*" 而不是 "目录/"，否则 README 无法白名单
+/data/external/*
+!/data/external/README.md
+/data/index/*
+!/data/index/README.md
+/data/tmp/*
+!/data/tmp/README.md
 *.sqlite
 *.sqlite3
 

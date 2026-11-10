@@ -1,0 +1,11 @@
+# 项目依赖 —— 按阶段增长，不是一次性堆上来
+#
+# S1 文档加载：pypdf（抽 PDF 文本）+ openpyxl（读 450 题 xlsx）
+# S2 切分    ：只用标准库（json / hashlib / re）
+# S3 索引    ：numpy（向量矩阵 + 精确余弦检索）
+#
+# 到生成侧（S5 之后）才会加 langchain-core / langchain-openai / langgraph
+
+numpy>=2.0,<3
+pypdf>=5.0,<8
+openpyxl>=3.1,<4

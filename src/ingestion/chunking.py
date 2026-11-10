@@ -293,7 +293,9 @@ def main() -> int:
 
     header = {
         "_type": "meta",
-        "built_at": datetime.now().isoformat(timespec="seconds"),
+        # 刻意不写 built_at：时间戳会让每次重跑产生不同字节，chunks.jsonl 的
+        # sha256 随之改变，索引就会误判需要重建，而内容其实一字未变。
+        # 构建时间放到 chunks_report.md——报告是给人看的，不需要确定性。
         "n_docs": len(files),
         "n_chunks": len(all_chunks),
         "md_manifest_sha256": sha256_text("".join(md_shas)),
@@ -301,6 +303,7 @@ def main() -> int:
                    "min": MIN_CHARS, "boundary": "section"},
         "chunker_version": "v1",
     }
+    built_at = datetime.now().isoformat(timespec="seconds")
 
     C.CHUNKS.parent.mkdir(parents=True, exist_ok=True)
     with C.CHUNKS.open("w", encoding="utf-8") as fh:
@@ -339,7 +342,8 @@ def main() -> int:
     ]
 
     ok = all(x[1] for x in checks)
-    L = ["# S2 切分报告", "", f"- 输入 md：{len(files)} 个", f"- 产出块：{len(all_chunks)}",
+    L = ["# S2 切分报告", "", f"- 构建时间：{built_at}（仅记录，不写入 chunks.jsonl）",
+         f"- 输入 md：{len(files)} 个", f"- 产出块：{len(all_chunks)}",
          f"- 参数：目标 {TARGET_CHARS} / 上限 {MAX_CHARS} / 短块 {MIN_CHARS} / 边界对齐节", "",
          "## 断言", "", "| 断言 | 结果 | 实测 |", "|---|---|---|"]
     L += [f"| {n} | {'✅' if p else '❌'} | {d} |" for n, p, d in checks]

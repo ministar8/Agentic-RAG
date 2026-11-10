@@ -51,3 +51,33 @@ MIN_DOC_CHARS = 500
 
 # 文档状态三态（实测：现行有效 80 / 已废止 19 / 征求意见稿·从未生效 1）
 STATUS_VALUES = ("现行有效", "已废止", "征求意见稿/从未生效")
+
+# ---------------------------------------------------------------- 向量化常量
+# TEI 容器，模型 /data/bge-m3（pooling=cls，dtype=float16）
+EMBEDDING_URL = "http://localhost:11435"
+EMBEDDING_MODEL = "/data/bge-m3"
+EMBEDDING_DIM = 1024
+
+# TEI 单次请求上限（/info 的 max_client_batch_size）
+EMBED_BATCH_SIZE = 32
+EMBED_TIMEOUT = 60
+EMBED_RETRIES = 2
+
+# query 前缀方案：""（裸查询）/ "instruction"（bge-zh 指令串）/ "short"（"检索："）
+# 由 V3 对照实验确定，写入 index_meta.json
+#
+# 实测结论（450 题，配对 bootstrap 5000 次）：
+#   裸查询 0.7068 → 指令前缀 0.7480，Δ +4.12pp，95% CI [+1.98, +6.36] 显著
+#   五类问题全部正向提升，逻辑推理 +7.3pp 最大，版本更新 +2.0pp 最小
+# 与 bge-m3 官方"无需 query instruction"的说法相反，但本场景 query 高度口语化
+# （中位 33 字），指令前缀带来的收益是可测的。证据见 data/eval/s3_significance.md
+QUERY_PREFIX_MODE = "instruction"
+
+QUERY_PREFIXES = {
+    "": "",
+    "instruction": "为这个句子生成表示以用于检索相关文章：",
+    "short": "检索：",
+}
+
+# 索引加载时的 L2 范数容差
+NORM_TOLERANCE = 1e-5

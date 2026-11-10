@@ -64,13 +64,22 @@ class QdrantUnavailable(RuntimeError):
     """连不上 Qdrant。最常见原因是容器没起。"""
 
 
-def get_client(url: str | None = None, prefer_grpc: bool | None = None) -> QdrantClient:
-    """连接并做一次真实调用（QdrantClient 是惰性连接，不调用不会暴露问题）。
+_CLIENT: QdrantClient | None = None
 
-    默认走 gRPC：实测比 REST 快约 75%（p50 5.05 → 1.27 ms），且长尾消失
-    （p95 24.4 → 1.5 ms）。两者结果语义一致——序列完全相同，分数差 3e-08
-    属 float32 与 JSON 数字的精度差异，不影响任何指标。
+
+def get_client(url: str | None = None, prefer_grpc: bool | None = None) -> QdrantClient:
+    """返回 Qdrant 客户端，**默认复用同一个实例**。
+
+    复用不只是省一次对象构造：每次构造都会重建连接池，且下面的健康检查
+    （`get_collections`）本身就是一次 RPC。实测每次新建多开销约 **30 ms**
+    （31.4 vs 1.6 ms）——比换 gRPC 省下的 3.4 ms 大一个量级。
+
+    传入 `url` 时总是新建（用于连别的实例，如测试）。
     """
+    global _CLIENT
+    if url is None and _CLIENT is not None:
+        return _CLIENT
+
     prefer_grpc = C.QDRANT_PREFER_GRPC if prefer_grpc is None else prefer_grpc
     if url:
         client = QdrantClient(url=url, timeout=C.QDRANT_TIMEOUT)
@@ -94,7 +103,16 @@ def get_client(url: str | None = None, prefer_grpc: bool | None = None) -> Qdran
             f'-v "<项目>/data/index/qdrant:/qdrant/storage" qdrant/qdrant:latest\n'
             f"底层错误：{type(e).__name__}: {e}"
         ) from e
+
+    if url is None:
+        _CLIENT = client
     return client
+
+
+def reset_client() -> None:
+    """丢弃缓存的客户端。测试或多实例切换时用。"""
+    global _CLIENT
+    _CLIENT = None
 
 
 # ------------------------------------------------------------------ 建库

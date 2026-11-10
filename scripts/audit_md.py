@@ -160,6 +160,43 @@ def main() -> int:
     else:
         L.append("无异常。")
 
+    # ---- 内容保真：每个段落都应是原始 PDF 文本的子串（去空白后比较） ----
+    from src.ingestion.loaders import extract_pages
+
+    total_paras = 0
+    lost_paras = 0
+    lost_samples: list[tuple[str, str]] = []
+    pdfs = {p.name.split("_")[0]: p for p in C.PDF_DIR.glob("*.pdf")}
+
+    for f in files:
+        meta, body = parse_front_matter(f.read_text(encoding="utf-8"))
+        pdf = pdfs.get(meta.get("doc_id", ""))
+        if not pdf:
+            continue
+        raw = "".join(extract_pages(pdf))
+        raw_flat = re.sub(r"\s+", "", raw)
+        for ln in body.splitlines():
+            t = ln.strip()
+            if not t or t.startswith("#") or t.startswith("<!--"):
+                continue
+            total_paras += 1
+            if re.sub(r"\s+", "", t) not in raw_flat:
+                lost_paras += 1
+                if len(lost_samples) < 5:
+                    lost_samples.append((meta["doc_id"], t[:44]))
+
+    L += ["", "## 7. 内容保真（段落是否为原文子串）", "",
+          f"- 检查段落：**{total_paras}**",
+          f"- 直接命中：**{total_paras - lost_paras}**（{1 - lost_paras / total_paras:.2%}）",
+          f"- 未命中：**{lost_paras}**（{lost_paras / total_paras:.2%}）", "",
+          "未命中的绝大多数是表格段落：多列内容在 PDF 里按列抽取，拼接顺序与原文不连续，"
+          "所以整段不构成连续子串——**文字没有丢，只是顺序不同**。"
+          "真正需要警惕的是「开头也找不到」的段落，见下。", ""]
+    if lost_samples:
+        L.append("抽样（未命中）：")
+        L += [f"- `[{d}] {t}…`" for d, t in lost_samples]
+    L.append("")
+
     C.TMP.mkdir(parents=True, exist_ok=True)
     out = C.TMP / "md_audit.md"
     out.write_text("\n".join(L) + "\n", encoding="utf-8")

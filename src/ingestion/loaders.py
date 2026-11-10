@@ -128,13 +128,17 @@ def strip_metadata_block(lines: list[PageLine], title: str) -> list[PageLine]:
             continue
 
         if skip_value:
-            skip_value = False
-            if not (
-                stripped.startswith("## ")
+            is_boundary = (
+                not stripped
+                or stripped.startswith("## ")
+                or META_KEY_LINE_RE.match(stripped)
                 or any(m in stripped for m in KEEP_MARKERS)
-                or not stripped
-            ):
+                or len(stripped) > 20
+            )
+            if not is_boundary:
+                # 元数据的值可能折行（如「适用账户/主题」的值占两行），继续跳过
                 continue
+            skip_value = False
 
         if META_INLINE_RE.match(stripped):
             # 摘要行自成一行，不该把下一行当成它的值

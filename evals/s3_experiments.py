@@ -1,11 +1,7 @@
-"""S3 对照实验：query 前缀、向量维度、分数分布。
-
-对应 docs/08-向量化与索引设计.md 第 6 节的 V2 / V3 / V4 / V5 / V7。
-
-三组实验共享同一份索引——**索引只建一次，passage 侧完全不动**，唯一的变量分别是
-query 前缀、向量截断维度、以及被观测的分数。这样对照才干净。
+"""对照实验：query 前缀、向量维度截断、分数分布、组内去重。
 
 用法：python -m evals.s3_experiments
+产出：data/eval/s3_experiments.md / .json
 """
 
 from __future__ import annotations

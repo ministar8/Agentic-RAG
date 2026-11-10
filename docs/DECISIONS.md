@@ -54,6 +54,7 @@
 | R11 | **本机服务（TEI / Qdrant）请求必须绕过代理**，否则 `urllib` / `httpx` 会把 localhost 也转发出去（httpx 用 NO_PROXY，urllib 用空 ProxyHandler） |
 | R12 | **检索一致性按分数序列比对，不按 chunk_id 顺序。** 语料近重复导致大量并列分，top-k 顺序由 tie-break 决定，跨实现必然不同 |
 | R13 | **报告指标必须说明 tie-break 规则与后端**（numpy / Qdrant exact / HNSW），否则复现不出来（实测差异约 0.3pp） |
+| R14 | **docstring 只写"做什么 / 怎么用 / 什么契约"，不写设计论证。** 模块级一句话职责 + 用法 + 前置产出；函数级行为 + 参数返回。设计理由、实测数字、编号化的"三条核心决定"一律归 `docs/`。**行内注释仍可解释"为什么"**——那是它该在的位置 |
 
 ## 三、尚未决定
 

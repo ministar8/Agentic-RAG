@@ -1,13 +1,8 @@
-"""把 chunks.jsonl + vectors.npy 灌入 Qdrant，并跑 Q1/Q4/Q5/Q6 断言。
+"""把 chunks.jsonl + vectors.npy 灌入 Qdrant 并校验集合。
 
 用法：python -m src.ingestion.qdrant_indexer
-
-前置：Qdrant 容器在跑
-    docker run -d --name qdrant -p 6333:6333 \
-      -v "<项目>/data/index/qdrant:/qdrant/storage" qdrant/qdrant:latest
-
-一致性断言 Q2/Q3（exact 模式与 numpy 逐题对齐）需要 450 题评测，
-放在 evals/qdrant_consistency.py，不在这里做。
+前置：Qdrant 容器在跑（端口见 src/core/config.py）
+产出：data/index/qdrant_meta.json、data/index/qdrant_report.md
 """
 
 from __future__ import annotations

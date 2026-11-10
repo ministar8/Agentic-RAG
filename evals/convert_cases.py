@@ -1,11 +1,7 @@
-"""把 xlsx 评测案例转成 bench_450.jsonl（评测唯一真源）。
-
-为什么要转，而不是每次读 xlsx：
-  1. xlsx 在 L1（不进仓库），评测不该依赖外部文件；
-  2. 「应命中文档」是多行字符串，解析逻辑必须固定下来，转一次比每次解析可靠；
-  3. jsonl 可 diff，改了哪题一眼看得出。
+"""把 xlsx 评测案例转成 data/eval/bench_450.jsonl。
 
 用法：python -m evals.convert_cases
+前置：data/external/bank-rag-benchmark/ 下的 xlsx
 """
 
 from __future__ import annotations

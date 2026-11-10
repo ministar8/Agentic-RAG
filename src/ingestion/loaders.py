@@ -1,12 +1,9 @@
-"""S1 数据加载：100 份制度 PDF → 100 个 Markdown（front matter + `##` 节标题）。
+"""把制度 PDF 转成 Markdown（front matter + `##` 节标题）。
 
-设计见 docs/06-数据加载设计.md。三条硬规定：
-  1. 必填字段抽不到就报错停跑，不填默认值
-  2. 页码行按正则删，固定页眉按跨页频率删（顺序不能反）
-  3. 每份文档留一份 clean_diff，供人工核验清洗是否误删正文
+用法：python -m src.ingestion.loaders
 
-用法：
-    python -m src.ingestion.loaders
+元数据抽取失败会直接抛错中止，不填默认值——调用方需按失败退出处理。
+产出：documents/*.md、source_manifest.jsonl、load_report.md、tmp/clean_diff/。
 """
 
 from __future__ import annotations
@@ -69,10 +66,9 @@ DOC_ID_LINE_RE = re.compile(r"^A\d{2,3}$")
 
 
 def strip_noise(pages: list[str]) -> tuple[list[str], list[tuple[str, str]]]:
-    """删除页码、页眉横幅与独立 doc_id 行，返回（清洗后页面, [(被删的行, 依据)]）。
+    """删除页码、页眉横幅与独立 doc_id 行。
 
-    只用固定模式，不用跨页频率：实测这批 PDF 的噪声全是模板化的四行页眉，
-    而频率规则在单页文档上会把 1/1 当成 100%，从而删光整页正文。
+    返回（清洗后页面, [(被删的行, 判定依据)]）。只用固定模式匹配，不用跨页频率。
     """
     removed: list[tuple[str, str]] = []
     cleaned: list[str] = []
@@ -156,10 +152,8 @@ def strip_metadata_block(lines: list[PageLine], title: str) -> list[PageLine]:
 def merge_wrapped_lines(lines: list[PageLine]) -> list[PageLine]:
     """合并 PDF 硬换行。
 
-    PDF 按固定宽度断行，句子常从中间被切开。规则：普通行累积到 ≥120 字且以句末
-    标点结尾时成段；项目符号行另起；连续 ≥4 行且行长中位 <15 判为表格，逐行保留。
-
-    段落可跨页续接——跨页断句是残留断行的主因，页码靠段落起始页记录，不插在句中。
+    普通行按句末标点成段，列表行另起，行长中位过短的连续块视为表格。
+    段落允许跨页续接，页码记在段落起始处。
     """
     out: list[PageLine] = []
     buf: list[str] = []

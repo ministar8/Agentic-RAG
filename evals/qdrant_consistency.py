@@ -1,13 +1,7 @@
-"""Qdrant 一致性校验 + exact/ANN 对照实验。
-
-回答四个问题（对应 docs/09 第 9 节）：
-
-- Q2/Q3  换成 Qdrant 后，检索结果与 numpy 是否一致（换后端没换语义）
-- Q7     ANN 近似损失了多少 doc_recall
-- Q8     ANN 是否真的更快（491 点的规模下，很可能更慢）
-- Q9     版本状态过滤对「版本更新」类问题的影响
+"""校验 Qdrant 与 numpy 的检索一致性，并做 exact/ANN 与版本过滤对照。
 
 用法：python -m evals.qdrant_consistency
+产出：data/eval/qdrant_consistency.md / .json
 """
 
 from __future__ import annotations

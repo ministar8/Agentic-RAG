@@ -1,12 +1,7 @@
-"""S3 索引构建：chunks.jsonl → vectors.npy + index_meta.json。
+"""把块文本编码为向量矩阵并落盘（vectors.npy + index_meta.json）。
 
-设计依据见 docs/08-向量化与索引设计.md。三条核心决定：
-
-1. **余弦相似度**，服务端已 L2 归一化（实测范数 1.000000），客户端再做一次幂等归一化。
-2. **float32 全维 1024**，不做截断降维——省下的资源为零，引入的召回损失无法归因。
-3. **用 chunks 指纹做失效判定**，不用时间戳——重跑一次时间就变，但内容可能没变。
-
-行序与 chunks.jsonl 严格一致，这是向量与块的唯一关联方式，不额外存 id 数组。
+用法：python -m src.ingestion.indexer
+前置：data/corpus/bank/chunks.jsonl（S2 产物）
 """
 
 from __future__ import annotations
@@ -43,17 +38,7 @@ def load_chunks() -> tuple[dict, list[dict]]:
 
 
 def self_retrieval_check(vectors: np.ndarray, chunks: list[dict], k: int = 20) -> dict:
-    """自检索正确性检查。
-
-    不能简单要求「top-1 必须是自己」——实测发现这不成立，原因是语料本身有近重复：
-    `D03` 有 20 块、`D14` 有 17 块文本几乎逐字相同，同组的余弦是 0.999999~1.000000，
-    谁排第一完全由浮点噪声决定（实测 A16#003 与 A14#003 得分差恰好为 0）。
-
-    所以正确的判据有两条，都指向"向量与块的对应关系没坏"：
-
-    - **自得分必须是满分**：归一化后自己和自己点积恒为 1.0，低于 1 说明归一化坏了。
-    - **top-1 必须与自己同组**（或就是自己）：如果排到无关块上，说明行序错位。
-    """
+    """自检索检查：自得分应为满分，top-1 应落在同一重复组内。"""
     idx = np.linspace(0, len(chunks) - 1, k).astype(int)
     perfect = 0
     same_group = 0
@@ -84,12 +69,7 @@ def self_retrieval_check(vectors: np.ndarray, chunks: list[dict], k: int = 20) -
 
 
 def duplicate_impact(vectors: np.ndarray, chunks: list[dict], topk: int = 5) -> dict:
-    """量化近重复对 top-k 的挤占程度。
-
-    S2 测得 63% 的块有 ≥90% 重叠的伙伴，这个函数回答一个更要紧的问题：
-    **一次检索的 top-5 里，实际有几个不同的信息？** 如果全是同一重复组的副本，
-    那么 doc_recall@5 就注定上不去——这不是检索算法的问题，是排序层没去重。
-    """
+    """统计样本块做 top-k 检索时，名额被自身重复组占用的比例。"""
     probe_idx = np.linspace(0, len(chunks) - 1, 20).astype(int)
     occupied: list[int] = []
     for i in probe_idx:

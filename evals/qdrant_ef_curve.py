@@ -1,11 +1,7 @@
-"""HNSW `ef` 曲线：证明近似检索真的在生效，并给出召回-延迟关系。
-
-为什么需要这个脚本：
-    `indexed_vectors_count = 491` 只能说明索引建了，不能证明查询走的是图。
-    扫 `hnsw_ef` 才是硬证据——如果 Qdrant 退化成全扫描，ef 不会产生任何影响，
-    曲线会是平的。单调上升的曲线才能证明索引参与。
+"""扫 hnsw_ef 得到召回-延迟曲线，验证近似检索确实走了 HNSW 图。
 
 用法：python -m evals.qdrant_ef_curve
+产出：data/eval/qdrant_ef_curve.md / .json
 """
 
 from __future__ import annotations

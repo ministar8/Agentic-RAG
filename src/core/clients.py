@@ -1,12 +1,6 @@
 """Embedding 客户端：调本机 TEI 容器，返回 L2 归一化的 float32 矩阵。
 
-设计要点（详见 docs/08-向量化与索引设计.md 第 2 节）：
-
-- **归一化做两遍**：服务端已归一化（实测范数 1.000000），客户端再做一次是幂等
-  的，目的是防"将来换了模型或服务端配置却没归一化"这类静默错误。
-- **失败必须抛，不许填零向量**：零向量永远检索不到，而指标上只表现为"召回率
-  低一点"，查不出来。
-- 只用标准库 urllib，不引入 requests——这个项目不需要它。
+编码失败抛 EmbeddingError，不会返回零向量。
 """
 
 from __future__ import annotations
@@ -112,10 +106,7 @@ def embed_query(query: str, mode: str = C.QUERY_PREFIX_MODE) -> np.ndarray:
 
 
 def served_norm_probe(n: int = 3) -> float:
-    """实测服务端返回向量的范数，用于写进 index_meta.json。
-
-    这个值不是"我们做了什么"，而是"服务端当时是什么状态"。两个都要记。
-    """
+    """探测服务端返回向量的 L2 范数。"""
     probes = ["范数探针：制度类知识库检索。"] * n
     vecs = np.asarray(_post(probes, C.EMBED_TIMEOUT), dtype=np.float32)
     return float(np.linalg.norm(vecs, axis=1).mean())

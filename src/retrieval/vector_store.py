@@ -1,13 +1,8 @@
-"""Qdrant 向量库封装：建集合、灌入、检索、过滤。
+"""Qdrant 向量库封装：连接、建集合、灌入、检索、过滤。
 
-设计依据 docs/09-Qdrant向量库设计.md。三条要点：
-
-1. **点 ID 用 uint64 序号**，与 chunks.jsonl 行序（去掉 meta）一一对应，
-   便于和 vectors.npy 做逐题一致性校验。业务标识 `chunk_id` 放在 payload 里。
-2. **text 也存 payload**，避免「Qdrant 返回 id → 回查 chunks.jsonl」的双源结构。
-   两处存同一份正文就有漂移可能，只在一处存则不可能。
-3. **exact 参数是一等公民**：`exact=True` 强制暴力扫描，与 numpy 结果一致，
-   用于评测基准；`exact=False` 走 HNSW，是产品路径。两者之差即 ANN 召回损失。
+调用约定：
+- 点 ID 等于 chunks.jsonl 的行序（去掉 meta），业务标识见 payload.chunk_id；
+- 检索必须显式指定 exact（评测 True / 产品 False），不设默认值。
 """
 
 from __future__ import annotations
@@ -68,14 +63,7 @@ _CLIENT: QdrantClient | None = None
 
 
 def get_client(url: str | None = None, prefer_grpc: bool | None = None) -> QdrantClient:
-    """返回 Qdrant 客户端，**默认复用同一个实例**。
-
-    复用不只是省一次对象构造：每次构造都会重建连接池，且下面的健康检查
-    （`get_collections`）本身就是一次 RPC。实测每次新建多开销约 **30 ms**
-    （31.4 vs 1.6 ms）——比换 gRPC 省下的 3.4 ms 大一个量级。
-
-    传入 `url` 时总是新建（用于连别的实例，如测试）。
-    """
+    """返回 Qdrant 客户端（默认复用同一实例；传 url 时新建）。"""
     global _CLIENT
     if url is None and _CLIENT is not None:
         return _CLIENT
@@ -122,10 +110,7 @@ def rebuild_collection(
     vectors: np.ndarray,
     batch_size: int = 64,
 ) -> dict:
-    """全量重建：drop → create → 建 payload 索引 → 分批 upsert。
-
-    幂等：重复执行结果一致。491 块重建只需数秒，不做增量。
-    """
+    """全量重建集合：drop → create → 建 payload 索引 → 分批 upsert。幂等。"""
     if vectors.shape[0] != len(chunks):
         raise RuntimeError(f"向量数 {vectors.shape[0]} 与块数 {len(chunks)} 不符")
 
@@ -193,12 +178,7 @@ def rebuild_collection(
 
 # ------------------------------------------------------------------ 检索
 def wait_for_index(client: QdrantClient, expected: int, timeout: int = 90) -> tuple[bool, int]:
-    """等优化器把 HNSW 索引建好。
-
-    `create_collection` 里设 `indexing_threshold` 只是"允许建"，真正建索引是后台
-    optimizer 异步做的。不等它，`indexed_vectors_count` 会是 0——此时标称的 ANN
-    查询仍然走全扫描，exact/ANN 对照会得到"完全一致"的假结论。
-    """
+    """等后台优化器建好 HNSW 索引，返回（是否成功, 已索引点数）。"""
     deadline = time.time() + timeout
     n = 0
     while time.time() < deadline:
@@ -228,19 +208,9 @@ def search(
     query_filter: models.Filter | None = None,
     hnsw_ef: int = 128,
 ) -> list[dict]:
-    """检索，返回按分数降序的 dict 列表。
+    """检索，返回按分数降序的结果。
 
-    `exact` 刻意**不给默认值**，强制调用方每次声明。原因是两种误用的代价不对称：
-
-    - 评测忘了传 `exact=True` → 指标混入 ANN 误差（0–0.4pp），而且**看不出来**，
-      因为 ANN 的结果本身完全正常，不会报错；
-    - 产品忘了传 `exact=False` → 只是少了 0.0X ms，无实质损失。
-
-    所以不给默认值。两条路径的约定：
-
-    - **评测 / 实验**：`exact=True`，全扫描，与 numpy 逐题可比、可归因
-    - **产品 / 演示**：`exact=False`，走 HNSW。ef=128 时指标与 exact 持平
-      （实测差异 0–0.4pp，在噪声内），而语料扩大后会自动受益
+    exact 必填：True 走全扫描（评测用），False 走 HNSW（产品用）。
     """
     result = client.query_points(
         collection_name=COLLECTION,
@@ -275,10 +245,7 @@ def write_meta(chunks_sha: str, vectors_sha: str, count: int, dim: int) -> None:
 
 
 def check_fresh() -> tuple[bool, str]:
-    """比对 chunks.jsonl 的指纹，判断当前 collection 是否还能用。
-
-    不用时间戳判断——重跑一次时间就变，但内容可能没变（S2 已经踩过这个坑）。
-    """
+    """判断当前集合是否与 chunks.jsonl 匹配，返回（是否可用, 原因）。"""
     if not C.QDRANT_META.exists():
         return False, "缺少 qdrant_meta.json，需要重建"
     meta = json.loads(C.QDRANT_META.read_text(encoding="utf-8"))

@@ -1,13 +1,8 @@
-"""S2 切分：100 个 Markdown → chunks.jsonl（约 490 块）。
+"""按节边界切分 Markdown，产出 chunks.jsonl 与切分报告。
 
-设计见 docs/05-切分与索引设计.md。四条硬规则：
-  1. 块边界只落在节边界（`## ` 行）上，除非单节明显超过上限
-  2. 目标 400 字，上限 600 字（单节自身略超时不再硬切，容忍到 630）
-  3. 块文本 = md 正文的连续行区间切片，一切合并都靠重切而非字符串拼接
-  4. 块首保留节标题
-
-用法：
-    python -m src.ingestion.chunking
+用法：python -m src.ingestion.chunking
+前置：data/corpus/bank/documents/*.md（S1 产物）
+块大小参数见本文件顶部常量。
 """
 
 from __future__ import annotations
@@ -200,11 +195,7 @@ TEMPLATE_DOCS = 5    # 同组跨越 ≥ 此数量的文档，判为模板段
 
 
 def mark_duplicates(chunks: list[dict]) -> dict:
-    """跨文档近重复检测：给块打 dup_group 与 is_template。
-
-    语料模板化严重（实测 63% 的块有 ≥90% 重叠的伙伴），不标注的话检索 top-k
-    会被同一模板段占满，doc_recall 会虚低。
-    """
+    """跨文档近重复检测，给块打 dup_group 与 is_template。"""
     texts = [re.sub(r"\s+", "", c["text"]) for c in chunks]
     index: dict[str, list[int]] = {}
     for i, t in enumerate(texts):

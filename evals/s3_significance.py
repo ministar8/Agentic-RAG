@@ -1,9 +1,7 @@
-"""对 S3 的关键结论做显著性检验。
+"""对 query 前缀的增益做配对 bootstrap 显著性检验。
 
-要回答的问题只有一个：**B（指令前缀）比 A（裸查询）高 4.2 个百分点，是真的还是噪声？**
-
-方法：配对 bootstrap。同一批 450 题、同一份索引，只有 query 编码方式不同，所以按题配对，
-对"每题 recall 的差"做有放回重采样，看 95% 置信区间是否跨 0。
+用法：python -m evals.s3_significance
+产出：data/eval/s3_significance.md
 """
 
 from __future__ import annotations

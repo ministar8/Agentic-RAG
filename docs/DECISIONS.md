@@ -39,6 +39,7 @@
 | **D28** | **embedder 归 `core/`** | 离线灌库用 `embed_texts`、在线检索用 `embed_query`，同一个模型客户端。放 `ingestion/` 会让在线链反向依赖离线链。同时把 `check_fresh()` 从 `vector_store.py` 移回 `ingestion/indexer.py`（判断索引要不要重建本就是离线职责），并切断 `vector_store` 对 `ingestion/chunks.sha256_of` 的依赖 | 11-10 | 02 / README |
 | **D29** | **indexer 只做编排** | 13 项断言按被测对象拆到 `ingestion/checks.py`；`indexer.py` 从 229 行降到 138 行，不含任何断言定义。读取入口补数据契约校验，实测 6 类损坏（ID 重复 / 缺字段 / char_len 不符 / text 空 / 块数不符 / 类型错）全部在读取时拦截 | 11-10 | 02 / 08 |
 | **D30** | **config 只放跨模块共用的路径与参数** | 阶段专用常量（`EXPECTED_DOCS` / `MIN_DOC_CHARS` / `STATUS_VALUES`）移回 `loaders.py` 就地定义；删除 4 个死常量（`QDRANT_URL` / `RECALL_K` / `HEADER_PAGE_RATIO` / `HEADER_MAX_LEN`，后者注释还与已改的固定模式匹配实现矛盾）；HNSW 阈值与前缀的实验结论注释精简为指向 docs（R14） | 11-11 | 02 / 08 / 09 |
+| **D31** | **领域关系索引：已设计、未实现** | `docs/10` 定义从文档头部「使用提示」抽取 `doc→doc` 边（实测 57/100 份、60 条去重边）。**不引入 LlamaIndex**，不建树/图索引框架；只做检索后的条件化加权，不做硬过滤（D25）。触发条件是分层归因显示失败集中在跨文档多跳；当前无代码、无产物 | 11-11 | 10 |
 ## 二、操作规则（已定，必须遵守）
 
 | # | 规则 |
@@ -61,6 +62,7 @@
 | **R16** | **在线链与离线链并列，都只依赖 `core/`，彼此不互相依赖。** `retrieval/` `tools/` `workflow/` `service/` 禁止 import `ingestion/`；共用能力（config、embedder）放 `core/`。理由：在线服务要能单独部署，不该把 PDF 解析库带进镜像。**用 `python scripts/check_deps.py` 做静态护栏**（造一个反向 import 会退出码 1） |
 | **R17** | **校验按「谁的属性」归位，不堆在编排脚本里。** 数据契约（字段 / `chunk_id` 唯一 / `char_len` 自洽 / `n_chunks` 匹配）在 `chunks.load_chunks()` **读取时 fail-fast**，所有消费方自动受保护；切分质量（md 子串 / 长度分布 / 跨文档）留在 `chunking` 生成时；编码与集合断言分放 `checks.vector_checks()` / `checks.collection_checks()`；`indexer` 只做编排。**两层不重复**：契约不读外部文件（毫秒级），质量断言要读 md |
 | **R18** | **指标聚合只有一份实现。** `evals/metrics.py` 同时提供 `score_case`（单题）与 `aggregate` / `aggregate_cases`（汇总 + 分类型），所有评测脚本共用。理由：此前两份聚合的 `by_type` 口径不同（一处只给 recall、一处给三项），同一指标在不同报告里算法不一致是论文数字风险 |
+| **R19** | **「已设计」与「已实现」必须显式区分。** 设计稿写明状态、触发条件与验收口径；触发前不写实现代码、不产出数据文件。理由：先堆手段再找理由会破坏单一变量原则，也会让论文里出现无法归因的模块 |
 ## 三、尚未决定
 
 | # | 待定项 | 选项 | 我的建议 | 何时必须定 |
@@ -71,6 +73,7 @@
 | U04 | 长期记忆是否真做 | 只短期 / 短期+长期 | 先只做短期（checkpointer） | 写 `memory/` 之前 |
 | U05 | 模板段降权系数 | 0.9 / 0.8 / 按占比动态 | 待排序阶段用实验定 | 排序阶段 |
 | U06 | 版本过滤的触发条件 | 关键词规则 / 时间解析 / 分类器 | 先用关键词（「当时」「去年」「X月X日」）规则起步 | 过滤设计前 |
+| U07 | 领域关系索引是否实现 | 实现 / 不实现 / 仅写作未来工作 | 依分层归因结果定：失败集中在 `RECALL_MISS` 且多跳题为主才实现；无增益则写进第 6 章局限 | 分层归因跑完之后 |
 
 ---
 

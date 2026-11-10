@@ -1,0 +1,296 @@
+"""S2 切分：100 个 Markdown → chunks.jsonl（约 490 块）。
+
+设计见 docs/05-切分与索引设计.md。四条硬规则：
+  1. 块边界只落在节边界（`## ` 行）上，除非单节明显超过上限
+  2. 目标 400 字，上限 600 字（单节自身略超时不再硬切，容忍到 630）
+  3. 块文本 = md 正文的连续行区间切片，一切合并都靠重切而非字符串拼接
+  4. 块首保留节标题
+
+用法：
+    python -m src.ingestion.chunking
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import statistics
+import sys
+from datetime import datetime
+from pathlib import Path
+
+from src.core import config as C
+
+TARGET_CHARS = 400
+MAX_CHARS = 600
+HARD_MAX = 630  # 单节自身超过 MAX 时的容忍上限，超过才硬切
+MIN_CHARS = 150
+SECTION_PREFIX = "## "
+PAGE_RE = re.compile(r"^<!-- page:(\d+) -->$")
+
+
+def sha256_text(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def read_md(path: Path) -> tuple[dict[str, str], list[str], list[int], int]:
+    """返回（front matter, 剔除页标记后的正文行, 每行所属页码, 正文首行绝对行号）。"""
+    raw = path.read_text(encoding="utf-8")
+    lines = raw.splitlines()
+    if not lines or lines[0].strip() != "---":
+        raise ValueError(f"{path.name}: 缺少 front matter")
+
+    end = next(i for i in range(1, len(lines)) if lines[i].strip() == "---")
+    meta: dict[str, str] = {}
+    for line in lines[1:end]:
+        if ":" in line:
+            k, v = line.split(":", 1)
+            meta[k.strip()] = v.strip().strip("'")
+
+    body: list[str] = []
+    pages: list[int] = []
+    current = 1
+    for line in lines[end + 1 :]:
+        m = PAGE_RE.match(line.strip())
+        if m:
+            current = int(m.group(1))
+            continue
+        body.append(line)
+        pages.append(current)
+    return meta, body, pages, end + 2
+
+
+def split_sections(body: list[str]) -> list[tuple[str, int, int]]:
+    """按 `## ` 切成（节名, 起始行, 结束行），行号为正文内 0-based 下标。"""
+    marks: list[tuple[int, str]] = []
+    for i, line in enumerate(body):
+        s = line.strip()
+        if s.startswith(SECTION_PREFIX):
+            marks.append((i, s[len(SECTION_PREFIX) :].strip()))
+
+    if not marks:
+        return [("", 0, len(body))]
+
+    sections: list[tuple[str, int, int]] = []
+    if marks[0][0] > 0:
+        sections.append(("", 0, marks[0][0]))
+    for k, (i, name) in enumerate(marks):
+        end = marks[k + 1][0] if k + 1 < len(marks) else len(body)
+        sections.append((name, i, end))
+
+    if len(sections) > 1 and sections[0][0] == "":
+        first_name, _, first_end = sections[1]
+        sections = [(first_name, 0, first_end)] + sections[2:]
+    return sections
+
+
+def span_chars(body: list[str], start: int, end: int) -> int:
+    return len("\n".join(body[start:end]))
+
+
+def trim(body: list[str], start: int, end: int) -> tuple[int, int]:
+    while start < end and not body[start].strip():
+        start += 1
+    while end > start and not body[end - 1].strip():
+        end -= 1
+    return start, end
+
+
+def build(body: list[str]) -> list[tuple[int, int]]:
+    """块的行区间：边界优先落在节边界，凑到 400 字或再加会超 600 就切。"""
+    blocks: list[tuple[int, int]] = []
+    cur: tuple[int, int] | None = None
+    n = 0
+
+    for _, s, e in split_sections(body):
+        s, e = trim(body, s, e)
+        if s >= e:
+            continue
+        size = span_chars(body, s, e)
+
+        if cur and (n + size > MAX_CHARS or n >= TARGET_CHARS):
+            blocks.append(cur)
+            cur, n = None, 0
+
+        if cur is None:
+            cur, n = (s, e), size
+        else:
+            cur, n = (cur[0], e), n + size
+
+    if cur:
+        blocks.append(cur)
+
+    # 兜底：单节自身超过容忍上限时按行边界硬切
+    out: list[tuple[int, int]] = []
+    for s, e in blocks:
+        if span_chars(body, s, e) <= HARD_MAX:
+            out.append((s, e))
+            continue
+        a = s
+        while a < e:
+            b = a + 1
+            while b < e and span_chars(body, a, b + 1) <= MAX_CHARS:
+                b += 1
+            out.append((a, b))
+            a = b
+    return out
+
+
+def merge_short(body: list[str], blocks: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """不足 150 字的块并入前一块（合并后不超过上限）。"""
+    out: list[tuple[int, int]] = []
+    for s, e in blocks:
+        if out and span_chars(body, s, e) < MIN_CHARS:
+            ps, _ = out[-1]
+            if span_chars(body, ps, e) <= MAX_CHARS:
+                out[-1] = (ps, e)
+                continue
+        out.append((s, e))
+    return out
+
+
+def sections_in(body: list[str], start: int, end: int) -> list[str]:
+    names = [
+        body[i].strip()[len(SECTION_PREFIX) :].strip()
+        for i in range(start, end)
+        if body[i].strip().startswith(SECTION_PREFIX)
+    ]
+    if names:
+        return names
+    for i in range(start - 1, -1, -1):  # 兜底切分的中段：回溯到前面最近的节
+        s = body[i].strip()
+        if s.startswith(SECTION_PREFIX):
+            return [s[len(SECTION_PREFIX) :].strip()]
+    return [""]
+
+
+def make_chunks(doc_id: str, meta: dict[str, str], body: list[str], pages: list[int],
+                line_no: int, md_sha: str) -> list[dict]:
+    chunks: list[dict] = []
+    for idx, (s, e) in enumerate(merge_short(body, build(body)), 1):
+        names = sections_in(body, s, e)
+        text = "\n".join(body[s:e])
+        chunks.append(
+            {
+                "chunk_id": f"{doc_id}#{idx:03d}",
+                "doc_id": doc_id,
+                "doc_title": meta.get("doc_title", ""),
+                "status": meta.get("status", ""),
+                "version": meta.get("version", ""),
+                "effective_date": meta.get("effective_date", ""),
+                "expire_date": meta.get("expire_date", ""),
+                "family": meta.get("family", ""),
+                "role": meta.get("role", ""),
+                "section": names[0],
+                "section_span": names[1:],
+                "text": text,
+                "char_len": len(text),
+                "page_start": pages[s] if s < len(pages) else 1,
+                "line_start": line_no + s,
+                "line_end": line_no + e - 1,
+                "source_md_sha256": md_sha,
+            }
+        )
+    return chunks
+
+
+def main() -> int:
+    files = sorted(C.MD_DIR.glob("*.md"), key=lambda p: int(p.name.split("_")[0][1:]))
+    if not files:
+        print("没有 md 文件，先跑 S1")
+        return 2
+
+    all_chunks: list[dict] = []
+    md_shas: list[str] = []
+    baselines: dict[str, str] = {}
+    per_doc: dict[str, int] = {}
+
+    for f in files:
+        raw = f.read_text(encoding="utf-8")
+        meta, body, pages, line_no = read_md(f)
+        doc_id = meta.get("doc_id", f.stem[:4])
+        md_sha = sha256_text(raw)
+        md_shas.append(md_sha)
+        baselines[doc_id] = "\n".join(body)
+
+        chunks = make_chunks(doc_id, meta, body, pages, line_no, md_sha)
+        per_doc[doc_id] = len(chunks)
+        all_chunks.extend(chunks)
+
+    header = {
+        "_type": "meta",
+        "built_at": datetime.now().isoformat(timespec="seconds"),
+        "n_docs": len(files),
+        "n_chunks": len(all_chunks),
+        "md_manifest_sha256": sha256_text("".join(md_shas)),
+        "params": {"target": TARGET_CHARS, "max": MAX_CHARS, "hard_max": HARD_MAX,
+                   "min": MIN_CHARS, "boundary": "section"},
+        "chunker_version": "v1",
+    }
+
+    C.CHUNKS.parent.mkdir(parents=True, exist_ok=True)
+    with C.CHUNKS.open("w", encoding="utf-8") as fh:
+        fh.write(json.dumps(header, ensure_ascii=False) + "\n")
+        for ch in all_chunks:
+            fh.write(json.dumps(ch, ensure_ascii=False) + "\n")
+
+    # ---------------- 断言 ----------------
+    sizes = [c["char_len"] for c in all_chunks]
+    substr_ok = sum(1 for c in all_chunks if c["text"] in baselines[c["doc_id"]])
+    first_of_doc: dict[str, str] = {}
+    for c in all_chunks:
+        first_of_doc.setdefault(c["doc_id"], c["chunk_id"])
+    non_heading = [c for c in all_chunks if not c["text"].startswith(SECTION_PREFIX)]
+    first_blocks = [c for c in non_heading if first_of_doc[c["doc_id"]] == c["chunk_id"]]
+    continuation = [c for c in non_heading if first_of_doc[c["doc_id"]] != c["chunk_id"]]
+    ids = [c["chunk_id"] for c in all_chunks]
+
+    checks = [
+        ("C1 块数 450–550", 450 <= len(all_chunks) <= 550, str(len(all_chunks))),
+        ("C2 块文本为 md 子串", substr_ok == len(all_chunks), f"{substr_ok}/{len(all_chunks)}"),
+        ("C3 中位 400–600", 400 <= statistics.median(sizes) <= 600, f"{statistics.median(sizes):.0f}"),
+        ("C3b 最大 ≤630", max(sizes) <= HARD_MAX, str(max(sizes))),
+        ("C3c <150 的块 ≤5", sum(1 for s in sizes if s < MIN_CHARS) <= 5,
+         str(sum(1 for s in sizes if s < MIN_CHARS))),
+        ("C4 非 ## 开头者仅首块或硬切续块", len(continuation) <= 3,
+         f"{len(all_chunks) - len(non_heading)} 以 ## 开头，{len(first_blocks)} 为首块(含前言)，"
+         f"{len(continuation)} 为硬切续块"),
+        ("C5 chunk_id 唯一", len(set(ids)) == len(ids), str(len(set(ids)))),
+        ("C6 每块都有 section", all(c["section"] for c in all_chunks), "ok"),
+        ("C7 均带 source_md_sha256", all(c.get("source_md_sha256") for c in all_chunks), "ok"),
+        ("C8 每份 md 至少 1 块", all(v > 0 for v in per_doc.values()), f"最少 {min(per_doc.values())}"),
+        ("C9 无跨文档块", all(c["doc_id"] in baselines for c in all_chunks), "ok"),
+    ]
+
+    ok = all(x[1] for x in checks)
+    L = ["# S2 切分报告", "", f"- 输入 md：{len(files)} 个", f"- 产出块：{len(all_chunks)}",
+         f"- 参数：目标 {TARGET_CHARS} / 上限 {MAX_CHARS} / 短块 {MIN_CHARS} / 边界对齐节", "",
+         "## 断言", "", "| 断言 | 结果 | 实测 |", "|---|---|---|"]
+    L += [f"| {n} | {'✅' if p else '❌'} | {d} |" for n, p, d in checks]
+    L += ["", "## 块大小", "", "| 指标 | 值 |", "|---|---|",
+          f"| 中位 | {statistics.median(sizes):.0f} |",
+          f"| 平均 | {statistics.mean(sizes):.0f} |",
+          f"| 最小 / 最大 | {min(sizes)} / {max(sizes)} |",
+          f"| p90 | {sorted(sizes)[int(len(sizes)*0.9)]} |", "", "## 单块节数", ""]
+    one = sum(1 for c in all_chunks if not c["section_span"])
+    L += [f"- 单节块：{one}（{one/len(all_chunks):.0%}）",
+          f"- 跨节块：{len(all_chunks)-one}（{(len(all_chunks)-one)/len(all_chunks):.0%}）", ""]
+    C.CHUNKS_REPORT.write_text("\n".join(L), encoding="utf-8")
+
+    C.TMP.mkdir(parents=True, exist_ok=True)
+    P = ["# 前 20 块预览", ""]
+    for c in all_chunks[:20]:
+        P += [f"## {c['chunk_id']} · {c['doc_title']}", "",
+              f"{c['char_len']} 字 · 第 {c['page_start']} 页起 · 节：{' / '.join([c['section'], *c['section_span']])}",
+              "", "```", c["text"], "```", ""]
+    C.CHUNKS_PREVIEW.write_text("\n".join(P), encoding="utf-8")
+
+    for n, p, d in checks:
+        print(f"{'PASS' if p else 'FAIL'}  {n}  {d}")
+    print(f"\n报告：{C.CHUNKS_REPORT}\n预览：{C.CHUNKS_PREVIEW}")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

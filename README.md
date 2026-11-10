@@ -1,8 +1,10 @@
-# Agentic RAG · 408 领域知识问答系统
+# Agentic RAG · 制度类知识问答系统
 
 > 本科毕业设计。用 LangGraph 显式编排一个**自纠正**的检索增强生成系统：检索后自评证据质量，不足则改写查询重试，超限则降级并标注证据不足。
+>
+> 领域：对公账户运营制度问答。数据：**bank-rag-benchmark**（100 份制度 PDF / 450 条标注案例，CC BY 4.0）。
 
-**当前状态：设计阶段，无运行代码。** 目录骨架已建，实施从检索链路第 1 档开始。
+**当前状态：设计阶段，数据已定稿。** 目录骨架已建，实施从检索链路第 1 档开始。
 
 ---
 
@@ -56,9 +58,22 @@ Agentic-RAG/
 
 **检索链对外只有一个接口**：`retrieve(query, top_k, filters) -> EvidencePack`。上层拿不到中间候选池，链路可整体替换、独立评测。
 
-**失败可归因**：每个失败题都落到一个互斥标签上——`QUERY_LOST` / `RECALL_MISS` / `FUSE_LOST` / `RERANK_LOST` / `PACK_LOST`。追着目标块走完全程，看它消失在哪一步。
+**失败可归因**：每个失败题都落到一个互斥标签上——`QUERY_LOST` / `RECALL_MISS` / `WRONG_VERSION` / `FUSE_LOST` / `RERANK_LOST` / `PACK_LOST`。追着目标文档走完全程，看它消失在哪一步。
 
-**分档验证，每档只改一处**：语义路（基线）→ +关键词路+RRF → +重排 → +查询改写。每档测同一组指标，增益可单独归因。
+**分档验证，每档只改一处**：语义路（基线）→ +关键词路+RRF → +重排 → +版本状态过滤 → +查询改写。每档用一组针对性题型验证，增益可单独归因。
+
+## 数据
+
+外部数据集不进仓库，放在 `data/external/bank-rag-benchmark/`：
+
+```
+documents/                                 100 份制度 PDF，265 页，25 万字
+bank-rag-benchmark-test-cases.xlsx         450 条案例（问题 / 类型 / 难度 / 预期答案 / 应命中文档）
+```
+
+来源 `https://github.com/sjtu-suzhou-ai-zhiwei-tech/bank-rag-benchmark`（CC BY 4.0）。
+下载后跑 `python scripts/probe_dataset.py` 核对：100 份 / 265 页 / 251,317 字 / 450 条。
+**抽取后的 chunk 清单要进仓库**，原始 PDF 不入库。
 
 ## 快速开始
 

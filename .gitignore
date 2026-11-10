@@ -14,14 +14,12 @@ __pycache__/
 .ruff_cache/
 .mypy_cache/
 
-# ---------------------------------------------------------------
-# 数据分三层，只忽略 L1 与 L3
-#   L1 原始层   data/external/   外部下载，可重新获取
-#   L2 中间产物 data/corpus/     自建语料，必须进仓库（不要忽略）
-#   L3 索引层   data/index/      随时可重建
-# ---------------------------------------------------------------
+# 数据：只忽略这三个，不要写 /data/
+#   /data/corpus/  语料真源
+#   /data/eval/    评测集与实验结果
 /data/external/
 /data/index/
+/data/tmp/
 *.sqlite
 *.sqlite3
 
@@ -33,8 +31,3 @@ Thumbs.db
 
 # 日志
 *.log
-
-# 注意：以下都必须进仓库，别加忽略规则
-#   data/corpus/**        语料真源与切分产物
-#   evals/datasets/       450 题评测集
-#   evals/results/        论文数字的凭证，每个数字都要能从对应版本代码复现

@@ -15,7 +15,7 @@ import numpy as np
 
 from src.core import config as C
 from src.core.clients import embed_texts
-from src.ingestion.indexer import load_chunks
+from src.ingestion.chunks import load_chunks
 
 K = 5
 

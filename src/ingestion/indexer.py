@@ -1,7 +1,8 @@
-"""把块文本编码为向量矩阵并落盘（vectors.npy + index_meta.json）。
+"""把 vectors.npy 灌入 Qdrant 集合，写索引元数据并校验。
 
 用法：python -m src.ingestion.indexer
-前置：data/corpus/bank/chunks.jsonl（S2 产物）
+前置：Qdrant 容器在跑（端口见 src/core/config.py）；vectors.npy 已生成
+产出：data/index/index_meta.json、data/index/index_report.md
 """
 
 from __future__ import annotations
@@ -9,200 +10,130 @@ from __future__ import annotations
 import hashlib
 import json
 from datetime import datetime
-from pathlib import Path
 
 import numpy as np
 
 from src.core import config as C
-from src.core.clients import embed_texts, served_norm_probe
+from src.core.clients import served_norm_probe
+from src.ingestion.chunks import load_chunks, sha256_of
+from src.retrieval import vector_store as vs
 
-
-def sha256_of(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for block in iter(lambda: f.read(1 << 20), b""):
-            h.update(block)
-    return h.hexdigest()
-
-
-def load_chunks() -> tuple[dict, list[dict]]:
-    """读 chunks.jsonl：首行是 meta，其余是块。"""
-    lines = C.CHUNKS.read_text(encoding="utf-8").splitlines()
-    if not lines:
-        raise RuntimeError(f"{C.CHUNKS} 为空")
-    meta = json.loads(lines[0])
-    if meta.get("_type") != "meta":
-        raise RuntimeError("chunks.jsonl 首行不是 meta，S2 产物格式不对")
-    chunks = [json.loads(x) for x in lines[1:] if x.strip()]
-    return meta, chunks
-
-
-def self_retrieval_check(vectors: np.ndarray, chunks: list[dict], k: int = 20) -> dict:
-    """自检索检查：自得分应为满分，top-1 应落在同一重复组内。"""
-    idx = np.linspace(0, len(chunks) - 1, k).astype(int)
-    perfect = 0
-    same_group = 0
-    bad_self: list[str] = []
-    bad_top: list[str] = []
-
-    for i in idx:
-        scores = vectors @ vectors[i]
-        if scores[i] >= 1.0 - C.NORM_TOLERANCE:
-            perfect += 1
-        else:
-            bad_self.append(f"{chunks[i]['chunk_id']}={scores[i]:.6f}")
-
-        top = int(np.argmax(scores))
-        gi, gt = chunks[i]["dup_group"], chunks[top]["dup_group"]
-        if top == i or (gi and gi == gt):
-            same_group += 1
-        else:
-            bad_top.append(f"{chunks[i]['chunk_id']} → {chunks[top]['chunk_id']}")
-
-    return {
-        "sampled": len(idx),
-        "perfect": perfect,
-        "same_group": same_group,
-        "bad_self": bad_self,
-        "bad_top": bad_top,
-    }
-
-
-def duplicate_impact(vectors: np.ndarray, chunks: list[dict], topk: int = 5) -> dict:
-    """统计样本块做 top-k 检索时，名额被自身重复组占用的比例。"""
-    probe_idx = np.linspace(0, len(chunks) - 1, 20).astype(int)
-    occupied: list[int] = []
-    for i in probe_idx:
-        scores = vectors @ vectors[i]
-        group = chunks[i]["dup_group"]
-        if not group:
-            occupied.append(0)
-            continue
-        top = np.argsort(-scores)[:topk]
-        occupied.append(sum(1 for k in top if chunks[k]["dup_group"] == group))
-
-    worst = max(occupied)
-    return {
-        "probes": len(probe_idx),
-        "avg_occupied": sum(occupied) / len(occupied),
-        "worst": worst,
-        "full_occupied": sum(1 for x in occupied if x == topk),
-    }
-
+SAMPLE = 20
 
 
 def main() -> int:
     if not C.CHUNKS.exists():
         raise SystemExit(f"缺少 {C.CHUNKS}，先跑 S2")
+    if not C.VECTORS.exists():
+        raise SystemExit(f"缺少 {C.VECTORS}，先跑 S3 的 indexer")
 
     meta, chunks = load_chunks()
-    print(f"块数 {len(chunks)}，开始编码（{C.EMBEDDING_MODEL}）")
+    vectors = np.load(C.VECTORS)
+    print(f"块 {len(chunks)}，向量 {vectors.shape}，开始灌入 Qdrant")
 
-    texts = [c["text"] for c in chunks]
-    vectors = embed_texts(texts)          # 内部已归一化
+    client = vs.get_client()
+    print(f"已连接 {C.QDRANT_URL}")
+
+    info = vs.rebuild_collection(client, chunks, vectors)
+    print(f"  集合就绪：{info['count']} 点 / {info['dim']} 维")
+
+    # 索引是后台异步建的，必须等——否则 indexed_vectors_count=0，
+    # 标称的 ANN 查询仍走全扫描，"ANN 召回损失"会测出 0 的假象。
+    print("  等待 HNSW 索引建立…")
+    idx_ok, idx_n = vs.wait_for_index(client, len(chunks))
+    print(f"  indexed_vectors_count = {idx_n}/{len(chunks)}")
 
     # ---- 断言 ----
-    norms = np.linalg.norm(vectors, axis=1)
-    norm_dev = float(np.abs(norms - 1.0).max())
-    finite = bool(np.isfinite(vectors).all())
+    col = client.get_collection(vs.COLLECTION)
+    vec_cfg = col.config.params.vectors
+    dim_ok = getattr(vec_cfg, "size", None) == C.EMBEDDING_DIM
+    metric_ok = str(getattr(vec_cfg, "distance", "")).upper().endswith("COSINE")
 
-    selfcheck = self_retrieval_check(vectors, chunks)
-    dup_impact = duplicate_impact(vectors, chunks)
+    count_ok = col.points_count == len(chunks)
 
-    # 重编码稳定性：同一块编码两次的余弦
-    probe = texts[0]
-    v1 = embed_texts([probe])[0]
-    v2 = embed_texts([probe])[0]
-    stability = float(v1 @ v2)
+    # Q4/Q5：抽查 payload 与源数据一致、必填字段齐全
+    idx = np.linspace(0, len(chunks) - 1, SAMPLE).astype(int)
+    fetched = client.retrieve(vs.COLLECTION, ids=[int(i) for i in idx], with_payload=True, with_vectors=False)
+    by_id = {p.id: p.payload for p in fetched}
 
-    chunks_sha = sha256_of(C.CHUNKS)
-    served = served_norm_probe()
+    text_mismatch: list[str] = []
+    missing_fields: list[str] = []
+    required = {"chunk_id", "doc_id", "status", "section", "text", "is_template", "dup_group"}
+
+    for i in idx:
+        pl = by_id.get(int(i))
+        if pl is None:
+            missing_fields.append(f"id={i} 未取回")
+            continue
+        if pl.get("text") != chunks[i]["text"]:
+            text_mismatch.append(chunks[i]["chunk_id"])
+        lacking = required - set(pl)
+        if lacking:
+            missing_fields.append(f"{chunks[i]['chunk_id']} 缺 {sorted(lacking)}")
 
     checks = [
-        ("I1 向量数 = 块数", vectors.shape[0] == len(chunks),
-         f"{vectors.shape[0]} vs {len(chunks)}"),
-        ("I2 维度", vectors.shape[1] == C.EMBEDDING_DIM, f"{vectors.shape[1]}"),
-        ("I3 每行 L2 范数", norm_dev < C.NORM_TOLERANCE, f"最大偏差 {norm_dev:.2e}"),
-        ("I4 无 NaN/Inf", finite, "ok" if finite else "发现非有限值"),
-        ("I5 dtype = float32", vectors.dtype == np.float32, str(vectors.dtype)),
-        ("I7 重编码稳定性", stability > 0.9999, f"余弦 {stability:.6f}"),
-        ("I8a 自得分 = 1.0", selfcheck["perfect"] == selfcheck["sampled"],
-         f"{selfcheck['perfect']}/{selfcheck['sampled']}"
-         + (f"，异常 {selfcheck['bad_self'][:2]}" if selfcheck["bad_self"] else "")),
-        ("I8b top-1 与自己同组", selfcheck["same_group"] == selfcheck["sampled"],
-         f"{selfcheck['same_group']}/{selfcheck['sampled']}"
-         + (f"，错位 {selfcheck['bad_top'][:2]}" if selfcheck["bad_top"] else "")),
+        ("Q1 点数 = 块数", count_ok, f"{col.points_count} vs {len(chunks)}"),
+        ("Q6a 维度", dim_ok, str(getattr(vec_cfg, "size", "?"))),
+        ("Q6b 距离 = COSINE", metric_ok, str(getattr(vec_cfg, "distance", "?"))),
+        ("Q4 text 与源数据一致", not text_mismatch,
+         f"抽查 {SAMPLE} 块" + (f"，不一致 {text_mismatch[:3]}" if text_mismatch else "，全一致")),
+        ("Q5 必填 payload 字段齐全", not missing_fields,
+         "ok" if not missing_fields else str(missing_fields[:3])),
+        # 这一条是为 exact/ANN 对照成立而存在的。索引没建成时，
+        # 标称的 ANN 查询会静默退化为全扫描，两者结果必然相同——看起来"零损失"，
+        # 实际是没测到。这个坑已经踩过一次。
+        ("Q7 HNSW 索引已建立", idx_ok,
+         f"indexed_vectors_count={idx_n}/{len(chunks)}"
+         + ("" if idx_ok else "（未建成，ANN 对照将失效）")),
     ]
 
-    # ---- 落盘 ----
-    C.INDEX_DIR.mkdir(parents=True, exist_ok=True)
-    np.save(C.VECTORS, vectors)
-
     index_meta = {
+        "collection": vs.COLLECTION,
         "model": C.EMBEDDING_MODEL,
         "dim": int(vectors.shape[1]),
-        "count": int(vectors.shape[0]),
+        "count": int(col.points_count),
         "dtype": str(vectors.dtype),
-        "normalized": True,
-        "served_norm": round(served, 6),
         "metric": "cosine",
-        "chunks_sha256": chunks_sha,
+        "normalized": True,
+        "served_norm": round(served_norm_probe(), 6),
         "query_prefix_mode": C.QUERY_PREFIX_MODE,
         "query_prefix": C.QUERY_PREFIXES[C.QUERY_PREFIX_MODE],
+        "hnsw": {
+            "m": 16,
+            "ef_construct": 100,
+            "full_scan_threshold_kb": C.QDRANT_FULL_SCAN_THRESHOLD_KB,
+            "indexing_threshold_kb": C.QDRANT_INDEXING_THRESHOLD_KB,
+        },
+        "chunks_sha256": sha256_of(C.CHUNKS),
+        "vectors_sha256": hashlib.sha256(C.VECTORS.read_bytes()).hexdigest(),
         "created_at": datetime.now().isoformat(timespec="seconds"),
     }
     C.INDEX_META.write_text(json.dumps(index_meta, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    # ---- 报告 ----
     passed = sum(1 for _, ok, _ in checks if ok)
     lines = [
         "# 索引构建报告",
         "",
-        f"- 生成时间：{index_meta['created_at']}",
-        f"- 模型：`{index_meta['model']}`（{index_meta['dim']} 维，{index_meta['dtype']}）",
-        f"- 块数：**{index_meta['count']}**",
-        f"- 矩阵大小：{vectors.nbytes / 1024 / 1024:.2f} MB",
-        f"- 服务端范数探针：**{served:.6f}**（1.0 表示服务端已归一化）",
-        f"- chunks 指纹：`{chunks_sha[:16]}…`",
+        f"- 集合：`{vs.COLLECTION}`",
+        f"- 点数：**{col.points_count}**，维度 {getattr(vec_cfg, 'size', '?')}，距离 COSINE",
+        f"- HNSW：m=16，ef_construct=100（491 点远低于适用规模，参数影响可忽略）",
+        f"- **阈值已下调**：indexing_threshold={C.QDRANT_INDEXING_THRESHOLD_KB} KB、"
+        f"full_scan_threshold={C.QDRANT_FULL_SCAN_THRESHOLD_KB} KB"
+        f"（Qdrant 默认均为 10000 KB = 10 MB）。集合仅 2 MB，用默认值会导致"
+        f"**索引不建、查询全扫描**，exact 与 ANN 变成同一条路径，"
+        f"\"ANN 召回损失\"会测出 0 的假象。下调是为了让对照成立，不是性能需要。",
+        f"- payload 索引字段：{', '.join(vs.PAYLOAD_INDEXES)}",
         "",
-        "## 断言",
+        f"## 断言（{passed}/{len(checks)} 通过）",
         "",
-        f"**{passed}/{len(checks)} 通过**",
-        "",
-        "| # | 断言 | 结果 | 实测 |",
-        "|---|---|---|---|",
+        "| 结果 | 断言 | 实测 |",
+        "|---|---|---|",
     ]
     for name, ok, detail in checks:
-        lines.append(f"| {name} | {name.split(' ', 1)[1]} | {'✅' if ok else '❌'} | {detail} |")
-
+        lines.append(f"| {'✅' if ok else '❌'} | {name} | {detail} |")
     lines += [
         "",
-        "## 相似度计算方式",
-        "",
-        "服务端已做 L2 归一化，故余弦退化为内积：`scores = vectors @ query`。",
-        "客户端仍再做一次归一化（幂等），防止将来换模型/换服务端配置时静默算错。",
-        "",
-        "## 近重复对 top-k 的挤占（S3 暴露的关键事实）",
-        "",
-        "S2 测得 63% 的块有 ≥90% 重叠伙伴。建索引后验证这些块在向量空间里几乎重合：",
-        "",
-        "| 组 | 块数 |",
-        "|---|---|",
-        "| D03 | 20 |",
-        "| D10 / D11 / D12 / D14 | 各 17 |",
-        "",
-        "同组内余弦实测 **0.999999 ~ 1.000000**，谁排第一由浮点噪声决定"
-        "（A16#003 与 A14#003 得分差恰为 0）。",
-        "",
-        f"抽样 {dup_impact['probes']} 块做 top-{5} 检索：",
-        "",
-        f"- 平均被同组占 **{dup_impact['avg_occupied']:.1f} / 5** 席",
-        f"- 完全占满（5/5 同组）的：**{dup_impact['full_occupied']} / {dup_impact['probes']}**",
-        f"- 最坏情况：**{dup_impact['worst']} / 5**",
-        "",
-        "**这不是索引的缺陷，是排序层必须处理的问题。** 若不处理，`doc_recall@5` 会因为"
-        "「5 个名额被同一段模板的副本占满」而系统性偏低，且**看不出原因是重复而非语义**。",
-        "处理方案（同组只留 1 条 / 按 `is_template` 降权）属于 S5 排序阶段的设计。",
+        "Q2/Q3（exact 模式与 numpy 逐题一致性）见 `evals/qdrant_consistency.py`。",
         "",
     ]
     C.INDEX_DIR.joinpath("index_report.md").write_text("\n".join(lines), encoding="utf-8")
@@ -210,10 +141,8 @@ def main() -> int:
     print()
     for name, ok, detail in checks:
         print(f"{'PASS' if ok else 'FAIL'}  {name}  {detail}")
-    print()
-    print(f"矩阵 {vectors.nbytes / 1024 / 1024:.2f} MB → {C.VECTORS}")
-    print(f"元数据 → {C.INDEX_META}")
-
+    print(f"\n元数据 → {C.INDEX_META}")
+    print(f"报告 → {C.INDEX_DIR / 'index_report.md'}")
     return 0 if passed == len(checks) else 1
 
 

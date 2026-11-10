@@ -43,7 +43,6 @@ QDRANT_GRPC_PORT = 6334     # gRPC（默认走这个）
 QDRANT_PREFER_GRPC = True
 QDRANT_TIMEOUT = 5
 QDRANT_URL = f"http://{QDRANT_HOST}:{QDRANT_PORT}"
-QDRANT_META = INDEX_DIR / "qdrant_meta.json"
 
 # HNSW 生效阈值（单位 KB）——这两项不设，ANN 对照就是假的。
 #

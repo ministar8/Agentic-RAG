@@ -240,10 +240,10 @@ query 文本
 
 ```
 data/index/qdrant/           # Qdrant 存储（Docker volume，不进仓库）
-data/index/qdrant_meta.json  # 本地元数据（进仓库？否，随 index 一起忽略）
+data/index/index_meta.json   # 索引元数据（随 index 一起忽略，可由 chunks 重建）
 ```
 
-`qdrant_meta.json` 记录：
+`index_meta.json` 由 `src/ingestion/indexer.py` 统一写，记录：
 
 | 字段 | 用途 |
 |---|---|
@@ -260,7 +260,7 @@ data/index/qdrant_meta.json  # 本地元数据（进仓库？否，随 index 一
 
 ```
 drop_collection(name)  →  create_collection(...)  →  建 payload 索引
-  →  upsert（batch=64，wait=True）  →  写 qdrant_meta.json  →  跑 Q1–Q6
+  →  upsert（batch=64，wait=True）  →  写 index_meta.json  →  跑 Q1–Q7
 ```
 
 ---

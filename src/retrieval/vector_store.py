@@ -16,7 +16,7 @@ import numpy as np
 from qdrant_client import QdrantClient, models
 
 from src.core import config as C
-from src.ingestion.indexer import sha256_of
+from src.ingestion.chunks import sha256_of
 
 COLLECTION = "bank_chunks_v1"
 
@@ -227,29 +227,11 @@ def search(
 
 
 # ------------------------------------------------------------------ 元数据与失效
-def write_meta(chunks_sha: str, vectors_sha: str, count: int, dim: int) -> None:
-    C.INDEX_DIR.mkdir(parents=True, exist_ok=True)
-    meta = {
-        "collection": COLLECTION,
-        "count": count,
-        "dim": dim,
-        "model": C.EMBEDDING_MODEL,
-        "metric": "cosine",
-        "query_prefix_mode": C.QUERY_PREFIX_MODE,
-        "chunks_sha256": chunks_sha,
-        "vectors_sha256": vectors_sha,
-        "hnsw": {"m": 16, "ef_construct": 100},
-        "created_at": datetime.now().isoformat(timespec="seconds"),
-    }
-    C.QDRANT_META.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
-
-
 def check_fresh() -> tuple[bool, str]:
     """判断当前集合是否与 chunks.jsonl 匹配，返回（是否可用, 原因）。"""
-    if not C.QDRANT_META.exists():
-        return False, "缺少 qdrant_meta.json，需要重建"
-    meta = json.loads(C.QDRANT_META.read_text(encoding="utf-8"))
-    current = sha256_of(C.CHUNKS)
-    if meta.get("chunks_sha256") != current:
-        return False, "chunks.jsonl 已变化，collection 需重建"
+    if not C.INDEX_META.exists():
+        return False, "缺少 index_meta.json，需要重建索引"
+    meta = json.loads(C.INDEX_META.read_text(encoding="utf-8"))
+    if meta.get("chunks_sha256") != sha256_of(C.CHUNKS):
+        return False, "chunks.jsonl 已变化，需重建索引"
     return True, "ok"

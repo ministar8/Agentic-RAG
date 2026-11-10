@@ -15,7 +15,7 @@ import numpy as np
 
 from src.core import config as C
 from src.core.clients import embed_texts
-from src.ingestion.indexer import load_chunks
+from src.ingestion.chunks import load_chunks
 from src.retrieval import vector_store as vs
 from evals.s3_experiments import score_case
 
@@ -52,7 +52,7 @@ def main() -> int:
 
     ok, reason = vs.check_fresh()
     if not ok:
-        raise SystemExit(f"{reason}，先跑 python -m src.ingestion.qdrant_indexer")
+        raise SystemExit(f"{reason}，先跑 python -m src.ingestion.indexer")
 
     client = vs.get_client()
     print(f"Qdrant 就绪，{len(cases)} 题，开始编码 query")

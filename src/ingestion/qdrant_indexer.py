@@ -39,6 +39,12 @@ def main() -> int:
     info = vs.rebuild_collection(client, chunks, vectors)
     print(f"  集合就绪：{info['count']} 点 / {info['dim']} 维")
 
+    # 索引是后台异步建的，必须等——否则 indexed_vectors_count=0，
+    # 标称的 ANN 查询仍走全扫描，"ANN 召回损失"会测出 0 的假象。
+    print("  等待 HNSW 索引建立…")
+    idx_ok, idx_n = vs.wait_for_index(client, len(chunks))
+    print(f"  indexed_vectors_count = {idx_n}/{len(chunks)}")
+
     # ---- 断言 ----
     col = client.get_collection(vs.COLLECTION)
     vec_cfg = col.config.params.vectors
@@ -75,6 +81,12 @@ def main() -> int:
          f"抽查 {SAMPLE} 块" + (f"，不一致 {text_mismatch[:3]}" if text_mismatch else "，全一致")),
         ("Q5 必填 payload 字段齐全", not missing_fields,
          "ok" if not missing_fields else str(missing_fields[:3])),
+        # 这一条是为 exact/ANN 对照成立而存在的。索引没建成时，
+        # 标称的 ANN 查询会静默退化为全扫描，两者结果必然相同——看起来"零损失"，
+        # 实际是没测到。这个坑已经踩过一次。
+        ("Q7 HNSW 索引已建立", idx_ok,
+         f"indexed_vectors_count={idx_n}/{len(chunks)}"
+         + ("" if idx_ok else "（未建成，ANN 对照将失效）")),
     ]
 
     vs.write_meta(
@@ -90,7 +102,12 @@ def main() -> int:
         "",
         f"- 集合：`{vs.COLLECTION}`",
         f"- 点数：**{col.points_count}**，维度 {getattr(vec_cfg, 'size', '?')}，距离 COSINE",
-        f"- HNSW：m=16，ef_construct=100（491 点远低于适用规模，参数影响可忽略，保留默认是为了可迁移）",
+        f"- HNSW：m=16，ef_construct=100（491 点远低于适用规模，参数影响可忽略）",
+        f"- **阈值已下调**：indexing_threshold={C.QDRANT_INDEXING_THRESHOLD_KB} KB、"
+        f"full_scan_threshold={C.QDRANT_FULL_SCAN_THRESHOLD_KB} KB"
+        f"（Qdrant 默认均为 10000 KB = 10 MB）。集合仅 2 MB，用默认值会导致"
+        f"**索引不建、查询全扫描**，exact 与 ANN 变成同一条路径，"
+        f"\"ANN 召回损失\"会测出 0 的假象。下调是为了让对照成立，不是性能需要。",
         f"- payload 索引字段：{', '.join(vs.PAYLOAD_INDEXES)}",
         "",
         f"## 断言（{passed}/{len(checks)} 通过）",

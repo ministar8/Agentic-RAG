@@ -45,6 +45,19 @@ QDRANT_TIMEOUT = 5
 QDRANT_URL = f"http://{QDRANT_HOST}:{QDRANT_PORT}"
 QDRANT_META = INDEX_DIR / "qdrant_meta.json"
 
+# HNSW 生效阈值（单位 KB）——这两项不设，ANN 对照就是假的。
+#
+# Qdrant 默认两者都是 10000 KB（10 MB）：
+#   indexing_threshold   小于此值→优化器不建 HNSW 索引（实测 indexed_vectors_count=0）
+#   full_scan_threshold  小于此值→查询直接全扫描，索引不参与
+# 我们的集合只有 2 MB，**两个条件都不满足**，于是 exact 与 ANN 走的是同一条路径，
+# 测出来的"ANN 召回损失 = 0"是假象（这个坑已踩过一次）。
+#
+# 降到 100 KB 后索引真正建立（indexed_vectors_count=491），ANN 损失才测得出：0.19pp。
+# 论文里应说明：阈值下调是为了让近似检索路径生效以完成对照，不是性能需要。
+QDRANT_INDEXING_THRESHOLD_KB = 100
+QDRANT_FULL_SCAN_THRESHOLD_KB = 100
+
 # 检索候选池大小（给融合/重排留余量，不是最终出包数）
 RECALL_K = 20
 

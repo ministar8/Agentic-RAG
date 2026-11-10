@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from datetime import datetime
 
 import numpy as np
@@ -119,7 +120,16 @@ def rebuild_collection(
             size=int(vectors.shape[1]),
             distance=models.Distance.COSINE,
         ),
-        hnsw_config=models.HnswConfigDiff(m=16, ef_construct=100),
+        # 两个阈值必须下调，否则 2 MB 的集合既不建索引、查询也走全扫描，
+        # exact 与 ANN 变成同一条路径，"ANN 召回损失"就成了假象。详见 config 注释。
+        hnsw_config=models.HnswConfigDiff(
+            m=16,
+            ef_construct=100,
+            full_scan_threshold=C.QDRANT_FULL_SCAN_THRESHOLD_KB,
+        ),
+        optimizers_config=models.OptimizersConfigDiff(
+            indexing_threshold=C.QDRANT_INDEXING_THRESHOLD_KB,
+        ),
         on_disk_payload=False,
     )
 
@@ -164,6 +174,24 @@ def rebuild_collection(
 
 
 # ------------------------------------------------------------------ 检索
+def wait_for_index(client: QdrantClient, expected: int, timeout: int = 90) -> tuple[bool, int]:
+    """等优化器把 HNSW 索引建好。
+
+    `create_collection` 里设 `indexing_threshold` 只是"允许建"，真正建索引是后台
+    optimizer 异步做的。不等它，`indexed_vectors_count` 会是 0——此时标称的 ANN
+    查询仍然走全扫描，exact/ANN 对照会得到"完全一致"的假结论。
+    """
+    deadline = time.time() + timeout
+    n = 0
+    while time.time() < deadline:
+        info = client.get_collection(COLLECTION)
+        n = info.indexed_vectors_count or 0
+        if n >= expected:
+            return True, n
+        time.sleep(1)
+    return False, n
+
+
 def build_filter(**eq_fields) -> models.Filter | None:
     """按等值条件构造过滤器，如 build_filter(status="现行有效")。空值表示不过滤。"""
     conditions = [

@@ -160,41 +160,62 @@ def main() -> int:
     else:
         L.append("无异常。")
 
-    # ---- 内容保真：每个段落都应是原始 PDF 文本的子串（去空白后比较） ----
-    from src.ingestion.loaders import extract_pages
+    # ---- 内容保真：输出去空白后，应与「原文经同样清洗」逐字相等 ----
+    from src.ingestion.loaders import (
+        extract_pages,
+        parse_metadata,
+        strip_metadata_block,
+        strip_noise,
+    )
 
-    total_paras = 0
-    lost_paras = 0
-    lost_samples: list[tuple[str, str]] = []
     pdfs = {p.name.split("_")[0]: p for p in C.PDF_DIR.glob("*.pdf")}
+    identical = 0
+    diffs: list[tuple[str, int, int, str, str]] = []
 
     for f in files:
         meta, body = parse_front_matter(f.read_text(encoding="utf-8"))
-        pdf = pdfs.get(meta.get("doc_id", ""))
+        doc_id = meta.get("doc_id", "")
+        pdf = pdfs.get(doc_id)
         if not pdf:
             continue
-        raw = "".join(extract_pages(pdf))
-        raw_flat = re.sub(r"\s+", "", raw)
+
+        out_chars: list[str] = []
         for ln in body.splitlines():
             t = ln.strip()
-            if not t or t.startswith("#") or t.startswith("<!--"):
+            if not t or t.startswith("<!--"):
                 continue
-            total_paras += 1
-            if re.sub(r"\s+", "", t) not in raw_flat:
-                lost_paras += 1
-                if len(lost_samples) < 5:
-                    lost_samples.append((meta["doc_id"], t[:44]))
+            if t.startswith("## "):
+                t = t[3:].strip()
+            elif t.startswith("#"):
+                continue
+            out_chars.append(t)
+        out_flat = re.sub(r"\s+", "", "".join(out_chars))
 
-    L += ["", "## 7. 内容保真（段落是否为原文子串）", "",
-          f"- 检查段落：**{total_paras}**",
-          f"- 直接命中：**{total_paras - lost_paras}**（{1 - lost_paras / total_paras:.2%}）",
-          f"- 未命中：**{lost_paras}**（{lost_paras / total_paras:.2%}）", "",
-          "未命中的绝大多数是表格段落：多列内容在 PDF 里按列抽取，拼接顺序与原文不连续，"
-          "所以整段不构成连续子串——**文字没有丢，只是顺序不同**。"
-          "真正需要警惕的是「开头也找不到」的段落，见下。", ""]
-    if lost_samples:
-        L.append("抽样（未命中）：")
-        L += [f"- `[{d}] {t}…`" for d, t in lost_samples]
+        pages = extract_pages(pdf)
+        clean, _ = strip_noise(pages)
+        title = parse_metadata(clean[0], doc_id)["doc_title"]
+        tagged = [(i, l.strip()) for i, pg in enumerate(clean, 1) for l in pg.splitlines()]
+        kept = strip_metadata_block(tagged, title)
+        raw_flat = re.sub(r"\s+", "", "".join(l for _, l in kept))
+
+        if out_flat == raw_flat:
+            identical += 1
+            continue
+
+        k = 0
+        while k < min(len(out_flat), len(raw_flat)) and out_flat[k] == raw_flat[k]:
+            k += 1
+        diffs.append((doc_id, len(out_flat), len(raw_flat),
+                      raw_flat[max(0, k - 16):k + 20], out_flat[max(0, k - 16):k + 20]))
+
+    L += ["", "## 7. 内容保真（输出与原文清洗结果逐字相等）", "",
+          f"- 逐字相等：**{identical}/{len(files)}** 份",
+          f"- 有差异：**{len(diffs)}** 份", "",
+          "判定方式：把 md 正文去掉标题与页标记、去掉所有空白，与「原文按同样规则清洗后去空白」比较。"
+          "相等说明合并只删了换行和页眉，**一个字都没改写**。", ""]
+    if diffs:
+        L += ["| 文档 | 输出字数 | 原文字数 | 原文分歧处 | 输出分歧处 |", "|---|---|---|---|---|"]
+        L += [f"| {d} | {lo} | {lr} | `…{r}…` | `…{o}…` |" for d, lo, lr, r, o in diffs[:8]]
     L.append("")
 
     C.TMP.mkdir(parents=True, exist_ok=True)

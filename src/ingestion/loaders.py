@@ -131,6 +131,7 @@ def strip_metadata_block(lines: list[PageLine], title: str) -> list[PageLine]:
             is_boundary = (
                 not stripped
                 or stripped.startswith("## ")
+                or SECTION_RE.match(stripped)
                 or META_KEY_LINE_RE.match(stripped)
                 or any(m in stripped for m in KEEP_MARKERS)
                 or len(stripped) > 20

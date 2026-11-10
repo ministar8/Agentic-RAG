@@ -11,7 +11,8 @@ import json
 import numpy as np
 
 from src.core import config as C
-from src.core.clients import embed_texts
+from src.ingestion.embedder import embed_texts
+from src.retrieval import vector_store as vs
 from evals.s3_experiments import score_case
 from src.ingestion.chunks import load_chunks
 
@@ -30,7 +31,8 @@ def per_case_recall(qvecs: np.ndarray, vectors: np.ndarray, chunks: list[dict], 
 
 def main() -> int:
     _, chunks = load_chunks()
-    vectors = np.load(C.VECTORS)
+    client = vs.get_client()
+    vectors = vs.dump_vectors(client)
     cases = [json.loads(x) for x in C.BENCH.read_text(encoding="utf-8").splitlines() if x.strip()]
 
     print(f"编码两组 query（{len(cases)} 题 × 2）…")

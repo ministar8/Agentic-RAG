@@ -13,7 +13,7 @@
 
 | 项 | 状态 |
 |---|---|
-| `vectors.npy`（491×1024 float32） | 仍是 S3 产物，Qdrant 从它灌入 |
+| 向量存储 | **只在 Qdrant 一份**，不落本地矩阵文件（两份必然漂移） |
 | `chunks.jsonl` | 仍是块级唯一真源 |
 | embedding 模型与 query 前缀 | 不变（bge-m3 + 指令前缀） |
 | 450 题评测集与指标口径 | 不变（`doc_recall@5` 等） |
@@ -44,7 +44,7 @@ VectorParams(size=1024, distance=Distance.COSINE)
 
 **用 `uint64` 序号（0…490），对应 `chunks.jsonl` 的行序（去掉首行 meta）。**
 
-不用 UUID 的理由：序号与 `vectors.npy` 的行号一一对应，做"Qdrant vs numpy"一致性断言时可以直接比。全量重建时 ID 重新分配，没有增量更新的需求。
+不用 UUID 的理由：序号与 `chunks.jsonl` 的行序一一对应，读回向量时能按 ID 直接还原成有序矩阵，便于做"Qdrant 检索 vs 矩阵乘"的交叉校验。全量重建时 ID 重新分配，没有增量更新的需求。
 
 `payload.chunk_id` 保留原始 `A01#003`，它才是业务标识。**ID 只用于存储定位，不参与任何判断。**
 

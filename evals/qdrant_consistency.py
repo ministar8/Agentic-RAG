@@ -14,7 +14,7 @@ from collections import defaultdict
 import numpy as np
 
 from src.core import config as C
-from src.core.clients import embed_texts
+from src.ingestion.embedder import embed_texts
 from src.ingestion.chunks import load_chunks
 from src.retrieval import vector_store as vs
 from evals.s3_experiments import score_case
@@ -46,7 +46,8 @@ def evaluate(orders_and_cases) -> dict:
 
 def main() -> int:
     _, chunks = load_chunks()
-    vectors = np.load(C.VECTORS)
+    client = vs.get_client()
+    vectors = vs.dump_vectors(client)
     cases = [json.loads(x) for x in C.BENCH.read_text(encoding="utf-8").splitlines() if x.strip()]
     by_chunk = {c["chunk_id"]: i for i, c in enumerate(chunks)}
 
@@ -54,7 +55,6 @@ def main() -> int:
     if not ok:
         raise SystemExit(f"{reason}，先跑 python -m src.ingestion.indexer")
 
-    client = vs.get_client()
     print(f"Qdrant 就绪，{len(cases)} 题，开始编码 query")
     qvecs = embed_texts([C.QUERY_PREFIXES[C.QUERY_PREFIX_MODE] + c["question"] for c in cases])
 

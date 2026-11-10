@@ -1,190 +1,112 @@
-"""把块文本编码为向量矩阵（vectors.npy）。
+"""Embedding 接口：批量编码文本、编码查询、探测服务端范数。
 
-用法：python -m src.ingestion.embedder
-前置：data/corpus/bank/chunks.jsonl（S2 产物）
-产出：data/index/vectors.npy、data/index/embed_report.md
+编码失败抛 EmbeddingError，不会返回零向量。
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
-from datetime import datetime
-from pathlib import Path
+import time
+import urllib.error
+import urllib.request
 
 import numpy as np
 
 from src.core import config as C
-from src.core.clients import embed_texts, served_norm_probe
-from src.ingestion.chunks import load_chunks, sha256_of
 
 
-def self_retrieval_check(vectors: np.ndarray, chunks: list[dict], k: int = 20) -> dict:
-    """自检索检查：自得分应为满分，top-1 应落在同一重复组内。"""
-    idx = np.linspace(0, len(chunks) - 1, k).astype(int)
-    perfect = 0
-    same_group = 0
-    bad_self: list[str] = []
-    bad_top: list[str] = []
+class EmbeddingError(RuntimeError):
+    """编码失败。宁可让流程停下，也不要写入脏向量。"""
 
-    for i in idx:
-        scores = vectors @ vectors[i]
-        if scores[i] >= 1.0 - C.NORM_TOLERANCE:
-            perfect += 1
+
+# 本机 TEI 绝不能走系统代理：urllib 默认会读 HTTPS_PROXY，
+# 把 localhost 请求也转发出去，结果是一个莫名其妙的连接失败。
+# 显式传空 ProxyHandler，只对这一段生效，不影响其他代码。
+_LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def _post(batch: list[str], timeout: int) -> list[list[float]]:
+    payload = json.dumps({"inputs": batch}, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(
+        f"{C.EMBEDDING_URL}/embed",
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with _LOCAL_OPENER.open(req, timeout=timeout) as resp:
+            raw = resp.read()
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", "replace")[:200]
+        raise EmbeddingError(f"HTTP {e.code}: {detail}") from e
+    except urllib.error.URLError as e:
+        raise EmbeddingError(f"连接失败（TEI 是否在 {C.EMBEDDING_URL}？）: {e.reason}") from e
+
+    data = json.loads(raw)
+    if not isinstance(data, list) or len(data) != len(batch):
+        raise EmbeddingError(
+            f"返回条数不符：期望 {len(batch)}，"
+            f"得到 {len(data) if isinstance(data, list) else type(data)}"
+        )
+    return data
+
+
+def l2_normalize(matrix: np.ndarray) -> np.ndarray:
+    """按行做 L2 归一化。零范数直接报错——那说明文本是空的。"""
+    norms = np.linalg.norm(matrix, axis=1, keepdims=True)
+    zero_rows = np.where(norms.ravel() == 0)[0]
+    if zero_rows.size:
+        raise EmbeddingError(f"第 {zero_rows[:5].tolist()} 行范数为 0（文本为空？）")
+    return (matrix / norms).astype(np.float32)
+
+
+def embed_texts(
+    texts: list[str],
+    batch_size: int = C.EMBED_BATCH_SIZE,
+    retries: int = C.EMBED_RETRIES,
+) -> np.ndarray:
+    """把一批文本编码成 (n, dim) 的归一化向量。任一批失败则整体失败。"""
+    if not texts:
+        return np.zeros((0, C.EMBEDDING_DIM), dtype=np.float32)
+
+    chunks: list[list[float]] = []
+    total = (len(texts) + batch_size - 1) // batch_size
+
+    for bi, start in enumerate(range(0, len(texts), batch_size), start=1):
+        batch = texts[start : start + batch_size]
+        last_err: Exception | None = None
+        for attempt in range(retries + 1):
+            try:
+                chunks.extend(_post(batch, C.EMBED_TIMEOUT))
+                break
+            except EmbeddingError as e:
+                last_err = e
+                if attempt < retries:
+                    time.sleep(1.5 * (attempt + 1))
         else:
-            bad_self.append(f"{chunks[i]['chunk_id']}={scores[i]:.6f}")
+            raise EmbeddingError(
+                f"第 {bi}/{total} 批（{len(batch)} 条）重试 {retries} 次仍失败：{last_err}"
+            )
 
-        top = int(np.argmax(scores))
-        gi, gt = chunks[i]["dup_group"], chunks[top]["dup_group"]
-        if top == i or (gi and gi == gt):
-            same_group += 1
-        else:
-            bad_top.append(f"{chunks[i]['chunk_id']} → {chunks[top]['chunk_id']}")
+        if bi % 5 == 0 or bi == total:
+            print(f"  编码 {min(start + batch_size, len(texts))}/{len(texts)}", flush=True)
 
-    return {
-        "sampled": len(idx),
-        "perfect": perfect,
-        "same_group": same_group,
-        "bad_self": bad_self,
-        "bad_top": bad_top,
-    }
+    matrix = np.asarray(chunks, dtype=np.float32)
+    if matrix.shape[1] != C.EMBEDDING_DIM:
+        raise EmbeddingError(f"维度不符：期望 {C.EMBEDDING_DIM}，实际 {matrix.shape[1]}")
+
+    return l2_normalize(matrix)
 
 
-def duplicate_impact(vectors: np.ndarray, chunks: list[dict], topk: int = 5) -> dict:
-    """统计样本块做 top-k 检索时，名额被自身重复组占用的比例。"""
-    probe_idx = np.linspace(0, len(chunks) - 1, 20).astype(int)
-    occupied: list[int] = []
-    for i in probe_idx:
-        scores = vectors @ vectors[i]
-        group = chunks[i]["dup_group"]
-        if not group:
-            occupied.append(0)
-            continue
-        top = np.argsort(-scores)[:topk]
-        occupied.append(sum(1 for k in top if chunks[k]["dup_group"] == group))
-
-    worst = max(occupied)
-    return {
-        "probes": len(probe_idx),
-        "avg_occupied": sum(occupied) / len(occupied),
-        "worst": worst,
-        "full_occupied": sum(1 for x in occupied if x == topk),
-    }
+def embed_query(query: str, mode: str = C.QUERY_PREFIX_MODE) -> np.ndarray:
+    """编码单条查询，按 mode 加前缀。"""
+    if mode not in C.QUERY_PREFIXES:
+        raise ValueError(f"未知前缀方案 {mode!r}，可选 {list(C.QUERY_PREFIXES)}")
+    return embed_texts([C.QUERY_PREFIXES[mode] + query])[0]
 
 
-
-def main() -> int:
-    if not C.CHUNKS.exists():
-        raise SystemExit(f"缺少 {C.CHUNKS}，先跑 S2")
-
-    meta, chunks = load_chunks()
-    print(f"块数 {len(chunks)}，开始编码（{C.EMBEDDING_MODEL}）")
-
-    texts = [c["text"] for c in chunks]
-    vectors = embed_texts(texts)          # 内部已归一化
-
-    # ---- 断言 ----
-    norms = np.linalg.norm(vectors, axis=1)
-    norm_dev = float(np.abs(norms - 1.0).max())
-    finite = bool(np.isfinite(vectors).all())
-
-    selfcheck = self_retrieval_check(vectors, chunks)
-    dup_impact = duplicate_impact(vectors, chunks)
-
-    # 重编码稳定性：同一块编码两次的余弦
-    probe = texts[0]
-    v1 = embed_texts([probe])[0]
-    v2 = embed_texts([probe])[0]
-    stability = float(v1 @ v2)
-
-    chunks_sha = sha256_of(C.CHUNKS)
-    served = served_norm_probe()
-
-    checks = [
-        ("I1 向量数 = 块数", vectors.shape[0] == len(chunks),
-         f"{vectors.shape[0]} vs {len(chunks)}"),
-        ("I2 维度", vectors.shape[1] == C.EMBEDDING_DIM, f"{vectors.shape[1]}"),
-        ("I3 每行 L2 范数", norm_dev < C.NORM_TOLERANCE, f"最大偏差 {norm_dev:.2e}"),
-        ("I4 无 NaN/Inf", finite, "ok" if finite else "发现非有限值"),
-        ("I5 dtype = float32", vectors.dtype == np.float32, str(vectors.dtype)),
-        ("I7 重编码稳定性", stability > 0.9999, f"余弦 {stability:.6f}"),
-        ("I8a 自得分 = 1.0", selfcheck["perfect"] == selfcheck["sampled"],
-         f"{selfcheck['perfect']}/{selfcheck['sampled']}"
-         + (f"，异常 {selfcheck['bad_self'][:2]}" if selfcheck["bad_self"] else "")),
-        ("I8b top-1 与自己同组", selfcheck["same_group"] == selfcheck["sampled"],
-         f"{selfcheck['same_group']}/{selfcheck['sampled']}"
-         + (f"，错位 {selfcheck['bad_top'][:2]}" if selfcheck["bad_top"] else "")),
-    ]
-
-    # ---- 落盘 ----
-    C.INDEX_DIR.mkdir(parents=True, exist_ok=True)
-    np.save(C.VECTORS, vectors)
-
-    created_at = datetime.now().isoformat(timespec="seconds")
-
-    # ---- 报告 ----
-    passed = sum(1 for _, ok, _ in checks if ok)
-    lines = [
-        "# 索引构建报告",
-        "",
-        f"- 生成时间：{created_at}",
-        f"- 模型：`{C.EMBEDDING_MODEL}`（{vectors.shape[1]} 维，{vectors.dtype}）",
-        f"- 块数：**{vectors.shape[0]}**",
-        f"- 矩阵大小：{vectors.nbytes / 1024 / 1024:.2f} MB",
-        f"- 服务端范数探针：**{served:.6f}**（1.0 表示服务端已归一化）",
-        f"- chunks 指纹：`{chunks_sha[:16]}…`",
-        f"- 元数据：由 `python -m src.ingestion.indexer` 统一写入 index_meta.json",
-        "",
-        "## 断言",
-        "",
-        f"**{passed}/{len(checks)} 通过**",
-        "",
-        "| # | 断言 | 结果 | 实测 |",
-        "|---|---|---|---|",
-    ]
-    for name, ok, detail in checks:
-        lines.append(f"| {name} | {name.split(' ', 1)[1]} | {'✅' if ok else '❌'} | {detail} |")
-
-    lines += [
-        "",
-        "## 相似度计算方式",
-        "",
-        "服务端已做 L2 归一化，故余弦退化为内积：`scores = vectors @ query`。",
-        "客户端仍再做一次归一化（幂等），防止将来换模型/换服务端配置时静默算错。",
-        "",
-        "## 近重复对 top-k 的挤占（S3 暴露的关键事实）",
-        "",
-        "S2 测得 63% 的块有 ≥90% 重叠伙伴。建索引后验证这些块在向量空间里几乎重合：",
-        "",
-        "| 组 | 块数 |",
-        "|---|---|",
-        "| D03 | 20 |",
-        "| D10 / D11 / D12 / D14 | 各 17 |",
-        "",
-        "同组内余弦实测 **0.999999 ~ 1.000000**，谁排第一由浮点噪声决定"
-        "（A16#003 与 A14#003 得分差恰为 0）。",
-        "",
-        f"抽样 {dup_impact['probes']} 块做 top-{5} 检索：",
-        "",
-        f"- 平均被同组占 **{dup_impact['avg_occupied']:.1f} / 5** 席",
-        f"- 完全占满（5/5 同组）的：**{dup_impact['full_occupied']} / {dup_impact['probes']}**",
-        f"- 最坏情况：**{dup_impact['worst']} / 5**",
-        "",
-        "**这不是索引的缺陷，是排序层必须处理的问题。** 若不处理，`doc_recall@5` 会因为"
-        "「5 个名额被同一段模板的副本占满」而系统性偏低，且**看不出原因是重复而非语义**。",
-        "处理方案（同组只留 1 条 / 按 `is_template` 降权）属于 S5 排序阶段的设计。",
-        "",
-    ]
-    C.INDEX_DIR.joinpath("embed_report.md").write_text("\n".join(lines), encoding="utf-8")
-
-    print()
-    for name, ok, detail in checks:
-        print(f"{'PASS' if ok else 'FAIL'}  {name}  {detail}")
-    print()
-    print(f"矩阵 {vectors.nbytes / 1024 / 1024:.2f} MB → {C.VECTORS}")
-
-    return 0 if passed == len(checks) else 1
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+def served_norm_probe(n: int = 3) -> float:
+    """探测服务端返回向量的 L2 范数。"""
+    probes = ["范数探针：制度类知识库检索。"] * n
+    vecs = np.asarray(_post(probes, C.EMBED_TIMEOUT), dtype=np.float32)
+    return float(np.linalg.norm(vecs, axis=1).mean())

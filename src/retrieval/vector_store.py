@@ -226,6 +226,28 @@ def search(
     ]
 
 
+def dump_vectors(client: QdrantClient, batch: int = 256) -> np.ndarray:
+    """从 Qdrant 读回全部向量，按点 ID 升序组成矩阵。
+
+    向量只存 Qdrant 一份，评测需要矩阵时从这里取，不再落本地文件。
+    """
+    dim = client.get_collection(COLLECTION).config.params.vectors.size
+    total = client.count(COLLECTION, exact=True).count
+    out = np.zeros((total, dim), dtype=np.float32)
+
+    offset = None
+    while True:
+        points, offset = client.scroll(
+            COLLECTION, limit=batch, offset=offset,
+            with_payload=False, with_vectors=True,
+        )
+        for p in points:
+            out[int(p.id)] = np.asarray(p.vector, dtype=np.float32)
+        if offset is None:
+            break
+    return out
+
+
 # ------------------------------------------------------------------ 元数据与失效
 def check_fresh() -> tuple[bool, str]:
     """判断当前集合是否与 chunks.jsonl 匹配，返回（是否可用, 原因）。"""

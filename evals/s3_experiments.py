@@ -14,7 +14,8 @@ from collections import defaultdict
 import numpy as np
 
 from src.core import config as C
-from src.core.clients import embed_texts
+from src.ingestion.embedder import embed_texts
+from src.retrieval import vector_store as vs
 from src.ingestion.chunks import load_chunks
 
 K = 5
@@ -99,9 +100,9 @@ def evaluate(
 
 # ------------------------------------------------------------------ 主流程
 def main() -> int:
-    meta, chunks = load_chunks()
-    chunks = [c for c in chunks]
-    vectors = np.load(C.VECTORS)
+    _, chunks = load_chunks()
+    client = vs.get_client()
+    vectors = vs.dump_vectors(client)
     cases = [json.loads(x) for x in C.BENCH.read_text(encoding="utf-8").splitlines() if x.strip()]
 
     print(f"索引 {vectors.shape}，评测 {len(cases)} 题")

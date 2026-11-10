@@ -31,7 +31,6 @@ BENCH = EVAL_DIR / "bench_450.jsonl"
 
 # L3 索引层（不进仓库）
 INDEX_DIR = DATA / "index"
-VECTORS = INDEX_DIR / "vectors.npy"
 INDEX_META = INDEX_DIR / "index_meta.json"
 
 # Qdrant（Docker 单容器，数据挂在 data/index/qdrant/）

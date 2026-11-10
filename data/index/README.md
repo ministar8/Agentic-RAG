@@ -22,7 +22,7 @@ python -m src.ingestion.indexer
 
 ## 什么时候会失效
 
-`index_meta.json` 里存着 `chunks.jsonl` 的 `sha256`。以下任一情况会让它失效，建索引脚本会拒绝执行并要求先重跑 S2：
+`index_meta.json` 里存着 `chunks.jsonl` 的 `sha256`。以下任一情况会让它失效，建索引脚本会拒绝执行并要求先重跑切分：
 
 - 改了 `documents/*.md` 但没重跑切分
 - 重跑了切分但块数变了

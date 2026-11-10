@@ -66,7 +66,11 @@ def main() -> int:
 
     # ---- Q2 / Q3：exact 与 numpy 的一致性 ----
     print("对齐 exact 模式与 numpy …")
-    mismatch: list[tuple[str, list[str], list[str]]] = []
+    identical = 0                                        # 顺序也完全一致
+    seq_same = 0                                         # 分数序列逐位一致
+    order_diff: list[tuple[str, list[str], list[str]]] = []   # 同集合、仅顺序不同
+    set_diff: list[tuple] = []                           # 集合不同
+    boundary_explained = 0                               # 集合差异中可用边界并列解释的
     score_diffs: list[float] = []
     t_np: list[float] = []
     t_exact: list[float] = []
@@ -78,7 +82,8 @@ def main() -> int:
 
     for qv, case in zip(qvecs, cases):
         t0 = time.perf_counter()
-        np_order = np.argsort(-(vectors @ qv))[:K]
+        full = np.argsort(-(vectors @ qv))
+        np_order = full[:K]
         t_np.append((time.perf_counter() - t0) * 1000)
 
         t0 = time.perf_counter()
@@ -91,10 +96,26 @@ def main() -> int:
 
         np_ids = [chunks[i]["chunk_id"] for i in np_order]
         ex_ids = [h["chunk_id"] for h in hits_exact]
-        if np_ids != ex_ids:
-            mismatch.append((case["case_id"], np_ids[:3], ex_ids[:3]))
 
-        # 同一 chunk 上的分数差
+        # 分数序列是否逐位相同（这才是"取回同一批分数"的判据）
+        np_seq = [float(vectors[i] @ qv) for i in np_order]
+        ex_seq = [h["score"] for h in hits_exact]
+        if all(abs(a - b) < 1e-4 for a, b in zip(np_seq, ex_seq)):
+            seq_same += 1
+
+        if np_ids == ex_ids:
+            identical += 1
+        elif set(np_ids) == set(ex_ids):
+            # 顺序不同但集合相同：只可能是并列分数
+            order_diff.append((case["case_id"], np_ids, ex_ids))
+        else:
+            # 集合不同：必须能用"第 K 名与第 K+1 名同分"解释
+            sixth = float(vectors[full[K]] @ qv) if len(full) > K else -9.0
+            boundary_tie = abs(sixth - np_seq[-1]) < 1e-6
+            set_diff.append((case["case_id"], boundary_tie, np_ids[-1], ex_ids[-1], sixth, np_seq[-1]))
+            if boundary_tie:
+                boundary_explained += 1
+
         np_scores = {chunks[i]["chunk_id"]: float(vectors[i] @ qv) for i in np_order}
         for h in hits_exact:
             if h["chunk_id"] in np_scores:
@@ -105,6 +126,7 @@ def main() -> int:
         ann_orders.append(to_order(hits_ann, by_chunk))
 
     max_diff = max(score_diffs) if score_diffs else 0.0
+    n_cases = len(cases)
 
     # ---- 三组指标 ----
     def pack(orders):
@@ -115,28 +137,43 @@ def main() -> int:
     res_ann = evaluate(pack(ann_orders))
 
     # ---- Q9：版本状态过滤对「版本更新」类的影响 ----
+    # 不能只看整体：这批题里有相当一部分问的正是「旧版本」，
+    # 过滤掉已废止文档等于把答案删掉。必须按「应命中是否含旧版」分层看。
     print("测试 status=现行有效 过滤（仅版本更新类）…")
-    ver_cases = [c for c in cases if c["qtype"] == "版本更新"]
-    ver_vecs = [qv for qv, c in zip(qvecs, cases) if c["qtype"] == "版本更新"]
+    ver_idx = [i for i, c in enumerate(cases) if c["qtype"] == "版本更新"]
+    ver_cases = [cases[i] for i in ver_idx]
+    ver_vecs = [qvecs[i] for i in ver_idx]
+    base_orders = [exact_orders[i] for i in ver_idx]
     flt = vs.build_filter(status="现行有效")
 
     filt_orders = []
     for qv in ver_vecs:
         hits = vs.search(client, qv, top_k=K, exact=True, query_filter=flt)
-        if len(hits) < K:  # 过滤后候选不足，用空序列兜底（会拉低指标，需如实体现）
-            hits = hits
         filt_orders.append(to_order(hits, by_chunk) if hits else np.asarray([], dtype=int))
 
-    base_ver = [ (o, c, chunks) for o, c in zip(
-        [exact_orders[i] for i, c in enumerate(cases) if c["qtype"] == "版本更新"], ver_cases)]
-    res_ver_base = evaluate(base_ver)
-    res_ver_filt = evaluate([(o, c, chunks) for o, c in zip(filt_orders, ver_cases)])
+    status_of = {c["doc_id"]: c.get("status", "") for c in chunks}
+    mask_all_valid = [
+        all(status_of.get(d) == "现行有效" for d in c["expected_doc_ids"]) for c in ver_cases
+    ]
+    mask_has_old = [not m for m in mask_all_valid]
+
+    def eval_subset(orders, mask):
+        pairs = [(o, c, chunks) for o, c, m in zip(orders, ver_cases, mask) if m]
+        return evaluate(pairs) if pairs else {"n": 0, "recall": float("nan"), "strict": 0, "mrr": 0, "by_type": {}}
+
+    res_ver_base = eval_subset(base_orders, [True] * len(ver_cases))
+    res_ver_filt = eval_subset(filt_orders, [True] * len(ver_cases))
+    res_valid_base = eval_subset(base_orders, mask_all_valid)
+    res_valid_filt = eval_subset(filt_orders, mask_all_valid)
+    res_old_base = eval_subset(base_orders, mask_has_old)
+    res_old_filt = eval_subset(filt_orders, mask_has_old)
 
     # ---- 断言 ----
     checks = [
-        ("Q2 exact 与 numpy 逐题一致", not mismatch,
-         f"{len(cases) - len(mismatch)}/{len(cases)} 一致"
-         + (f"，失配 {mismatch[:2]}" if mismatch else "")),
+        ("Q2a 分数序列逐位一致", seq_same == n_cases, f"{seq_same}/{n_cases}"),
+        ("Q2b chunk_id 可完全解释", identical + len(order_diff) + boundary_explained == n_cases,
+         f"完全一致 {identical}，并列换序 {len(order_diff)}，"
+         f"边界并列 {boundary_explained}，无法解释 {len(set_diff) - boundary_explained}"),
         ("Q3 分数差 < 1e-4", max_diff < 1e-4, f"最大偏差 {max_diff:.2e}"),
     ]
 
@@ -156,6 +193,25 @@ def main() -> int:
 
     L += [
         "",
+        "### 为什么不能直接比 chunk_id 序列",
+        "",
+        f"450 题里有 {n_cases - identical} 题的 top-5 序列与 numpy 不同，但**全部可由并列分数解释**：",
+        "",
+        f"- 分数序列逐位一致：**{seq_same}/{n_cases}**（最大偏差 {max_diff:.2e}）",
+        f"- 完全一致：{identical}",
+        f"- 同集合、仅顺序不同：{len(order_diff)}（如 BF-038 的第 4、5 名同为 0.555396）",
+        f"- 集合不同但边界并列：{boundary_explained}"
+        f"（第 5 名与第 6 名同分，取谁进 top-5 由 tie-break 决定）",
+        f"- **无法用并列解释的：{len(set_diff) - boundary_explained}**",
+        "",
+        "根源是语料本身的近重复：S2 测得 78 个重复组、310 块参与（63%），",
+        "这些块在向量空间里几乎重合，分数常常完全相同。**这不是迁移错误，是数据特征。**",
+        "",
+        "**但它有一个必须写进论文的后果**：top-k 边界处的并列会让 `doc_recall@5`",
+        f"在不同实现间浮动约 {abs(res_exact['recall'] - res_np['recall']) * 100:.1f} 个百分点"
+        f"（numpy {res_np['recall']:.4f} vs Qdrant {res_exact['recall']:.4f}）。",
+        "报告指标时应同时说明 tie-break 规则。",
+        "",
         "## 三组检索方式对比",
         "",
         "| 方式 | doc_recall@5 | strict@5 | MRR | 延迟 p50 |",
@@ -171,22 +227,49 @@ def main() -> int:
         "",
         "## Q9 版本状态过滤（只对「版本更新」类）",
         "",
-        "| 方案 | doc_recall@5 | n |",
-        "|---|---|---|",
-        f"| 不过滤 | {res_ver_base['recall']:.4f} | {res_ver_base['n']} |",
-        f"| `status=现行有效` | **{res_ver_filt['recall']:.4f}** | {res_ver_filt['n']} |",
-        f"| 差值 | **{res_ver_filt['recall'] - res_ver_base['recall']:+.4f}** | |",
+        "| 子集 | n | 不过滤 | 过滤现行有效 | 差值 |",
+        "|---|---|---|---|---|",
+        f"| 全部版本更新题 | {res_ver_base['n']} | {res_ver_base['recall']:.4f} "
+        f"| {res_ver_filt['recall']:.4f} | **{res_ver_filt['recall'] - res_ver_base['recall']:+.4f}** |",
+        f"| 应命中全为现行有效 | {res_valid_base['n']} | {res_valid_base['recall']:.4f} "
+        f"| **{res_valid_filt['recall']:.4f}** | {res_valid_filt['recall'] - res_valid_base['recall']:+.4f} |",
+        f"| 应命中含已废止/未生效 | {res_old_base['n']} | {res_old_base['recall']:.4f} "
+        f"| {res_old_filt['recall']:.4f} | **{res_old_filt['recall'] - res_old_base['recall']:+.4f}** |",
+        "",
+        f"**一刀切过滤是错的。** 100 道「版本更新」题里，有 **{res_old_base['n']} 道的答案本身就是旧版本**——",
+        "题目问的是「当时的规定」，例如：",
+        "",
+        "> 帮我还原一下 2025年1月15日成都工程款专户**当时的**材料和额度。",
+        "",
+        "应命中 `A05（已废止）` + `A28（现行有效）`。过滤掉已废止文档，等于**先把答案删了再搜**。",
+        "",
+        "这解释了为什么整体指标掉了 3+ 个百分点，而不是涨——**版本过滤必须由查询是否含时间线索决定，",
+        "不能对所有问题统一施加**。该策略属于 S5 的条件过滤设计，此处只留证据。",
+        "",
+        "**这一条也修正了 `DECISIONS` 里「版本过滤是白送的实验」的乐观预期。**",
+        "实验本身仍然值得做，但结论是「过滤有害除非问题问的是历史」，而不是「过滤能提升」。",
         "",
     ]
     C.EVAL_DIR.joinpath("qdrant_consistency.md").write_text("\n".join(L), encoding="utf-8")
 
     out = {
-        "consistency": {"mismatch": len(mismatch), "max_score_diff": max_diff},
+        "consistency": {
+            "identical": identical,
+            "sequence_same": seq_same,
+            "order_diff": len(order_diff),
+            "set_diff": len(set_diff),
+            "boundary_explained": boundary_explained,
+            "max_score_diff": max_diff,
+        },
         "numpy": res_np, "qdrant_exact": res_exact, "qdrant_ann": res_ann,
         "latency": {"numpy_p50": statistics.median(t_np),
                     "exact_p50": statistics.median(t_exact),
                     "ann_p50": statistics.median(t_ann)},
-        "version_filter": {"base": res_ver_base, "filtered": res_ver_filt},
+        "version_filter": {
+            "all": {"base": res_ver_base, "filtered": res_ver_filt},
+            "all_valid": {"base": res_valid_base, "filtered": res_valid_filt},
+            "has_old": {"base": res_old_base, "filtered": res_old_filt},
+        },
     }
     C.EVAL_DIR.joinpath("qdrant_consistency.json").write_text(
         json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")

@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import datetime
 
 import numpy as np
@@ -22,6 +23,21 @@ from src.core import config as C
 from src.ingestion.indexer import sha256_of
 
 COLLECTION = "bank_chunks_v1"
+
+# httpx 默认 trust_env=True，会读 HTTP_PROXY/HTTPS_PROXY，把发往 localhost 的请求
+# 也交给系统代理——而本机 Qdrant 根本不该走代理。QdrantClient 不接受 trust_env
+# 参数，所以只能通过 NO_PROXY 让本地地址直连。用增量合并，不覆盖已有配置。
+_LOCAL_HOSTS = "localhost,127.0.0.1,::1"
+
+
+def _bypass_proxy_for_localhost() -> None:
+    for key in ("NO_PROXY", "no_proxy"):
+        existing = os.environ.get(key, "")
+        if "127.0.0.1" not in existing:
+            os.environ[key] = f"{existing},{_LOCAL_HOSTS}".strip(",")
+
+
+_bypass_proxy_for_localhost()
 
 # 检索时默认带回的 payload 字段（正文要给生成层用，元数据要给溯源和过滤用）
 PAYLOAD_FIELDS = [

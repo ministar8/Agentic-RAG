@@ -34,6 +34,13 @@ INDEX_DIR = DATA / "index"
 VECTORS = INDEX_DIR / "vectors.npy"
 INDEX_META = INDEX_DIR / "index_meta.json"
 
+# Qdrant（Docker 单容器，数据挂在 data/index/qdrant/）
+QDRANT_URL = "http://localhost:6333"
+QDRANT_META = INDEX_DIR / "qdrant_meta.json"
+
+# 检索候选池大小（给融合/重排留余量，不是最终出包数）
+RECALL_K = 20
+
 # 临时目录（不进仓库）
 TMP = DATA / "tmp"
 CLEAN_DIFF = TMP / "clean_diff"

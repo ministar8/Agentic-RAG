@@ -1,0 +1,247 @@
+# Qdrant 向量库设计
+
+> 替代方案见 `08-向量化与索引设计.md`（numpy 精确检索）。本文是引入 Qdrant 后的正式设计。
+> 决策依据：`DECISIONS` D24。三选一的对比过程见对话记录，结论是 Qdrant（Milvus 的 Lite 版不支持 Windows，pgvector 的中文分词要编译扩展）。
+
+---
+
+## 1. 为什么要换，换了什么不变
+
+**换的**：检索层从「numpy 矩阵乘」变成「Qdrant collection 查询」。
+
+**不换的**：
+
+| 项 | 状态 |
+|---|---|
+| `vectors.npy`（491×1024 float32） | 仍是 S3 产物，Qdrant 从它灌入 |
+| `chunks.jsonl` | 仍是块级唯一真源 |
+| embedding 模型与 query 前缀 | 不变（bge-m3 + 指令前缀） |
+| 450 题评测集与指标口径 | 不变（`doc_recall@5` 等） |
+| **0.7480 基线** | **不作废**——`exact=True` 可复现 |
+
+关键点：Qdrant 支持 `SearchParams(exact=True)` 强制暴力扫描，结果与 numpy 逐题一致。所以这次是**换后端不换语义**，S3 的全部结论继续有效。
+
+---
+
+## 2. Collection 设计
+
+### 2.1 基本配置
+
+```python
+VectorParams(size=1024, distance=Distance.COSINE)
+```
+
+| 项 | 取值 | 理由 |
+|---|---|---|
+| 名称 | `bank_chunks_v1` | 带版本号，结构变更时可并存；实际用全量重建 |
+| 维度 | 1024 | 与 bge-m3 一致 |
+| 距离 | **COSINE** | 与已有设计一致；向量已 L2 归一化，分数即余弦 |
+| `on_disk` | `False` | 491×1024×4 = 2 MB，全内存 |
+| `on_disk_payload` | `False` | payload 约 300 KB（含正文） |
+| 量化 | **不做** | scalar quantization 引入误差，与"归因要干净"的原则冲突 |
+
+### 2.2 点 ID 策略
+
+**用 `uint64` 序号（0…490），对应 `chunks.jsonl` 的行序（去掉首行 meta）。**
+
+不用 UUID 的理由：序号与 `vectors.npy` 的行号一一对应，做"Qdrant vs numpy"一致性断言时可以直接比。全量重建时 ID 重新分配，没有增量更新的需求。
+
+`payload.chunk_id` 保留原始 `A01#003`，它才是业务标识。**ID 只用于存储定位，不参与任何判断。**
+
+### 2.3 Payload schema
+
+```json
+{
+  "chunk_id": "A01#003",
+  "doc_id": "A01",
+  "doc_title": "全国工程款专用账户操作规程",
+  "status": "现行有效",
+  "version": "V3.0",
+  "effective_date": "2025-01-01",
+  "family": "工程款专用账户",
+  "section": "五、标准办理流程",
+  "section_span": ["五、标准办理流程", "六、支付启用与限额参数"],
+  "dup_group": "D02",
+  "is_template": true,
+  "char_len": 467,
+  "page_start": 2,
+  "line_start": 26,
+  "line_end": 34,
+  "text": "## 五、标准办理流程\n……"
+}
+```
+
+**为什么把 `text` 也存进去**：避免「Qdrant 返回 ID → 回查 chunks.jsonl」的双源结构。两处存同一份正文，就有漂移的可能；只在一处存，漂移不可能发生。250 KB 的代价换掉一类 bug，划算。
+
+代价是需要一致性校验（见 §5 的 Q4）。
+
+`effective_date` 用 keyword 而不是 datetime，因为存在「长期有效」「未生效」这类非日期值。
+
+---
+
+## 3. Payload 索引
+
+```python
+create_payload_index(field="status",         schema=KEYWORD)
+create_payload_index(field="doc_id",         schema=KEYWORD)
+create_payload_index(field="family",         schema=KEYWORD)
+create_payload_index(field="dup_group",      schema=KEYWORD)
+create_payload_index(field="is_template",    schema=BOOL)
+create_payload_index(field="effective_date", schema=KEYWORD)
+```
+
+**诚实说明**：491 个点下 payload 索引的收益接近于零（暴力扫一遍也只要 0.09 ms）。建立它们不是为了让当前快，而是：
+
+1. 过滤是本项目的核心手段（同族文档分数分不开，只能靠元数据），索引是配套的正确做法；
+2. 规模扩大时不需要改设计；
+3. 论文里"为过滤字段建立 payload 索引"是可写的工程细节。
+
+---
+
+## 4. HNSW 参数
+
+```python
+HnswConfigDiff(m=16, ef_construct=100)
+```
+
+| 参数 | 取值 | 说明 |
+|---|---|---|
+| `m` | 16 | 每节点连边数，Qdrant 默认 |
+| `ef_construct` | 100 | 建图候选数，默认 |
+| `hnsw_ef`（查询时） | 128 | 搜索候选数，默认 |
+| `full_scan_threshold` | 保持默认（10 KB） | 我们的集合 2 MB **高于**该阈值，因此会真正走 HNSW；若调大，Qdrant 会自动退化为暴力扫描，**对照实验就失去意义** |
+
+**必须说清楚的一点**：491 个点远低于 HNSW 的适用规模。这个量级的图基本是单层，参数（m/ef）的影响可以忽略。保留默认值的理由是**可迁移性**——换了生产规模不用重设计，而不是"这样更快"。
+
+**实测预期**：HNSW 在这个规模上很可能**比暴力扫描更慢**（图遍历的常数开销大于一次矩阵乘）。如果实测如此，这本身就是一个可写的结论：**索引类型的收益与数据规模强相关**。
+
+---
+
+## 5. 检索设计
+
+### 5.1 两条路径，一个参数
+
+| 路径 | 参数 | 用途 |
+|---|---|---|
+| **精确** | `SearchParams(exact=True)` | 评测基准；与 numpy 逐题对齐，保证 0.7480 可比 |
+| **近似** | `SearchParams(exact=False, hnsw_ef=128)` | 产品路径；与精确路径的差 = ANN 召回损失 |
+
+**这是引入 Qdrant 的主要收益**：ANN 的代价第一次变成可测量的量，而不是"说不清"。
+
+### 5.2 查询流程
+
+```
+query 文本
+  → 加指令前缀（config.QUERY_PREFIX_MODE）
+  → embedding（1024，已归一化）
+  → query_points(
+        collection_name="bank_chunks_v1",
+        query=vec,
+        limit=RECALL_K,          # 20，给融合/重排留候选
+        search_params=SearchParams(exact=...),
+        query_filter=可选,
+        with_payload=["chunk_id","doc_id","section","section_span",
+                      "dup_group","is_template","text"],
+     )
+  → 映射为 Evidence（保留 score / rank / payload）
+```
+
+**召回取 20 而不是 5**：后续 S4/S5 要做多路融合与重排，需要候选池。`limit=5` 只用于最终出包。
+
+### 5.3 过滤的时机
+
+| 场景 | 过滤条件 |
+|---|---|
+| 基线（S3/S4 对照） | 无 |
+| 版本过滤实验（V4） | `status == "现行有效"` |
+| 按文档定位 | `doc_id in [...]` |
+| 排除模板段 | `is_template == false`（或改为降权，见 §6） |
+
+**注意**：过滤会缩小候选池，可能降低召回率。这正是实验要测的——不是"加了过滤一定更好"。
+
+### 5.4 不做什么
+
+| 不做 | 原因 |
+|---|---|
+| 不做 group_by（Qdrant 的分组查询） | S3 已实测：组内硬去重使 recall 从 0.7079 降到 0.6827，会误删正确文档的块 |
+| 不做多向量（dense + sparse 同时查） | 第二阶段（BM25 路）再引入，一次只改一个变量 |
+| 不做量化 | 引入不可归因的误差 |
+| 不做 collection 别名 | 全量重建，491 点重建只要几秒，别名是过度设计 |
+
+---
+
+## 6. 一致性断言
+
+建库后必须全部通过：
+
+| # | 断言 | 方法 |
+|---|---|---|
+| Q1 | 点数 = 491 | `count()` |
+| Q2 | **exact 模式 top-5 与 numpy 逐题一致** | 450 题，比 chunk_id 序列 |
+| Q3 | 分数与 numpy 的差 < 1e-4 | 逐题最大偏差 |
+| Q4 | payload 的 `text` 与 chunks.jsonl 一致 | 抽查 20 块，比 sha256 |
+| Q5 | 必填 payload 字段齐全 | 全量遍历 |
+| Q6 | 距离度量 = COSINE、维度 = 1024 | collection info |
+
+**Q2 最关键**：它证明"换后端没有改变检索语义"。如果 Q2 不过，后面所有指标都不可信，必须停下排查。
+
+---
+
+## 7. 失效与重建
+
+```
+data/index/qdrant/           # Qdrant 存储（Docker volume，不进仓库）
+data/index/qdrant_meta.json  # 本地元数据（进仓库？否，随 index 一起忽略）
+```
+
+`qdrant_meta.json` 记录：
+
+| 字段 | 用途 |
+|---|---|
+| `collection` | 集合名 |
+| `count` / `dim` | 规模自检 |
+| `model` | embedding 模型 |
+| `query_prefix_mode` | 前缀方案 |
+| `chunks_sha256` | **失效判定依据** |
+| `vectors_sha256` | 向量文件指纹 |
+
+加载前比对 `chunks_sha256`，不一致就拒绝并提示重建。**不用时间戳判断**——重跑一次时间就变，但内容可能没变（这条在 S2 已经踩过一次）。
+
+重建流程（幂等）：
+
+```
+drop_collection(name)  →  create_collection(...)  →  建 payload 索引
+  →  upsert（batch=64，wait=True）  →  写 qdrant_meta.json  →  跑 Q1–Q6
+```
+
+---
+
+## 8. 容器与运行
+
+```bash
+docker run -d --name qdrant \
+  -p 6333:6333 -p 6334:6334 \
+  -v "<项目>/data/index/qdrant:/qdrant/storage" \
+  qdrant/qdrant:latest
+```
+
+| 项 | 值 |
+|---|---|
+| REST | `http://localhost:6333` |
+| gRPC | `localhost:6334` |
+| 存储 | 挂到 `data/index/qdrant/`（进 `.gitignore`） |
+| 健康检查 | `GET /healthz` 或 `GET /collections` |
+
+**答辩前检查**：容器是否在跑。`docker ps | grep qdrant` 一条命令。若机器不能跑 Docker，本设计不可用——这是引入 Qdrant 的固有代价，必须在论文"部署要求"里写明。
+
+---
+
+## 9. 待实测回填
+
+| # | 项 | 预期 |
+|---|---|---|
+| Q2 | exact vs numpy 一致性 | 应 100% 一致，否则排查 |
+| Q7 | exact vs HNSW 的 `doc_recall@5` | 差异可能为 0（491 点单层图覆盖良好） |
+| Q8 | exact vs HNSW 的延迟 | **HNSW 可能更慢** |
+| Q9 | 过滤 `status=现行有效` 对「版本更新」类的影响 | 预期显著提升（S3 已证分数不可分） |
+| Q10 | payload 索引对查询耗时的影响 | 应可忽略 |

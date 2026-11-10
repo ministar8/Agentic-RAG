@@ -222,15 +222,25 @@ def build_filter(**eq_fields) -> models.Filter | None:
 def search(
     client: QdrantClient,
     query_vec: np.ndarray,
+    *,
+    exact: bool,
     top_k: int = 20,
-    exact: bool = True,
     query_filter: models.Filter | None = None,
     hnsw_ef: int = 128,
 ) -> list[dict]:
     """检索，返回按分数降序的 dict 列表。
 
-    exact=True 走暴力扫描，与 numpy 的点积结果一致——这是评测基准。
-    exact=False 走 HNSW，是产品路径，两者之差就是 ANN 的召回损失。
+    `exact` 刻意**不给默认值**，强制调用方每次声明。原因是两种误用的代价不对称：
+
+    - 评测忘了传 `exact=True` → 指标混入 ANN 误差（0–0.4pp），而且**看不出来**，
+      因为 ANN 的结果本身完全正常，不会报错；
+    - 产品忘了传 `exact=False` → 只是少了 0.0X ms，无实质损失。
+
+    所以不给默认值。两条路径的约定：
+
+    - **评测 / 实验**：`exact=True`，全扫描，与 numpy 逐题可比、可归因
+    - **产品 / 演示**：`exact=False`，走 HNSW。ef=128 时指标与 exact 持平
+      （实测差异 0–0.4pp，在噪声内），而语料扩大后会自动受益
     """
     result = client.query_points(
         collection_name=COLLECTION,

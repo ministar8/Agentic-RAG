@@ -1,15 +1,15 @@
 {
   "consistency": {
-    "identical": 389,
+    "identical": 393,
     "sequence_same": 450,
-    "order_diff": 36,
-    "set_diff": 25,
-    "boundary_explained": 25,
-    "max_score_diff": 1.4429473882415778e-07
+    "order_diff": 33,
+    "set_diff": 24,
+    "boundary_explained": 24,
+    "max_score_diff": 1.1920928955078125e-07
   },
   "numpy": {
     "n": 450,
-    "recall": 0.7472645502645503,
+    "recall": 0.7465238095238095,
     "strict": 0.4866666666666667,
     "mrr": 0.8077037037037036,
     "by_type": {
@@ -30,7 +30,7 @@
         "n": 100
       },
       "逻辑推理与边界": {
-        "recall": 0.6976666666666667,
+        "recall": 0.6943333333333334,
         "n": 100
       }
     }
@@ -92,9 +92,9 @@
     }
   },
   "latency": {
-    "numpy_p50": 0.28685000143013895,
-    "exact_p50": 14.49019999927259,
-    "ann_p50": 15.149800001381664
+    "numpy_p50": 0.1676499996392522,
+    "exact_p50": 1.3699999981326982,
+    "ann_p50": 1.3446000011754222
   },
   "version_filter": {
     "all": {

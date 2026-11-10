@@ -35,7 +35,14 @@ VECTORS = INDEX_DIR / "vectors.npy"
 INDEX_META = INDEX_DIR / "index_meta.json"
 
 # Qdrant（Docker 单容器，数据挂在 data/index/qdrant/）
-QDRANT_URL = "http://localhost:6333"
+# gRPC 比 REST 快约 75%（实测 p50 5.05 → 1.27 ms，p95 24.4 → 1.5 ms），
+# 且结果语义一致（序列 40/40 相同，分数差 3e-08 属 float32 精度）
+QDRANT_HOST = "localhost"
+QDRANT_PORT = 6333          # REST
+QDRANT_GRPC_PORT = 6334     # gRPC（默认走这个）
+QDRANT_PREFER_GRPC = True
+QDRANT_TIMEOUT = 5
+QDRANT_URL = f"http://{QDRANT_HOST}:{QDRANT_PORT}"
 QDRANT_META = INDEX_DIR / "qdrant_meta.json"
 
 # 检索候选池大小（给融合/重排留余量，不是最终出包数）

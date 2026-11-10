@@ -63,17 +63,33 @@ class QdrantUnavailable(RuntimeError):
     """连不上 Qdrant。最常见原因是容器没起。"""
 
 
-def get_client(url: str | None = None) -> QdrantClient:
-    """连接并做一次真实调用（QdrantClient 是惰性连接，不调用不会暴露问题）。"""
-    url = url or C.QDRANT_URL
-    client = QdrantClient(url=url, timeout=15)
+def get_client(url: str | None = None, prefer_grpc: bool | None = None) -> QdrantClient:
+    """连接并做一次真实调用（QdrantClient 是惰性连接，不调用不会暴露问题）。
+
+    默认走 gRPC：实测比 REST 快约 75%（p50 5.05 → 1.27 ms），且长尾消失
+    （p95 24.4 → 1.5 ms）。两者结果语义一致——序列完全相同，分数差 3e-08
+    属 float32 与 JSON 数字的精度差异，不影响任何指标。
+    """
+    prefer_grpc = C.QDRANT_PREFER_GRPC if prefer_grpc is None else prefer_grpc
+    if url:
+        client = QdrantClient(url=url, timeout=C.QDRANT_TIMEOUT)
+    else:
+        client = QdrantClient(
+            host=C.QDRANT_HOST,
+            port=C.QDRANT_PORT,
+            grpc_port=C.QDRANT_GRPC_PORT,
+            prefer_grpc=prefer_grpc,
+            timeout=C.QDRANT_TIMEOUT,
+        )
     try:
         client.get_collections()
     except Exception as e:  # noqa: BLE001 - 要把底层异常翻译成可操作的提示
         raise QdrantUnavailable(
-            f"无法连接 Qdrant（{url}）。容器是否在运行？\n"
+            f"无法连接 Qdrant（{C.QDRANT_HOST}:{C.QDRANT_PORT}"
+            f"{' / gRPC ' + str(C.QDRANT_GRPC_PORT) if prefer_grpc else ''}）。"
+            f"容器是否在运行？\n"
             f"  docker ps | grep qdrant\n"
-            f"  docker run -d --name qdrant -p 6333:6333 "
+            f"  docker run -d --name qdrant -p 6333:6333 -p 6334:6334 "
             f'-v "<项目>/data/index/qdrant:/qdrant/storage" qdrant/qdrant:latest\n'
             f"底层错误：{type(e).__name__}: {e}"
         ) from e

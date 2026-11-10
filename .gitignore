@@ -1,0 +1,33 @@
+# 环境与密钥
+.env
+.env.local
+.env.prod
+!.env.example
+.venv/
+venv/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# 向量库与本地数据
+chroma_db/
+*.sqlite
+*.sqlite3
+data/raw/
+
+# 编辑器与系统
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# 日志
+*.log
+
+# 注意：evals/results/ 要进仓库
+# 论文里的每个数字都必须能从对应版本的代码复现

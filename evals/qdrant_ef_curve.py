@@ -16,9 +16,8 @@ from src.core import config as C
 from src.ingestion.embedder import embed_texts
 from src.ingestion.chunks import load_chunks
 from src.retrieval import vector_store as vs
-from evals.s3_experiments import score_case
+from evals.metrics import EVAL_K as K, score_case
 
-K = 5
 EF_LIST = (4, 8, 16, 32, 64, 128)
 
 

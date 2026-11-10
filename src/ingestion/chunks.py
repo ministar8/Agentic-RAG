@@ -29,6 +29,6 @@ def load_chunks() -> tuple[dict, list[dict]]:
         raise RuntimeError(f"{C.CHUNKS} 为空")
     meta = json.loads(lines[0])
     if meta.get("_type") != "meta":
-        raise RuntimeError("chunks.jsonl 首行不是 meta，S2 产物格式不对")
+        raise RuntimeError("chunks.jsonl 首行不是 meta，chunking 产物格式不对")
     chunks = [json.loads(x) for x in lines[1:] if x.strip()]
     return meta, chunks

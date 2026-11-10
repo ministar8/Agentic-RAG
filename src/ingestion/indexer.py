@@ -74,7 +74,7 @@ def duplicate_impact(vectors: np.ndarray, chunks: list[dict], topk: int = 5) -> 
 
 def main() -> int:
     if not C.CHUNKS.exists():
-        raise SystemExit(f"缺少 {C.CHUNKS}，先跑 S2")
+        raise SystemExit(f"缺少 {C.CHUNKS}，先跑 src.ingestion.chunking")
 
     _, chunks = load_chunks()
     texts = [c["text"] for c in chunks]

@@ -1,7 +1,7 @@
 """对照实验：query 前缀、向量维度截断、分数分布、组内去重。
 
-用法：python -m evals.s3_experiments
-产出：data/eval/s3_experiments.md / .json
+用法：python -m evals.vectorization_experiments
+产出：data/eval/vectorization_experiments.md / .json
 """
 
 from __future__ import annotations
@@ -17,36 +17,7 @@ from src.core import config as C
 from src.ingestion.embedder import embed_texts
 from src.retrieval import vector_store as vs
 from src.ingestion.chunks import load_chunks
-
-K = 5
-
-
-# ------------------------------------------------------------------ 指标
-def score_case(order: np.ndarray, chunks: list[dict], case: dict, k: int = K) -> tuple[float, int, float]:
-    """返回 (doc_recall@k, strict_hit@k, mrr@k)。
-
-    用文档级召回而不是命中率：450 题里 398 条是多目标（应命中 1–4 份），
-    用 hit@k 会把多跳题的结论吃掉。
-    """
-    expected = set(case["expected_doc_ids"])
-    top = order[:k]
-
-    got: list[str] = []
-    for i in top:
-        d = chunks[i]["doc_id"]
-        if d not in got:
-            got.append(d)
-
-    recall = len(expected & set(got)) / len(expected) if expected else 0.0
-    strict = 1 if expected <= set(got) else 0
-
-    mrr = 0.0
-    for rank, i in enumerate(top, 1):
-        if chunks[i]["doc_id"] in expected:
-            mrr = 1.0 / rank
-            break
-
-    return recall, strict, mrr
+from evals.metrics import EVAL_K as K, score_case
 
 
 def evaluate(
@@ -162,7 +133,7 @@ def main() -> int:
         "neg": {"n": len(neg_scores), "p25": pct(neg_scores, 25), "p50": pct(neg_scores, 50), "p75": pct(neg_scores, 75)},
     }
 
-    # ---- 附赠：组内去重的影响（S5 设计点的前置证据）----
+    # ---- 附赠：组内去重的影响（排序阶段设计点的前置证据）----
     dedup_result = evaluate(base_qv, vectors, chunks, cases, dedup=True)
 
     # ---- 落盘 ----
@@ -176,12 +147,12 @@ def main() -> int:
         "score_dist": dist,
         "dedup": dedup_result,
     }
-    path = C.EVAL_DIR / "s3_experiments.json"
+    path = C.EVAL_DIR / "vectorization_experiments.json"
     path.write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
 
     # ---- 报告 ----
     L = [
-        "# S3 对照实验报告",
+        "# 向量化对照实验报告",
         "",
         f"- 索引：{vectors.shape[0]} 块 × {vectors.shape[1]} 维",
         f"- 评测：{len(cases)} 题，k={K}",
@@ -219,10 +190,10 @@ def main() -> int:
         f"| 同 dup_group 去重 | **{dedup_result['recall']:.4f}** | {dedup_result['strict']:.4f} | {dedup_result['mrr']:.4f} |",
         "",
     ]
-    (C.EVAL_DIR / "s3_experiments.md").write_text("\n".join(L), encoding="utf-8")
+    (C.EVAL_DIR / "vectorization_experiments.md").write_text("\n".join(L), encoding="utf-8")
 
     print()
-    print(f"报告 → {C.EVAL_DIR / 's3_experiments.md'}")
+    print(f"报告 → {C.EVAL_DIR / 'vectorization_experiments.md'}")
     print(f"数据 → {path}")
     return 0
 

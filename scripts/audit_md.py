@@ -1,4 +1,4 @@
-"""审计 S1 产出的 100 个 Markdown 的质量。只读，不修改数据。
+"""审计 loaders 产出的 100 个 Markdown 的质量。只读，不修改数据。
 
 用法：python scripts/audit_md.py
 产出：data/tmp/md_audit.md
@@ -40,7 +40,7 @@ def parse_front_matter(text: str) -> tuple[dict[str, str], str]:
 def main() -> int:
     files = sorted(C.MD_DIR.glob("*.md"), key=lambda p: int(p.name.split("_")[0][1:]))
     if not files:
-        print("没有找到 md 文件，先跑 S1")
+        print("没有找到 md 文件，先跑 src.ingestion.loaders")
         return 2
 
     rows = []

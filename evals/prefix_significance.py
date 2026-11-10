@@ -1,7 +1,7 @@
 """对 query 前缀的增益做配对 bootstrap 显著性检验。
 
-用法：python -m evals.s3_significance
-产出：data/eval/s3_significance.md
+用法：python -m evals.prefix_significance
+产出：data/eval/prefix_significance.md
 """
 
 from __future__ import annotations
@@ -13,10 +13,9 @@ import numpy as np
 from src.core import config as C
 from src.ingestion.embedder import embed_texts
 from src.retrieval import vector_store as vs
-from evals.s3_experiments import score_case
 from src.ingestion.chunks import load_chunks
+from evals.metrics import EVAL_K as K, score_case
 
-K = 5
 ROUNDS = 5000
 
 
@@ -57,7 +56,7 @@ def main() -> int:
         by_type.setdefault(c["qtype"], []).append(float(d))
 
     lines = [
-        "# S3 显著性检验（B 指令前缀 vs A 裸查询）",
+        "# 指令前缀显著性检验（B 指令前缀 vs A 裸查询）",
         "",
         f"- 样本：{n} 题，配对（同题、同索引，仅 query 编码不同）",
         f"- 方法：配对 bootstrap，{ROUNDS} 次重采样",
@@ -90,7 +89,7 @@ def main() -> int:
         "",
     ]
 
-    path = C.EVAL_DIR / "s3_significance.md"
+    path = C.EVAL_DIR / "prefix_significance.md"
     path.write_text("\n".join(lines), encoding="utf-8")
 
     print()

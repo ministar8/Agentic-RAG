@@ -95,7 +95,7 @@ EMBED_RETRIES = 2
 #   裸查询 0.7068 → 指令前缀 0.7480，Δ +4.12pp，95% CI [+1.98, +6.36] 显著
 #   五类问题全部正向提升，逻辑推理 +7.3pp 最大，版本更新 +2.0pp 最小
 # 与 bge-m3 官方"无需 query instruction"的说法相反，但本场景 query 高度口语化
-# （中位 33 字），指令前缀带来的收益是可测的。证据见 data/eval/s3_significance.md
+# （中位 33 字），指令前缀带来的收益是可测的。证据见 data/eval/prefix_significance.md
 QUERY_PREFIX_MODE = "instruction"
 
 QUERY_PREFIXES = {

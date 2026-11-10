@@ -472,7 +472,7 @@ def main() -> int:
     ]
 
     ok = all(c[1] for c in checks) and not failures
-    report = ["# S1 加载报告", "", f"- PDF：{len(pdfs)} 份", f"- 产出 Markdown：{len(records)} 个",
+    report = ["# 加载报告", "", f"- PDF：{len(pdfs)} 份", f"- 产出 Markdown：{len(records)} 个",
               f"- 失败：{len(failures)}", "", "## 断言", "", "| 断言 | 结果 | 实测 |", "|---|---|---|"]
     report += [f"| {name} | {'✅' if passed else '❌'} | {detail} |" for name, passed, detail in checks]
     report += ["", "## status 分布（归一后）", "", "| 取值 | 数量 |", "|---|---|"]

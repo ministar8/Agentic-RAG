@@ -1,7 +1,7 @@
 """按节边界切分 Markdown，产出 chunks.jsonl 与切分报告。
 
 用法：python -m src.ingestion.chunking
-前置：data/corpus/bank/documents/*.md（S1 产物）
+前置：data/corpus/bank/documents/*.md（loaders 的产物）
 块大小参数见本文件顶部常量。
 """
 
@@ -260,7 +260,7 @@ def mark_duplicates(chunks: list[dict]) -> dict:
 def main() -> int:
     files = sorted(C.MD_DIR.glob("*.md"), key=lambda p: int(p.name.split("_")[0][1:]))
     if not files:
-        print("没有 md 文件，先跑 S1")
+        print("没有 md 文件，先跑 src.ingestion.loaders")
         return 2
 
     all_chunks: list[dict] = []
@@ -333,7 +333,7 @@ def main() -> int:
     ]
 
     ok = all(x[1] for x in checks)
-    L = ["# S2 切分报告", "", f"- 构建时间：{built_at}（仅记录，不写入 chunks.jsonl）",
+    L = ["# 切分报告", "", f"- 构建时间：{built_at}（仅记录，不写入 chunks.jsonl）",
          f"- 输入 md：{len(files)} 个", f"- 产出块：{len(all_chunks)}",
          f"- 参数：目标 {TARGET_CHARS} / 上限 {MAX_CHARS} / 短块 {MIN_CHARS} / 边界对齐节", "",
          "## 断言", "", "| 断言 | 结果 | 实测 |", "|---|---|---|"]

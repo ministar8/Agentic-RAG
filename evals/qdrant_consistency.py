@@ -17,9 +17,8 @@ from src.core import config as C
 from src.ingestion.embedder import embed_texts
 from src.ingestion.chunks import load_chunks
 from src.retrieval import vector_store as vs
-from evals.s3_experiments import score_case
+from evals.metrics import EVAL_K as K, score_case
 
-K = 5
 
 
 def to_order(hits: list[dict], by_chunk: dict[str, int]) -> np.ndarray:
@@ -198,7 +197,7 @@ def main() -> int:
         f"（第 5 名与第 6 名同分，取谁进 top-5 由 tie-break 决定）",
         f"- **无法用并列解释的：{len(set_diff) - boundary_explained}**",
         "",
-        "根源是语料本身的近重复：S2 测得 78 个重复组、310 块参与（63%），",
+        "根源是语料本身的近重复：切分阶段测得 78 个重复组、310 块参与（63%），",
         "这些块在向量空间里几乎重合，分数常常完全相同。**这不是迁移错误，是数据特征。**",
         "",
         "**但它有一个必须写进论文的后果**：top-k 边界处的并列会让 `doc_recall@5`",
@@ -238,7 +237,7 @@ def main() -> int:
         "应命中 `A05（已废止）` + `A28（现行有效）`。过滤掉已废止文档，等于**先把答案删了再搜**。",
         "",
         "这解释了为什么整体指标掉了 3+ 个百分点，而不是涨——**版本过滤必须由查询是否含时间线索决定，",
-        "不能对所有问题统一施加**。该策略属于 S5 的条件过滤设计，此处只留证据。",
+        "不能对所有问题统一施加**。该策略属于检索排序阶段的条件过滤设计，此处只留证据。",
         "",
         "**这一条也修正了 `DECISIONS` 里「版本过滤是白送的实验」的乐观预期。**",
         "实验本身仍然值得做，但结论是「过滤有害除非问题问的是历史」，而不是「过滤能提升」。",

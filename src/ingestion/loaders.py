@@ -109,19 +109,22 @@ META_KEY_LINE_RE = re.compile(
 )
 META_INLINE_RE = re.compile(r"^制度编号\s*A\d{2,3}\s*\|")
 KEEP_MARKERS = ("使用提示",)
+BULLET_RE = re.compile(r"^(?:[•·・\-*]|[（(]?[一二三四五六七八九十]+[)）]|\d+[.、)]|[①-⑩])")
+SENT_TAIL = "。！？；"
+
+PageLine = tuple[int, str]
 
 
-def strip_metadata_block(lines: list[str], title: str) -> list[str]:
+def strip_metadata_block(lines: list[PageLine], title: str) -> list[PageLine]:
     """删除正文里的元数据键值块（已进 front matter），保留「使用提示」等有语义的行。"""
-    out: list[str] = []
+    out: list[PageLine] = []
     skip_value = False
-    title_seen = False
 
-    for line in lines:
+    for page, line in lines:
         stripped = line.strip()
 
-        if not title_seen and stripped == title:
-            title_seen = True
+        # 标题只作 `#` 渲染，正文里所有同名行都是跨页页眉，全部删除
+        if title and stripped == title:
             continue
 
         if skip_value:
@@ -140,65 +143,76 @@ def strip_metadata_block(lines: list[str], title: str) -> list[str]:
             skip_value = True
             continue
 
-        out.append(line)
+        out.append((page, line))
 
     return out
 
 
-BULLET_RE = re.compile(r"^(?:[•·・\-*]|[（(]?[一二三四五六七八九十]+[)）]|\d+[.、)]|[①-⑩])")
-SENT_TAIL = "。！？；"
-
-
-def merge_wrapped_lines(lines: list[str]) -> list[str]:
+def merge_wrapped_lines(lines: list[PageLine]) -> list[PageLine]:
     """合并 PDF 硬换行。
 
-    PDF 按固定宽度断行，句子常从中间被切开（实测 59% 的长行不以句末标点收尾）。
-    规则：普通行累积到 ≥120 字且以句末标点结尾时成段；项目符号行另起；
-    短行密集的块判为表格，保持逐行不合并。
+    PDF 按固定宽度断行，句子常从中间被切开。规则：普通行累积到 ≥120 字且以句末
+    标点结尾时成段；项目符号行另起；连续 ≥4 行且行长中位 <15 判为表格，逐行保留。
+
+    段落可跨页续接——跨页断句是残留断行的主因，页码靠段落起始页记录，不插在句中。
     """
-    out: list[str] = []
+    out: list[PageLine] = []
     buf: list[str] = []
+    buf_page = 0
 
     def flush() -> None:
+        nonlocal buf_page
         if buf:
-            out.append("".join(buf))
+            out.append((buf_page, "".join(buf)))
             buf.clear()
+            buf_page = 0
 
     i = 0
     while i < len(lines):
-        raw = lines[i]
+        page, raw = lines[i]
         line = raw.strip()
 
-        if not line or line.startswith("<!--") or line.startswith("## "):
+        if not line:
             flush()
-            out.append(raw)
+            out.append((page, raw))
+            i += 1
+            continue
+
+        if line.startswith("## "):
+            flush()
+            out.append((page, line))
             i += 1
             continue
 
         if BULLET_RE.match(line):
             flush()
+            buf_page = page
             buf.append(line)
             i += 1
             continue
 
-        # 表格块：连续 ≥4 行、行长中位 <15，逐行保留
         j = i
-        block: list[str] = []
+        block: list[PageLine] = []
         while (
             j < len(lines)
-            and lines[j].strip()
-            and not lines[j].startswith("## ")
-            and not lines[j].startswith("<!--")
-            and not BULLET_RE.match(lines[j].strip())
+            and lines[j][1].strip()
+            and not lines[j][1].strip().startswith("## ")
+            and not BULLET_RE.match(lines[j][1].strip())
         ):
-            block.append(lines[j].strip())
+            block.append((lines[j][0], lines[j][1].strip()))
             j += 1
-        if len(block) >= 4 and statistics.median(len(x) for x in block) < 15:
+
+        if len(block) >= 4 and statistics.median(len(x[1]) for x in block) < 15:
+            # 表格：逐行是单元格，单元格内部还可能折行。
+            # 用空格连接成一段——保留并列关系，又不让句子被切断。
             flush()
-            out.extend(block)
+            cells = " ".join(x[1] for x in block)
+            out.append((block[0][0], cells))
             i = j
             continue
 
+        if not buf:
+            buf_page = page
         buf.append(line)
         if sum(len(x) for x in buf) >= 120 and line[-1] in SENT_TAIL:
             flush()
@@ -209,22 +223,26 @@ def merge_wrapped_lines(lines: list[str]) -> list[str]:
 
 
 def to_markdown_body(pages: list[str], title: str = "") -> str:
-    """逐页拼接，页边界插 `<!-- page:N -->`，中文序号行转 `##`，删去重复的元数据头。"""
-    chunks: list[str] = []
+    """中文序号行转 `##`，删重复元数据头，合并硬换行，页码标在段落边界。"""
+    tagged: list[PageLine] = []
     for idx, page in enumerate(pages, start=1):
-        chunks.append(f"<!-- page:{idx} -->")
         for line in page.splitlines():
-            if SECTION_RE.match(line):
-                chunks.append(f"## {line}")
-            else:
-                chunks.append(line)
-        chunks.append("")
+            stripped = line.strip()
+            tagged.append((idx, f"## {stripped}" if SECTION_RE.match(stripped) else line))
 
-    lines = strip_metadata_block("\n".join(chunks).splitlines(), title)
+    lines = strip_metadata_block(tagged, title)
     lines = merge_wrapped_lines(lines)
 
+    out: list[str] = []
+    last_page = 0
+    for page, text in lines:
+        if page != last_page:
+            out.append(f"<!-- page:{page} -->")
+            last_page = page
+        out.append(text)
+
     packed: list[str] = []
-    for line in lines:
+    for line in out:
         if not line.strip() and packed and not packed[-1].strip():
             continue
         packed.append(line)

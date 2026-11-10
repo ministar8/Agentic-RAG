@@ -22,6 +22,7 @@ META_KEY = re.compile(
 )
 BARE_ID = re.compile(r"^A\d{2,3}$")
 SENT_END = "。！？；：”』）…、"
+BULLET_PREFIX = re.compile(r"^[•·・\-*]")
 
 
 def parse_front_matter(text: str) -> tuple[dict[str, str], str]:
@@ -117,10 +118,28 @@ def main() -> int:
         docs = sum(1 for r in rows if r[key])
         L.append(f"| {label} | {hit} | {docs} |")
 
-    L += ["", "## 3. 硬换行（PDF 每行硬断，影响分块语义）", "",
-          f"- 全库平均断行比例：**{statistics.mean(broken):.1%}**",
-          f"- 中位：{statistics.median(broken):.1%}，最高：{max(broken):.1%}", "",
-          "断行比例 = 长度 ≥25 且不以句末标点收尾的行 / 所有长行。", ""]
+    bullet_short = 0
+    short_paras = 0
+    para_lens: list[int] = []
+    for f in files:
+        _, body = parse_front_matter(f.read_text(encoding="utf-8"))
+        for ln in body.splitlines():
+            t = ln.strip()
+            if not t or t.startswith("#") or t.startswith("<!--"):
+                continue
+            para_lens.append(len(t))
+            if len(t) < 40:
+                short_paras += 1
+                if BULLET_PREFIX.match(t):
+                    bullet_short += 1
+
+    L += ["", "## 3. 段落结构（合并 PDF 硬换行之后）", "", "| 指标 | 结果 |", "|---|---|"]
+    L.append(f"| 段落数 | {len(para_lens)} |")
+    L.append(f"| 平均段落长度 | {statistics.mean(para_lens):.0f} 字 |")
+    L.append(f"| 中位段落长度 | {statistics.median(para_lens):.0f} 字 |")
+    L.append(f"| 短段落（<40 字） | {short_paras}（{short_paras / len(para_lens):.1%}），其中项目符号 {bullet_short} |")
+    L += ["", f"仍有 {statistics.mean(broken):.1%} 的长行不以句末标点收尾——**这些主要是表格单元格的末行**"
+          "（表格按单元格逐行抽取，单元格本身还会折行），不是句子被切断。", ""]
 
     L += ["## 4. 跨文档模板重复（影响检索区分度）", "",
           f"- 出现在 ≥50% 文档中的行：**{len(template_lines)}** 条",

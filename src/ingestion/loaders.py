@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import statistics
 import sys
 from collections import Counter
 from pathlib import Path
@@ -144,6 +145,69 @@ def strip_metadata_block(lines: list[str], title: str) -> list[str]:
     return out
 
 
+BULLET_RE = re.compile(r"^(?:[•·・\-*]|[（(]?[一二三四五六七八九十]+[)）]|\d+[.、)]|[①-⑩])")
+SENT_TAIL = "。！？；"
+
+
+def merge_wrapped_lines(lines: list[str]) -> list[str]:
+    """合并 PDF 硬换行。
+
+    PDF 按固定宽度断行，句子常从中间被切开（实测 59% 的长行不以句末标点收尾）。
+    规则：普通行累积到 ≥120 字且以句末标点结尾时成段；项目符号行另起；
+    短行密集的块判为表格，保持逐行不合并。
+    """
+    out: list[str] = []
+    buf: list[str] = []
+
+    def flush() -> None:
+        if buf:
+            out.append("".join(buf))
+            buf.clear()
+
+    i = 0
+    while i < len(lines):
+        raw = lines[i]
+        line = raw.strip()
+
+        if not line or line.startswith("<!--") or line.startswith("## "):
+            flush()
+            out.append(raw)
+            i += 1
+            continue
+
+        if BULLET_RE.match(line):
+            flush()
+            buf.append(line)
+            i += 1
+            continue
+
+        # 表格块：连续 ≥4 行、行长中位 <15，逐行保留
+        j = i
+        block: list[str] = []
+        while (
+            j < len(lines)
+            and lines[j].strip()
+            and not lines[j].startswith("## ")
+            and not lines[j].startswith("<!--")
+            and not BULLET_RE.match(lines[j].strip())
+        ):
+            block.append(lines[j].strip())
+            j += 1
+        if len(block) >= 4 and statistics.median(len(x) for x in block) < 15:
+            flush()
+            out.extend(block)
+            i = j
+            continue
+
+        buf.append(line)
+        if sum(len(x) for x in buf) >= 120 and line[-1] in SENT_TAIL:
+            flush()
+        i += 1
+
+    flush()
+    return out
+
+
 def to_markdown_body(pages: list[str], title: str = "") -> str:
     """逐页拼接，页边界插 `<!-- page:N -->`，中文序号行转 `##`，删去重复的元数据头。"""
     chunks: list[str] = []
@@ -157,6 +221,7 @@ def to_markdown_body(pages: list[str], title: str = "") -> str:
         chunks.append("")
 
     lines = strip_metadata_block("\n".join(chunks).splitlines(), title)
+    lines = merge_wrapped_lines(lines)
 
     packed: list[str] = []
     for line in lines:
@@ -291,6 +356,14 @@ def main() -> int:
     C.MD_DIR.mkdir(parents=True, exist_ok=True)
     C.CLEAN_DIFF.mkdir(parents=True, exist_ok=True)
 
+    # 全量重建：先清空输出目录，避免旧文件名残留造成"同一文档两份"
+    for stale in list(C.MD_DIR.glob("*.md")) + list(C.CLEAN_DIFF.glob("*.md")):
+        stale.unlink()
+
+    # 全量重建：先清空输出目录，避免旧文件名残留造成"同一文档两份"
+    for stale in list(C.MD_DIR.glob("*.md")) + list(C.CLEAN_DIFF.glob("*.md")):
+        stale.unlink()
+
     records: list[dict] = []
     failures: list[str] = []
 
@@ -366,6 +439,8 @@ def main() -> int:
 
     checks = [
         ("L1 记录数 = 100", len(records) == C.EXPECTED_DOCS, f"{len(records)}"),
+        ("L1b 目录文件数 = 记录数", len(list(C.MD_DIR.glob("*.md"))) == len(records),
+         f"{len(list(C.MD_DIR.glob('*.md')))} vs {len(records)}"),
         ("L2 每份 char_len ≥ 500", all(r["char_len"] >= C.MIN_DOC_CHARS for r in records),
          f"min={min((r['char_len'] for r in records), default=0)}"),
         ("L4 status 取值合规", set(status_counter) <= set(C.STATUS_VALUES), str(dict(status_counter))),

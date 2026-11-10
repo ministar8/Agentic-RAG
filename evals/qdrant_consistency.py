@@ -14,8 +14,9 @@ from collections import defaultdict
 import numpy as np
 
 from src.core import config as C
-from src.ingestion.embedder import embed_texts
+from src.core.embedder import embed_texts
 from src.ingestion.chunks import load_chunks
+from src.ingestion.indexer import check_fresh
 from src.retrieval import vector_store as vs
 from evals.metrics import EVAL_K as K, score_case
 
@@ -50,7 +51,7 @@ def main() -> int:
     cases = [json.loads(x) for x in C.BENCH.read_text(encoding="utf-8").splitlines() if x.strip()]
     by_chunk = {c["chunk_id"]: i for i, c in enumerate(chunks)}
 
-    ok, reason = vs.check_fresh()
+    ok, reason = check_fresh()
     if not ok:
         raise SystemExit(f"{reason}，先跑 python -m src.ingestion.indexer")
 

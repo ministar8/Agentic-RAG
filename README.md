@@ -49,8 +49,15 @@ Agentic-RAG/
 └── tests/                   单测（链路稳定后再写）
 ```
 
-依赖方向单向：`service → workflow → tools → retrieval → ingestion`，全局依赖 `core/`。
-**`retrieval/` 不许 import 上层任何包**——这条守住，检索链才能脱离系统独立评测。
+**在线链与离线链并列，都只依赖 `core/`，彼此不互相依赖。**
+
+```
+在线  service → workflow → tools → retrieval ─┐
+离线  loaders → chunking → indexer ───────────┴→ core/
+```
+
+`core/` 放共用能力（`config` / `embedder`）。**在线链不许 import `ingestion/`**——
+否则单独部署在线服务时得把 PDF 解析库一起带进镜像。`retrieval/` 现在只依赖 `core/`。
 
 ## 文档
 

@@ -14,10 +14,20 @@ import numpy as np
 
 from src.core import config as C
 from src.ingestion.chunks import load_chunks, sha256_of
-from src.ingestion.embedder import embed_texts, served_norm_probe
+from src.core.embedder import embed_texts, served_norm_probe
 from src.retrieval import vector_store as vs
 
 SAMPLE = 20
+
+
+def check_fresh() -> tuple[bool, str]:
+    """判断集合是否与 chunks.jsonl 匹配，返回（是否可用, 原因）。"""
+    if not C.INDEX_META.exists():
+        return False, "缺少 index_meta.json，需要重建索引"
+    meta = json.loads(C.INDEX_META.read_text(encoding="utf-8"))
+    if meta.get("chunks_sha256") != sha256_of(C.CHUNKS):
+        return False, "chunks.jsonl 已变化，需重建索引"
+    return True, "ok"
 
 
 def self_retrieval_check(vectors: np.ndarray, chunks: list[dict], k: int = 20) -> dict:

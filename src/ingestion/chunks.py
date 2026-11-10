@@ -1,7 +1,7 @@
 """块的读取与指纹：chunks.jsonl 的公共访问入口。
 
-被 embedder、qdrant_builder、vector_store 与评测脚本共用，因此独立成模块，
-避免从"向量化"或"灌库"模块里反向导入数据读取函数。
+被建索引模块与评测脚本共用，因此独立成模块，避免从建索引模块反向导入数据读取函数。
+在线检索包不使用本模块。
 """
 
 from __future__ import annotations

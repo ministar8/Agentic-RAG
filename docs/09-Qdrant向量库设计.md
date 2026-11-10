@@ -1,6 +1,6 @@
 # Qdrant 向量库设计
 
-> 替代方案见 `08-向量化与索引设计.md`（numpy 精确检索）。本文是引入 Qdrant 后的正式设计。
+> 编码与度量结论见 `08-向量化与索引设计.md`；本文是 Qdrant 集合、payload 索引与检索路径的正式设计。
 > 决策依据：`DECISIONS` D24。三选一的对比过程见对话记录，结论是 Qdrant（Milvus 的 Lite 版不支持 Windows，pgvector 的中文分词要编译扩展）。
 
 ---

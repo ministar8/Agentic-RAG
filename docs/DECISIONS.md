@@ -1,7 +1,7 @@
 # 决策台账
 
 > 一页看清**哪些已经锁了、哪些还没定**。锁定项不再重复讨论；要改，必须写明理由并同步更新右侧列出的文档。
-> 最后更新：2026-11-10
+> 最后更新：2026-11-11
 
 ---
 
@@ -11,8 +11,8 @@
 |---|---|---|---|---|
 | D01 | 项目根 | `C:\Users\star\Desktop\Agentic-RAG`，独立 git 仓 | 11-10 | — |
 | D02 | 定位 | **Agentic RAG 的 Corrective RAG（自纠正）分支**，显式编排的 agentic workflow | 11-10 | 00 |
-| D03 | 技术立场 | LangChain 提供组件、LangGraph 承载控制、检索链自研 | 11-10 | 00 / 01 |
-| D04 | 三个"不用" | 不用 LCEL、不用 `BaseRetriever`、不用 `create_agent` | 11-10 | 00 |
+| D03 | 技术立场 | **LangChain 组件 + LangGraph 编排 + 自研 RAG 工具** 实现 Agentic RAG：LangChain 只出 `ChatModel`/`ChatPromptTemplate`/`@tool`，其 LCEL 由 `StateGraph` 取代；自研检索链封装为 `tools/rag_search`，**调用权归图** | 11-10 | 00 / 01 |
+| D04 | 三个"不用" | 不用 LCEL（**由 LangGraph 编排取代**）、不用 `BaseRetriever`、不用 `create_agent` | 11-10 | 00 |
 | D05 | 检索链归属 | **自己写**，不复制任何既有实现 | 11-10 | 00 / 02 |
 | **D06** | **数据集** | **bank-rag-benchmark**（100 份制度 PDF + 450 条标注案例，CC BY 4.0） | **11-10** | **04 / 03 / 00 / 01 / README** |
 | D07 | 领域 | 对公账户运营制度（单领域） | 11-10 | 全部 |
@@ -40,6 +40,7 @@
 | **D29** | **indexer 只做编排** | 13 项断言按被测对象拆到 `ingestion/checks.py`；`indexer.py` 从 229 行降到 138 行，不含任何断言定义。读取入口补数据契约校验，实测 6 类损坏（ID 重复 / 缺字段 / char_len 不符 / text 空 / 块数不符 / 类型错）全部在读取时拦截 | 11-10 | 02 / 08 |
 | **D30** | **config 只放跨模块共用的路径与参数** | 阶段专用常量（`EXPECTED_DOCS` / `MIN_DOC_CHARS` / `STATUS_VALUES`）移回 `loaders.py` 就地定义；删除 4 个死常量（`QDRANT_URL` / `RECALL_K` / `HEADER_PAGE_RATIO` / `HEADER_MAX_LEN`，后者注释还与已改的固定模式匹配实现矛盾）；HNSW 阈值与前缀的实验结论注释精简为指向 docs（R14） | 11-11 | 02 / 08 / 09 |
 | **D31** | **领域关系索引：已设计、未实现** | `docs/10` 定义从文档头部「使用提示」抽取 `doc→doc` 边（实测 57/100 份、60 条去重边）。**不引入 LlamaIndex**，不建树/图索引框架；只做检索后的条件化加权，不做硬过滤（D25）。触发条件是分层归因显示失败集中在跨文档多跳；当前无代码、无产物 | 11-11 | 10 |
+| **D32** | **RAG 检索作为 agent 的 tool，调用权归图** | `tools/rag_search` 用 `@tool` 包装自研 `retrieve()`；由 `workflow/` 的 `retrieve` 节点**显式调用**，不用 `ToolNode`、不让模型自主生成 tool_calls。理由：模型自主决策会使检索次数不可控、指标无法复现；工具不感知图与调用次数，检索链因此可独立评测、整体替换 | 11-11 | 00 / 01 / 03 |
 ## 二、操作规则（已定，必须遵守）
 
 | # | 规则 |
@@ -63,7 +64,7 @@
 | **R17** | **校验按「谁的属性」归位，不堆在编排脚本里。** 数据契约（字段 / `chunk_id` 唯一 / `char_len` 自洽 / `n_chunks` 匹配）在 `chunks.load_chunks()` **读取时 fail-fast**，所有消费方自动受保护；切分质量（md 子串 / 长度分布 / 跨文档）留在 `chunking` 生成时；编码与集合断言分放 `checks.vector_checks()` / `checks.collection_checks()`；`indexer` 只做编排。**两层不重复**：契约不读外部文件（毫秒级），质量断言要读 md |
 | **R18** | **指标聚合只有一份实现。** `evals/metrics.py` 同时提供 `score_case`（单题）与 `aggregate` / `aggregate_cases`（汇总 + 分类型），所有评测脚本共用。理由：此前两份聚合的 `by_type` 口径不同（一处只给 recall、一处给三项），同一指标在不同报告里算法不一致是论文数字风险 |
 | **R19** | **「已设计」与「已实现」必须显式区分。** 设计稿写明状态、触发条件与验收口径；触发前不写实现代码、不产出数据文件。理由：先堆手段再找理由会破坏单一变量原则，也会让论文里出现无法归因的模块 |
-| **R20** | **RAG 检索链零框架依赖。** 查询理解、多路召回、融合、重排、打包、证据包契约、失败归因、评测入口全部自研，`src/retrieval/` 只允许 import `core/`、`qdrant-client`、标准库与 numpy。LangChain 仅用于生成侧单次模型调用与提示模板（提示词文本写在 `prompts/`）、以及 `@tool` 函数契约；LangGraph 仅用于 `workflow/` 状态图。**禁止** LCEL、`BaseRetriever` 及任何 VectorStore/Retriever 抽象、`create_agent`、`RetrievalQA`、`create_retrieval_chain`、LlamaIndex 的任何索引/查询引擎。由 `scripts/check_deps.py` 静态扫描 `retrieval/` 的 import 兜底。**理由**：本文研究的是检索策略与分层归因，把检索交给框架就没有可归因的对象；"不用"是研究选择，不是能力缺失（D03/D04/D05） |
+| **R20** | **RAG 检索链零框架依赖。** 查询理解、多路召回、融合、重排、打包、证据包契约、失败归因、评测入口全部自研，`src/retrieval/` 只允许 import `core/`、`qdrant-client`、标准库与 numpy。LangChain 作为**组件层**：生成侧单次模型调用与提示模板（提示词文本写在 `prompts/`）、以及 `tools/` 的 `@tool` 函数契约；LangGraph 仅用于 `workflow/` 状态图并取代 LCEL。**禁止** LCEL、`BaseRetriever` 及任何 VectorStore/Retriever 抽象、`create_agent`、`RetrievalQA`、`create_retrieval_chain`、LlamaIndex 的任何索引/查询引擎。由 `scripts/check_deps.py` 静态扫描 `retrieval/` 的 import 兜底。**理由**：本文研究的是检索策略与分层归因，把检索交给框架就没有可归因的对象；"不用"是研究选择，不是能力缺失（D03/D04/D05） |
 ## 三、尚未决定
 
 | # | 待定项 | 选项 | 我的建议 | 何时必须定 |

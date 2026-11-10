@@ -41,6 +41,10 @@ FIELD_PATTERNS = {
 
 REQUIRED = ("status", "effective_date")
 
+EXPECTED_DOCS = 100
+MIN_DOC_CHARS = 500
+STATUS_VALUES = ("现行有效", "已废止", "征求意见稿/从未生效")
+
 
 # ------------------------------------------------------------------ 工具
 def sha256_of(path: Path) -> str:
@@ -455,13 +459,13 @@ def main() -> int:
         section_counts[r["doc_id"]] = sum(1 for ln in body.splitlines() if ln.startswith("## "))
 
     checks = [
-        ("L1 记录数 = 100", len(records) == C.EXPECTED_DOCS, f"{len(records)}"),
+        ("L1 记录数 = 100", len(records) == EXPECTED_DOCS, f"{len(records)}"),
         ("L1b 目录文件数 = 记录数", len(list(C.MD_DIR.glob("*.md"))) == len(records),
          f"{len(list(C.MD_DIR.glob('*.md')))} vs {len(records)}"),
-        ("L2 每份 char_len ≥ 500", all(r["char_len"] >= C.MIN_DOC_CHARS for r in records),
+        ("L2 每份 char_len ≥ 500", all(r["char_len"] >= MIN_DOC_CHARS for r in records),
          f"min={min((r['char_len'] for r in records), default=0)}"),
-        ("L4 status 取值合规", set(status_counter) <= set(C.STATUS_VALUES), str(dict(status_counter))),
-        ("L5 status 三态齐全", all(status_counter.get(v, 0) > 0 for v in C.STATUS_VALUES), ""),
+        ("L4 status 取值合规", set(status_counter) <= set(STATUS_VALUES), str(dict(status_counter))),
+        ("L5 status 三态齐全", all(status_counter.get(v, 0) > 0 for v in STATUS_VALUES), ""),
         ("L6 version 缺失 15–25", 15 <= version_missing <= 25, str(version_missing)),
         ("L8 无残留页眉", leftovers_header == 0, str(leftovers_header)),
         ("L9 无残留页码", leftovers_page == 0, str(leftovers_page)),

@@ -18,7 +18,7 @@ from src.core.embedder import embed_texts
 from src.ingestion.chunks import load_chunks
 from src.ingestion.indexer import check_fresh
 from src.retrieval import vector_store as vs
-from evals.metrics import EVAL_K as K, score_case
+from evals.metrics import EVAL_K as K, aggregate_cases, score_case
 
 
 
@@ -27,21 +27,6 @@ def to_order(hits: list[dict], by_chunk: dict[str, int]) -> np.ndarray:
     return np.asarray([by_chunk[h["chunk_id"]] for h in hits], dtype=int)
 
 
-def evaluate(orders_and_cases) -> dict:
-    per_type: dict[str, list[tuple[float, int, float]]] = defaultdict(list)
-    for order, case, chunks in orders_and_cases:
-        r, s, m = score_case(order, chunks, case, K)
-        per_type[case["qtype"]].append((r, s, m))
-
-    rows = [x for v in per_type.values() for x in v]
-    overall = {
-        "n": len(rows),
-        "recall": sum(x[0] for x in rows) / len(rows),
-        "strict": sum(x[1] for x in rows) / len(rows),
-        "mrr": sum(x[2] for x in rows) / len(rows),
-        "by_type": {t: {"recall": sum(x[0] for x in v) / len(v), "n": len(v)} for t, v in per_type.items()},
-    }
-    return overall
 
 
 def main() -> int:
@@ -126,9 +111,9 @@ def main() -> int:
     def pack(orders):
         return [(o, c, chunks) for o, c in zip(orders, cases)]
 
-    res_np = evaluate(pack(np_orders))
-    res_exact = evaluate(pack(exact_orders))
-    res_ann = evaluate(pack(ann_orders))
+    res_np = aggregate_cases(pack(np_orders), K)
+    res_exact = aggregate_cases(pack(exact_orders), K)
+    res_ann = aggregate_cases(pack(ann_orders), K)
 
     # ---- Q9：版本状态过滤对「版本更新」类的影响 ----
     # 不能只看整体：这批题里有相当一部分问的正是「旧版本」，
@@ -153,7 +138,7 @@ def main() -> int:
 
     def eval_subset(orders, mask):
         pairs = [(o, c, chunks) for o, c, m in zip(orders, ver_cases, mask) if m]
-        return evaluate(pairs) if pairs else {"n": 0, "recall": float("nan"), "strict": 0, "mrr": 0, "by_type": {}}
+        return aggregate_cases(pairs, K) if pairs else {"n": 0, "recall": float("nan"), "strict": 0, "mrr": 0, "by_type": {}}
 
     res_ver_base = eval_subset(base_orders, [True] * len(ver_cases))
     res_ver_filt = eval_subset(filt_orders, [True] * len(ver_cases))

@@ -1,6 +1,8 @@
-"""评测指标：文档级召回、完全命中、MRR。"""
+"""评测指标：文档级召回、完全命中、MRR，以及统一的聚合口径。"""
 
 from __future__ import annotations
+
+from collections import defaultdict
 
 import numpy as np
 
@@ -34,3 +36,34 @@ def score_case(
             break
 
     return recall, strict, mrr
+
+
+def aggregate(
+    rows: list[tuple[float, int, float]], by_type: dict[str, list[tuple[float, int, float]]] | None = None
+) -> dict:
+    """汇总逐题结果；by_type 传分类型明细时一并返回。
+
+    所有评测脚本共用这一份口径，避免同一指标在不同报告里算法不同。
+    """
+
+    def agg(items: list[tuple[float, int, float]]) -> dict:
+        return {
+            "n": len(items),
+            "recall": sum(x[0] for x in items) / len(items) if items else float("nan"),
+            "strict": sum(x[1] for x in items) / len(items) if items else float("nan"),
+            "mrr": sum(x[2] for x in items) / len(items) if items else float("nan"),
+        }
+
+    out = agg(rows)
+    if by_type is not None:
+        out["by_type"] = {t: agg(v) for t, v in by_type.items()}
+    return out
+
+
+def aggregate_cases(orders_and_cases, k: int = EVAL_K) -> dict:
+    """从 (排序, 案例, 块列表) 序列直接算指标并按问题类型分组。"""
+    per_type: dict[str, list[tuple[float, int, float]]] = defaultdict(list)
+    for order, case, chunks in orders_and_cases:
+        per_type[case["qtype"]].append(score_case(order, chunks, case, k))
+    rows = [x for v in per_type.values() for x in v]
+    return aggregate(rows, per_type)

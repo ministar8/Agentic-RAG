@@ -17,7 +17,7 @@ from src.core import config as C
 from src.core.embedder import embed_texts
 from src.retrieval import vector_store as vs
 from src.ingestion.chunks import load_chunks
-from evals.metrics import EVAL_K as K, score_case
+from evals.metrics import EVAL_K as K, aggregate, score_case
 
 
 def evaluate(
@@ -55,17 +55,9 @@ def evaluate(
         r, s, m = score_case(order, chunks, case, k)
         per_type[case["qtype"]].append((r, s, m))
 
-    def agg(rows: list[tuple[float, int, float]]) -> dict:
-        return {
-            "n": len(rows),
-            "recall": sum(x[0] for x in rows) / len(rows),
-            "strict": sum(x[1] for x in rows) / len(rows),
-            "mrr": sum(x[2] for x in rows) / len(rows),
-        }
-
-    overall = agg([x for rows in per_type.values() for x in rows])
+    rows = [x for v in per_type.values() for x in v]
+    overall = aggregate(rows, per_type)
     overall["latency_p50"] = statistics.median(latencies)
-    overall["by_type"] = {t: agg(rows) for t, rows in per_type.items()}
     return overall
 
 

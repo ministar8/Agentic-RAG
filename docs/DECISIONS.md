@@ -38,6 +38,7 @@
 | **D27** | **family 空值 39% 不可补** | 192/491 块无 family，对应 49 份文档，其 Markdown 里**不含「文档家族」字段**（抽查 12 份为 0），非抽取遗漏而是数据源缺失。排序层若按同族过滤，只能覆盖 61% 的块；备选是从 `doc_title` 启发式推导（工程款/保函/保证金/预售资金），届时再定 | 11-10 | 09 / 待排序阶段 |
 | **D28** | **embedder 归 `core/`** | 离线灌库用 `embed_texts`、在线检索用 `embed_query`，同一个模型客户端。放 `ingestion/` 会让在线链反向依赖离线链。同时把 `check_fresh()` 从 `vector_store.py` 移回 `ingestion/indexer.py`（判断索引要不要重建本就是离线职责），并切断 `vector_store` 对 `ingestion/chunks.sha256_of` 的依赖 | 11-10 | 02 / README |
 | **D29** | **indexer 只做编排** | 13 项断言按被测对象拆到 `ingestion/checks.py`；`indexer.py` 从 229 行降到 138 行，不含任何断言定义。读取入口补数据契约校验，实测 6 类损坏（ID 重复 / 缺字段 / char_len 不符 / text 空 / 块数不符 / 类型错）全部在读取时拦截 | 11-10 | 02 / 08 |
+| **D30** | **config 只放跨模块共用的路径与参数** | 阶段专用常量（`EXPECTED_DOCS` / `MIN_DOC_CHARS` / `STATUS_VALUES`）移回 `loaders.py` 就地定义；删除 4 个死常量（`QDRANT_URL` / `RECALL_K` / `HEADER_PAGE_RATIO` / `HEADER_MAX_LEN`，后者注释还与已改的固定模式匹配实现矛盾）；HNSW 阈值与前缀的实验结论注释精简为指向 docs（R14） | 11-11 | 02 / 08 / 09 |
 ## 二、操作规则（已定，必须遵守）
 
 | # | 规则 |
@@ -59,6 +60,7 @@
 | R15 | **阶段代号（S+数字）只在对话里用，不写代码、注释、文件名、报告标题。** 代码里一律用职责名（`loaders` / `chunking` / `indexer`）或阶段名（加载 / 切分 / 索引）。**设计文档同样不用代号**——曾出现同一个代号在总纲里指「归一」、在实施计划里指「起服务骨架」的歧义。理由：阶段划分是对话中的临时编排，模块名与职责名才是长期有效的锚点；代号一旦落盘，阶段重排就要全库改。脚本名用 `vectorization_experiments` / `prefix_significance` 这类自解释名 |
 | **R16** | **在线链与离线链并列，都只依赖 `core/`，彼此不互相依赖。** `retrieval/` `tools/` `workflow/` `service/` 禁止 import `ingestion/`；共用能力（config、embedder）放 `core/`。理由：在线服务要能单独部署，不该把 PDF 解析库带进镜像。**用 `python scripts/check_deps.py` 做静态护栏**（造一个反向 import 会退出码 1） |
 | **R17** | **校验按「谁的属性」归位，不堆在编排脚本里。** 数据契约（字段 / `chunk_id` 唯一 / `char_len` 自洽 / `n_chunks` 匹配）在 `chunks.load_chunks()` **读取时 fail-fast**，所有消费方自动受保护；切分质量（md 子串 / 长度分布 / 跨文档）留在 `chunking` 生成时；编码与集合断言分放 `checks.vector_checks()` / `checks.collection_checks()`；`indexer` 只做编排。**两层不重复**：契约不读外部文件（毫秒级），质量断言要读 md |
+| **R18** | **指标聚合只有一份实现。** `evals/metrics.py` 同时提供 `score_case`（单题）与 `aggregate` / `aggregate_cases`（汇总 + 分类型），所有评测脚本共用。理由：此前两份聚合的 `by_type` 口径不同（一处只给 recall、一处给三项），同一指标在不同报告里算法不一致是论文数字风险 |
 ## 三、尚未决定
 
 | # | 待定项 | 选项 | 我的建议 | 何时必须定 |

@@ -23,9 +23,9 @@
 
 | 层 | 选型 | 边界 |
 |---|---|---|
-| 组件 | LangChain | 只用 `ChatModel` / `ChatPromptTemplate` / `@tool` / `Document`；**不用 LCEL、不用 `BaseRetriever`、不用 `create_agent`** |
+| 组件 | LangChain | **只在生成侧**用 `ChatModel` / `ChatPromptTemplate` / `@tool`；**不用 LCEL、不用 `BaseRetriever`、不用 `create_agent`、不用任何框架 RAG 链** |
 | 控制流 | LangGraph `StateGraph` | 节点、条件边、循环边界、执行痕迹 |
-| 检索 | 自研 | 多路召回 + RRF 融合 + 重排，逐档验证 |
+| **检索** | **100% 自研** | 查询理解 / 多路召回 / RRF 融合 / 重排 / 打包 / 证据包 / 失败归因全部自研；`retrieval/` **零框架依赖**，逐档验证 |
 | 服务 | FastAPI | 两个路由 + 静态托管 |
 | 前端 | 原生 HTML / JS / CSS | 无构建工具，双击即开 |
 

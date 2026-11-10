@@ -4,7 +4,9 @@
 # 在线链（检索 / 服务）：numpy、qdrant-client
 # 共用：numpy（矩阵运算）
 #
-# 到生成侧才会加 langchain-core / langchain-openai / langgraph
+# 到生成侧才会加 langchain-core / langchain-openai / langgraph，且只用于
+# 生成侧模型调用 / 提示模板 / 工具契约与 workflow 控制流。
+# retrieval/ 零框架依赖（R20，由 scripts/check_deps.py 静态检查）
 
 numpy>=2.0,<3
 qdrant-client>=1.12,<2

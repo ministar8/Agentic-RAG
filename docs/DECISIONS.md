@@ -63,6 +63,7 @@
 | **R17** | **校验按「谁的属性」归位，不堆在编排脚本里。** 数据契约（字段 / `chunk_id` 唯一 / `char_len` 自洽 / `n_chunks` 匹配）在 `chunks.load_chunks()` **读取时 fail-fast**，所有消费方自动受保护；切分质量（md 子串 / 长度分布 / 跨文档）留在 `chunking` 生成时；编码与集合断言分放 `checks.vector_checks()` / `checks.collection_checks()`；`indexer` 只做编排。**两层不重复**：契约不读外部文件（毫秒级），质量断言要读 md |
 | **R18** | **指标聚合只有一份实现。** `evals/metrics.py` 同时提供 `score_case`（单题）与 `aggregate` / `aggregate_cases`（汇总 + 分类型），所有评测脚本共用。理由：此前两份聚合的 `by_type` 口径不同（一处只给 recall、一处给三项），同一指标在不同报告里算法不一致是论文数字风险 |
 | **R19** | **「已设计」与「已实现」必须显式区分。** 设计稿写明状态、触发条件与验收口径；触发前不写实现代码、不产出数据文件。理由：先堆手段再找理由会破坏单一变量原则，也会让论文里出现无法归因的模块 |
+| **R20** | **RAG 检索链零框架依赖。** 查询理解、多路召回、融合、重排、打包、证据包契约、失败归因、评测入口全部自研，`src/retrieval/` 只允许 import `core/`、`qdrant-client`、标准库与 numpy。LangChain 仅用于生成侧单次模型调用与提示模板（提示词文本写在 `prompts/`）、以及 `@tool` 函数契约；LangGraph 仅用于 `workflow/` 状态图。**禁止** LCEL、`BaseRetriever` 及任何 VectorStore/Retriever 抽象、`create_agent`、`RetrievalQA`、`create_retrieval_chain`、LlamaIndex 的任何索引/查询引擎。由 `scripts/check_deps.py` 静态扫描 `retrieval/` 的 import 兜底。**理由**：本文研究的是检索策略与分层归因，把检索交给框架就没有可归因的对象；"不用"是研究选择，不是能力缺失（D03/D04/D05） |
 ## 三、尚未决定
 
 | # | 待定项 | 选项 | 我的建议 | 何时必须定 |

@@ -195,6 +195,77 @@ def make_chunks(doc_id: str, meta: dict[str, str], body: list[str], pages: list[
     return chunks
 
 
+DUP_OVERLAP = 0.90   # 8-gram 重叠率 ≥ 此值判为近重复
+TEMPLATE_DOCS = 5    # 同组跨越 ≥ 此数量的文档，判为模板段
+
+
+def mark_duplicates(chunks: list[dict]) -> dict:
+    """跨文档近重复检测：给块打 dup_group 与 is_template。
+
+    语料模板化严重（实测 63% 的块有 ≥90% 重叠的伙伴），不标注的话检索 top-k
+    会被同一模板段占满，doc_recall 会虚低。
+    """
+    texts = [re.sub(r"\s+", "", c["text"]) for c in chunks]
+    index: dict[str, list[int]] = {}
+    for i, t in enumerate(texts):
+        for g in {t[j : j + 8] for j in range(len(t) - 7)}:
+            index.setdefault(g, []).append(i)
+
+    pair: dict[tuple[int, int], int] = {}
+    for ids in index.values():
+        if not 1 < len(ids) <= 60:
+            continue
+        for a in range(len(ids)):
+            for b in range(a + 1, len(ids)):
+                key = (ids[a], ids[b])
+                pair[key] = pair.get(key, 0) + 1
+
+    parent = list(range(len(chunks)))
+
+    def find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a: int, b: int) -> None:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    for (a, b), n in pair.items():
+        denom = max(1, min(len(texts[a]), len(texts[b])) - 7)
+        if n / denom >= DUP_OVERLAP:
+            union(a, b)
+
+    groups: dict[int, list[int]] = {}
+    for i in range(len(chunks)):
+        groups.setdefault(find(i), []).append(i)
+
+    stats = {"pairs": 0, "groups": 0, "blocks": 0, "templates": 0}
+    gid = 0
+    for members in groups.values():
+        if len(members) < 2:
+            chunks[members[0]]["dup_group"] = ""
+            chunks[members[0]]["is_template"] = False
+            continue
+        gid += 1
+        name = f"D{gid:02d}"
+        docs = {chunks[i]["doc_id"] for i in members}
+        is_tpl = len(docs) >= TEMPLATE_DOCS
+        for i in members:
+            chunks[i]["dup_group"] = name
+            chunks[i]["is_template"] = is_tpl
+        stats["groups"] += 1
+        stats["blocks"] += len(members)
+        stats["templates"] += len(members) if is_tpl else 0
+    stats["pairs"] = sum(
+        1 for (a, b), n in pair.items()
+        if n / max(1, min(len(texts[a]), len(texts[b])) - 7) >= DUP_OVERLAP
+    )
+    return stats
+
+
 def main() -> int:
     files = sorted(C.MD_DIR.glob("*.md"), key=lambda p: int(p.name.split("_")[0][1:]))
     if not files:
@@ -217,6 +288,8 @@ def main() -> int:
         chunks = make_chunks(doc_id, meta, body, pages, line_no, md_sha)
         per_doc[doc_id] = len(chunks)
         all_chunks.extend(chunks)
+
+    dup_stats = mark_duplicates(all_chunks)
 
     header = {
         "_type": "meta",
@@ -261,6 +334,8 @@ def main() -> int:
         ("C7 均带 source_md_sha256", all(c.get("source_md_sha256") for c in all_chunks), "ok"),
         ("C8 每份 md 至少 1 块", all(v > 0 for v in per_doc.values()), f"最少 {min(per_doc.values())}"),
         ("C9 无跨文档块", all(c["doc_id"] in baselines for c in all_chunks), "ok"),
+        ("C10 近重复已标注", all("dup_group" in c for c in all_chunks),
+         f"{dup_stats['groups']} 组 / {dup_stats['blocks']} 块 / 其中模板段 {dup_stats['templates']} 块"),
     ]
 
     ok = all(x[1] for x in checks)
@@ -275,7 +350,13 @@ def main() -> int:
           f"| p90 | {sorted(sizes)[int(len(sizes)*0.9)]} |", "", "## 单块节数", ""]
     one = sum(1 for c in all_chunks if not c["section_span"])
     L += [f"- 单节块：{one}（{one/len(all_chunks):.0%}）",
-          f"- 跨节块：{len(all_chunks)-one}（{(len(all_chunks)-one)/len(all_chunks):.0%}）", ""]
+          f"- 跨节块：{len(all_chunks)-one}（{(len(all_chunks)-one)/len(all_chunks):.0%}）", "",
+          "## 近重复与模板段（跨文档）", "",
+          f"- ≥{DUP_OVERLAP:.0%} 重叠的块对：**{dup_stats['pairs']}**",
+          f"- 重复组：**{dup_stats['groups']}**，涉及块 **{dup_stats['blocks']}**"
+          f"（{dup_stats['blocks']/len(all_chunks):.0%}）",
+          f"- 其中判定为模板段（跨 ≥{TEMPLATE_DOCS} 份文档）：**{dup_stats['templates']}** 块",
+          "", "> 这些块在检索时会造成 top-k 被同一模板占满，需在排序层降权或去重。", ""]
     C.CHUNKS_REPORT.write_text("\n".join(L), encoding="utf-8")
 
     C.TMP.mkdir(parents=True, exist_ok=True)

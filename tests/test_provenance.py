@@ -47,6 +47,8 @@ class EvidenceAnchorTests(unittest.TestCase):
         patches = [
             patch.object(P, "_corpus_cache", ROWS),
             patch.object(P, "_by_id_cache", by_id),
+            # BM25 索引必须随语料重建，否则跨测试文件残留旧索引 → KeyError
+            patch.object(P, "_bm25_cache", None),
             patch.object(P, "embed_query", lambda q, **k: np.zeros(4, dtype=np.float32)),
             patch.object(P.vs, "get_client", lambda *a, **k: object()),
             patch.object(P.vs, "search", _hits),

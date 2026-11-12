@@ -16,7 +16,7 @@
 | 架构 / 依赖自检 | `python scripts/check_deps.py`（exit 0 通过） |
 | lint / 格式化 | `ruff check .` / `ruff format .` |
 | 类型 | `mypy src`（从仓库根跑） |
-| 测试（181 项，约 1 秒） | `python -m unittest discover -s tests` |
+| 测试（208 项，约 1 秒） | `python -m unittest discover -s tests` |
 | 启动自检 | `python -m src.service.health`（`--probe-llm` 才发真实请求，可能计费） |
 | 检索链验证 | `python -m src.retrieval.pipeline "<query>" --tier 4 --measure` |
 | 编排验证（stub） | `python -m src.workflow.graph "<query>" --stream`；`--graph` 只看 Mermaid 拓扑 |
@@ -36,6 +36,8 @@
 - 同一 `thread_id` 必须串行：`routes._lock_for()` 用**非阻塞** acquire，抢不到回 `ThreadBusy`。改成阻塞排队会死锁（等锁请求占满线程池，持锁请求的下一帧排不上队）。锁必须持有到 **worker 线程结束**，不能交给异步生成器的 finally——客户端断连会提前关闭生成器，而图仍在写 checkpoint。
 - `get_chat_model` 带 `@cache`，实例跨请求跨线程复用：**模型类必须无状态**，任何累积型字段都会无界增长（stub 是默认 provider，泄漏必然发生）。调用序列的断言看图的 trace，不要在模型里记日志。
 - 提示词契约校验 `prompts.validate()` 已接进 `service/app.py` 的 lifespan（在网络自检之前）。改提示词后启动即校验，不要把它退回「只有测试调」。
+- **多意图分解在 `retrieval/decompose.py`，不要挪成图节点**：`attempts` 契约是「本轮检索次数」且有不变量 `len(tried)==attempts`，分解若在图里跑两次检索，attempts 记 1 还是 2 都会破坏契约。放检索层则「一次工具调用 = 一次 attempt」，图与 state 不受影响。
+- **分解触发器不得改用题库构造常量**：`make_hard_set` 的连接词（`，另外，`/`；还有，`/`，顺带问下，`）是测试数据的生成规则，用它们当触发器等于信息泄漏。生产用通用词 + 子句边界（`另外/还有/以及/同时/顺带`）。
 
 ## 可机械检查的禁令
 括号内为执行者；提交前 `check_deps.py` 必须 exit 0。
@@ -56,6 +58,7 @@
 - 改 `QDRANT_COLLECTION` 或索引配置须重建索引（`python -m src.ingestion.indexer` 会 drop 重建）。
 - `index_meta.json` **只在全部断言通过后才落盘**：它是 `check_fresh` 与服务自检的可信基准。无条件写会让重建中断留下的残缺集合被判为新鲜且健康。
 - `chunking.DUP_GRAM_FREQ_CAP = 60` 是**经 450 题标定的检索参数，不是性能优化，不要当 bug 删掉**。删掉它会让近重复判据回到语义正确的真实 ≥90% 相似，但降权召回反而从 0.8328 降到 0.8298（上限 40 更差：0.8260；≥80 饱和）。改它必须重跑 `python -m evals.dup_cap_scan` 并记录曲线。
+- 改**多意图分解**（触发器词表 / 合并策略）必须重跑 `python -m evals.decomposition_eval` 并记录曲线。当前基线：难集合并题 0.6080、全集 0.7753；接线后合并题 0.6720、全集 0.7913；**官方 450 题零回归（触发 0 题）**。
 
 ## 代码风格
 - 中文 docstring / 注释 / commit message；docstring 以「。」结尾。
@@ -79,7 +82,8 @@ def retrieve(query: str, *, top_k: int = 5, exact: bool = True) -> dict:
 
 ## 测试与架构检查
 - 测试用 unittest（`unittest.TestCase`）：`python -m unittest discover -s tests`。
-- 现有 13 个文件 / **181 项**：`test_llm`（渠道白名单、脱敏、重试分类、流式、**stub 无状态**）、`test_prompts`（占位符契约、INCLUDE 展开、prompt_sha）、`test_state`（history reducer）、`test_generate`（三出口写 history）、`test_sessions`（checkpoint 读投影）、`test_checkpointer`（memory/sqlite）、`test_service`（SSE 帧与头、同 thread 并发、**断连持锁**、**提示词闸门接入 lifespan**、边界 400）、`test_normalize`（受保护词、空查询护栏、事件动词一致性）、`test_vectorstore`（同分并列按 chunk_id 打破）、`test_indexer`（**断言失败不盖新鲜指纹**、残缺集合检出）、`test_chunking`（**页标记剔除后的绝对行号**）、`test_infra_clients`（**重排 index 排列校验**、**编码 4xx 不重试 / 5xx 重试**、错误翻译）、`test_provenance`（**产品路径 evidence 带 chunk_id/page_start**、**出口带 query/filters_applied**、meta 档位）。后六者均用假客户端/假 urlopen/假语料/临时目录/合成 md，离线可跑。
+- 现有 14 个文件 / **208 项**：`test_llm`（渠道白名单、脱敏、重试分类、流式、**stub 无状态**）、`test_prompts`（占位符契约、INCLUDE 展开、prompt_sha）、`test_state`（history reducer）、`test_generate`（三出口写 history）、`test_sessions`（checkpoint 读投影）、`test_checkpointer`（memory/sqlite）、`test_service`（SSE 帧与头、同 thread 并发、**断连持锁**、**提示词闸门接入 lifespan**、边界 400）、`test_normalize`（受保护词、空查询护栏、事件动词一致性）、`test_vectorstore`（同分并列按 chunk_id 打破）、`test_indexer`（**断言失败不盖新鲜指纹**、残缺集合检出）、`test_chunking`（**页标记剔除后的绝对行号**）、`test_infra_clients`（**重排 index 排列校验**、**编码 4xx 不重试 / 5xx 重试**、错误翻译）、`test_provenance`（**产品路径 evidence 带 chunk_id/page_start**、出口带 query/filters_applied、meta 档位）、`test_decompose`（**单意图不触发、裸词不误切、预算恒 ≤ top_k、轮转非拼接**）。后六者均用假客户端/假 urlopen/假语料/临时目录/合成 md，离线可跑。
+- **测试若 patch `pipeline` 的语料缓存，必须同时 patch `_bm25_cache`**：否则 BM25 索引跨测试文件残留旧语料，后续测试会拿到不存在的 chunk_id 而 KeyError（已实际踩过）。
 - **出口契约**：`evidence[]` 必带 `chunk_id` 与 `page_start`（段落级溯源锚点，不受 `measure` 影响）；`to_response` 必带 `query`（含 `clues` / `filters_applied`，让条件化过滤可被观察）；`meta` 必带 `retrieval_tier`（取自 `pipeline.PRODUCT_TIER`，不要写字面量）。
 - **外部客户端的两条契约**：① 返回结构必须校验到「不会静默错位」的程度（重排 index 要是完整排列、编码返回要是等长二维数组）；② 重试只给 429/5xx/网络错误，4xx 与结构异常立即失败，且对外只抛本模块的 Error 类型。`llm.py` / `embeddings.py` 共用 `_Transient` 惯例，新增客户端照此办理。
 - **改并发或资源释放路径时，必须先证明新测试在旧代码下会失败**（临时改回旧行为跑一次再还原）。C3、H3、H4 都这样验过：原有测试全绿却照不出缺陷，因为它们没覆盖断连/失败构建/页标记剔除路径。

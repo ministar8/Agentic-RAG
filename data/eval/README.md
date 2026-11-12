@@ -47,6 +47,7 @@
 | `dup_cap_scan` | `python -m evals.dup_cap_scan` | 近重复 gram 频次上限的标定曲线（证明语义正确判据 ≠ 最优降权判据） |
 | `assess_criterion` | `python -m evals.assess_criterion` | 自纠正判据可行性：检索侧信号判别力 + oracle 改写挽回上界（不花钱） |
 | `graph_eval` | `python -m evals.graph_eval --channel-id X --model Y --limit N` | 生成侧质量与判据信号（**会产生 API 费用**） |
+| `decomposition_eval` | `python -m evals.decomposition_eval` | 多意图分解：上界 / 触发器口径 / 合并策略 / 全集净效果（免费） |
 
 前五组服务检索层，最后一组服务编排层——同样按服务对象分开看。
 

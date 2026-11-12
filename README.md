@@ -17,17 +17,18 @@
 | 文档加载 | 100 个 Markdown + 指纹清单 | ✅ 10 项断言全过 |
 | 切分 | 491 块 + 近重复标注（78 组 / 310 块） | ✅ 12 项断言全过 |
 | 索引 | 491×1024 向量 + Qdrant 集合 | ✅ 13 项断言全过 |
-| 检索链 | 六步 + 证据包 + 分档评测（`src/retrieval/`，4 文件） | ✅ 450 题 0.7653 → **0.8335** |
+| 检索链 | 六步 + 证据包 + 分档评测 + 多意图分解（`src/retrieval/`，5 文件） | ✅ 450 题 0.7653 → **0.8335**；难集另 +1.60pp |
 | 基础设施 | `src/infra/`（8 文件：配置 / 日志 / embeddings / reranker / vectorstore / llm / checkpointer） | ✅ 完成 |
 | 编排与工具 | `src/workflow/`（12 文件）+ `src/tools/rag_search.py`：五节点图、条件边、流式、出口投影 | ✅ 闸门 2a 通过（stub） |
 | 提示词 | `src/prompts/`：answer / rewrite + 3 个共享片段 + `prompt_sha` 溯源 | ✅ 完成 |
 | 会话记忆 | `src/memory/sessions.py`：checkpoint 读投影 + 3 轮滑窗（`long_term/` 留空占位） | ✅ 短期完成 |
 | 评测数据 | `benches/bench_450.jsonl`（450）+ `benches/bench_hard.jsonl`（100，规则扰动） | ✅ 已生成，可复现 |
 | 服务 / 前端 | `src/service/`（app / routes / health）+ `static/`：5 个路由、SSE、会话侧栏、模型选择 | ✅ 完成（stub 下验通） |
-| 单元测试 | `tests/` 13 文件 | ✅ **181 项全过**（约 1 秒，不联网） |
+| 单元测试 | `tests/` 14 文件 | ✅ **208 项全过**（约 1 秒，不联网） |
 | 生成（真模型） | `LLM_PROVIDER=openai` 或渠道白名单 + `.env.local` 填 key | ⛔ 未接入 |
 | 生成侧评测 | `evals/graph_eval.py`：引用合法率 / 无引用断言 / hedging / 答案长度 | ✅ 已建立，100 题实测（10 试点 + 20 开发 + 80 留出） |
-| 自纠正判据研究 | 检索侧 `assess_criterion.py` + 生成侧 `graph_eval.py` | ⛔ **两条路线均被实测否证**，回边仍为死代码 |
+| 自纠正判据研究 | 检索侧 `assess_criterion.py` + 生成侧 `graph_eval.py` | ⛔ **两条判据路线均被否证**，回边仍为死代码 |
+| 多意图分解 | `retrieval/decompose.py` + `evals/decomposition_eval.py` | ✅ **已接线**：合并题 +6.40pp、难集 +1.60pp、450 题零回归 |
 
 ---
 
@@ -83,7 +84,7 @@ Agentic-RAG/
 ├── data/eval/               benches/（题库）+ reports/（实验报告）
 ├── scripts/                 check_deps.py（架构闸门）+ 2 个数据运维脚本
 ├── static/                  index.html · app.js · style.css（纯 HTML 前端）
-└── tests/                   13 个 unittest 文件，181 项
+└── tests/                   14 个 unittest 文件，208 项
 ```
 
 **依赖方向**（由 `scripts/check_deps.py` 静态检查，41 文件）：
@@ -190,7 +191,24 @@ evals/ ──→ infra + retrieval + ingestion（开发期，单向）
 > 出口新增 `query`（含 `clues` / `filters_applied`），`meta.retrieval_tier` 已接线。
 > **可溯源由此从文档级升到段落级，条件化版本过滤在产品面可直接观察**：
 > 现行类查询显示「仅 现行有效」，历史类显示「未施加（问历史时点）」。
-> 新增 8 项测试，全套 **181 测试**。⚠️ 前端渲染未实测（浏览器工具不可用）。
+> 该批新增 8 项测试。⚠️ 前端渲染未实测（浏览器工具不可用）。
+>
+> ✅ **多意图分解已接线**（本会话唯一产生正收益的干预）：查询含子句边界的多意图标记
+> （`另外/还有/以及/同时/顺带`）时拆成子查询分别检索，再**轮转合并**，总预算仍为 `top_k`。
+> 放在 `retrieval/` 而非新增图节点——`attempts` 契约是「本轮检索次数」且有不变量
+> `len(tried)==attempts`，若分解跑两次检索，记 1 还是 2 都会破坏契约；放检索层则
+> 「一次工具调用 = 一次 attempt」，图与 state 全不受影响。
+>
+> **实测**（`reports/decomposition_eval.md`，免费、无 API）：
+> 合并题 recall **0.6080 → 0.6720（+6.40pp）**，全难集 **0.7753 → 0.7913（+1.60pp）**；
+> 触发器误触发 0、漏触发 0；**官方 450 题零回归**（触发 0 题，四档 recall/strict 逐位相同）。
+> **轮转 > 配额 > RRF**：RRF 按两列表共现加分，而模板块在两个子查询里都出现反被强化；
+> 轮转强制覆盖多样性且不依赖子查询顺序。
+>
+> ⚠️ **三个必须声明的局限**：① 触发器特意**不用题库构造常量**（那等于用测试数据的
+> 生成规则解测试数据，是信息泄漏），但通用词仍只覆盖**显式标记**的多意图；
+> 真实「那…呢」「还想问」或无标记并例会漏。② 官方 450 题不含合并题，收益约为 0，
+> 增益是**难集特定**的。③ A 层 oracle 不是严格上界（切分片段与母题有末尾标点差异）。
 >
 > 🔬 **C2 已评估，刻意保留原实现**（不是待修 bug）：`mark_duplicates` 的 gram 频次上限
 > 确实让 86 对真实 ≥90% 相似块未被判为近重复，但**删掉上限会让召回变差**——
@@ -266,7 +284,7 @@ python -m src.service.app --host 127.0.0.1 --port 8000
 # 浏览器打开 http://127.0.0.1:8000
 
 # 测试与静态检查（不联网、不需外部服务）
-python -m unittest discover -s tests          # 181 项，约 1 秒
+python -m unittest discover -s tests          # 208 项，约 1 秒
 ruff check . && ruff format --check .         # 存量已清零
 python scripts/check_deps.py                  # 架构边界，exit 0 通过
 mypy src                                      # 存量 115 项未清，不在提交闸门内

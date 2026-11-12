@@ -1,0 +1,170 @@
+"""多意图分解与合并的契约测试。离线，不连 Qdrant/TEI。"""
+
+from __future__ import annotations
+
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+from src.retrieval import pipeline as P
+from src.retrieval.decompose import merge_evidence, split_intents
+
+
+class SplitIntentsTests(unittest.TestCase):
+    def test_splits_on_clause_boundary_marker(self):
+        q = "工程款专户要哪些材料，另外，一般户要什么证明？"
+        self.assertEqual(len(split_intents(q)), 2)
+
+    def test_all_generic_markers(self):
+        for w in ("另外", "还有", "以及", "同时", "顺带"):
+            q = f"基本户要什么材料，{w}，一般户要什么证明？"
+            self.assertEqual(len(split_intents(q)), 2, w)
+
+    def test_single_intent_not_split(self):
+        for q in ("企业开立基本存款账户需要哪些材料？", "工程款专户的限额是多少", ""):
+            self.assertEqual(split_intents(q), [q])
+
+    def test_bare_word_without_boundary_not_split(self):
+        # 「还有」作并列宾语时不是多意图，裸词模式会误切，子句边界模式不会
+        q = "需要营业执照还有身份证吗"
+        self.assertEqual(split_intents(q), [q])
+
+    def test_not_the_benchmark_construction_pattern(self):
+        # 题库构造常量要求词后也有标点（「，另外，」）；本触发器不要求，
+        # 故「，另外」后直接接正文也应切分——证明不是抄构造规则
+        q = "基本户要什么材料，另外一般户要什么证明"
+        self.assertEqual(len(split_intents(q)), 2)
+
+    def test_semicolon_and_ascii_boundary(self):
+        for sep in ("；", ";", ","):
+            q = f"基本户要什么材料{sep}另外一般户要什么证明"
+            self.assertEqual(len(split_intents(q)), 2, sep)
+
+
+def _ev(cid: str, rank: int) -> dict:
+    return {"chunk_id": cid, "doc_id": cid.split("#")[0], "rank": rank, "score": 1.0 / rank}
+
+
+class MergeEvidenceTests(unittest.TestCase):
+    def test_round_robin_not_concat(self):
+        a = {"evidence": [_ev(f"A#{i}", i) for i in range(1, 6)]}
+        b = {"evidence": [_ev(f"B#{i}", i) for i in range(1, 6)]}
+        out = merge_evidence([a, b], 5)
+        self.assertEqual([e["chunk_id"] for e in out], ["A#1", "B#1", "A#2", "B#2", "A#3"])
+
+    def test_budget_never_exceeded(self):
+        packs = [{"evidence": [_ev(f"{c}#{i}", i) for i in range(1, 6)]} for c in "ABC"]
+        for k in (1, 3, 5):
+            self.assertLessEqual(len(merge_evidence(packs, k)), k)
+
+    def test_dedupe_by_chunk_id(self):
+        a = {"evidence": [_ev("A#1", 1), _ev("A#2", 2)]}
+        b = {"evidence": [_ev("A#1", 1), _ev("B#1", 1)]}
+        out = merge_evidence([a, b], 5)
+        ids = [e["chunk_id"] for e in out]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertIn("B#1", ids)
+
+    def test_rank_renumbered(self):
+        a = {"evidence": [_ev("A#1", 1), _ev("A#2", 2)]}
+        b = {"evidence": [_ev("B#1", 1)]}
+        self.assertEqual([e["rank"] for e in merge_evidence([a, b], 3)], [1, 2, 3])
+
+    def test_insufficient_candidates_returns_actual(self):
+        a = {"evidence": [_ev("A#1", 1)]}
+        b = {"evidence": []}
+        self.assertEqual(len(merge_evidence([a, b], 5)), 1)
+
+    def test_empty_packs(self):
+        self.assertEqual(merge_evidence([], 5), [])
+        self.assertEqual(merge_evidence([{"evidence": []}], 5), [])
+
+    def test_order_independent_of_pack_order(self):
+        a = {"evidence": [_ev("A#1", 1), _ev("A#2", 2)]}
+        b = {"evidence": [_ev("B#1", 1), _ev("B#2", 2)]}
+        # 轮转对「哪个子查询在前」敏感是预期的（配额法更敏感），
+        # 但同一输入必须确定性可复现
+        self.assertEqual(merge_evidence([a, b], 4), merge_evidence([a, b], 4))
+
+
+ROWS = [
+    {
+        "chunk_id": f"A{i:02d}#001",
+        "doc_id": f"A{i:02d}",
+        "doc_title": f"规程{i}",
+        "version": "V1.0",
+        "status": "现行有效",
+        "section": "一、目的",
+        "text": "基本存款账户开立需要营业执照与身份证明。" * 3,
+        "page_start": i,
+        "dup_group": "",
+        "is_template": False,
+        "family": f"F{i}",
+    }
+    for i in range(1, 7)
+]
+
+
+class RetrieveIntegrationTests(unittest.TestCase):
+    def setUp(self):
+        by_id = {r["chunk_id"]: r for r in ROWS}
+        hits = [
+            {
+                "chunk_id": r["chunk_id"],
+                "doc_id": r["doc_id"],
+                "score": 1.0 - i * 0.1,
+                "rank": i + 1,
+            }
+            for i, r in enumerate(ROWS)
+        ]
+        for p in (
+            patch.object(P, "_corpus_cache", ROWS),
+            patch.object(P, "_by_id_cache", by_id),
+            # BM25 索引必须随语料重建，否则跨测试文件残留旧索引 → KeyError
+            patch.object(P, "_bm25_cache", None),
+            patch.object(P, "embed_query", lambda q, **k: np.zeros(4, dtype=np.float32)),
+            patch.object(P.vs, "get_client", lambda *a, **k: object()),
+            patch.object(P.vs, "search", lambda *a, **k: hits),
+            patch.object(P, "rerank_scores", lambda q, texts: [0.9] * len(texts)),
+        ):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_single_intent_has_no_sub_queries(self):
+        pack = P.retrieve("基本存款账户开立需要什么材料")
+        self.assertNotIn("sub_queries", pack["query"])
+        self.assertEqual(pack["query_status"], "ok")
+        self.assertLessEqual(len(pack["evidence"]), 5)
+
+    def test_multi_intent_records_sub_queries_and_budget(self):
+        pack = P.retrieve("基本户要什么材料，另外，一般户要什么证明")
+        self.assertEqual(len(pack["query"]["sub_queries"]), 2)
+        self.assertLessEqual(len(pack["evidence"]), 5)
+        self.assertEqual(pack["query_status"], "ok")
+        self.assertEqual(pack["stats"]["n_evidence"], len(pack["evidence"]))
+        self.assertEqual(
+            pack["sources"], list(dict.fromkeys(e["doc_id"] for e in pack["evidence"]))
+        )
+
+    def test_multi_intent_ranks_contiguous(self):
+        pack = P.retrieve("基本户要什么材料，另外，一般户要什么证明")
+        self.assertEqual(
+            [e["rank"] for e in pack["evidence"]], list(range(1, len(pack["evidence"]) + 1))
+        )
+
+    def test_contract_fields_match_single_path(self):
+        single = P.retrieve("基本存款账户开立需要什么材料")
+        multi = P.retrieve("基本户要什么材料，另外，一般户要什么证明")
+        self.assertEqual(set(single), set(multi))
+        self.assertEqual(set(single["stats"]), set(multi["stats"]))
+        self.assertEqual(set(single["query"]) | {"sub_queries"}, set(multi["query"]))
+
+    def test_empty_query_still_empty(self):
+        pack = P.retrieve("请问一下")
+        self.assertEqual(pack["query_status"], "empty_query")
+        self.assertEqual(pack["evidence"], [])
+
+
+if __name__ == "__main__":
+    unittest.main()

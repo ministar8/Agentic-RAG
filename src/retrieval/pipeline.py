@@ -34,6 +34,7 @@ from src.infra import vectorstore as vs
 from src.infra.embeddings import embed_query
 from src.infra.reranker import rerank_scores
 from src.retrieval.bm25 import BM25Index
+from src.retrieval.decompose import merge_evidence, split_intents
 from src.retrieval.normalize import has_content, normalize
 
 RECALL_K = 20  # 每路召回条数
@@ -478,23 +479,71 @@ def run_chain(
 
 
 def retrieve(query: str, *, top_k: int = 5, exact: bool = True) -> dict:
-    """产品入口：默认当前实测最优配置（tier 4 全链 + U05 降权，0.834）。
+    """产品入口：默认当前实测最优配置（tier 4 全链 + U05 降权 + 多意图分解）。
 
     top_k 为证据包条数上限，与评测截断位置 EVAL_K 同义（evidence 条数 ≤ top_k）。
     归一后无检索价值（空 / 纯标点 / 只剩「请问一下」这类填充词）时返回空证据包，
     `query_status == "empty_query"`，由上层转「请补充问题」。
+
+    **多意图分解**：查询含子句边界的多意图标记时，拆成子查询分别检索再轮转合并，
+    总预算仍为 top_k。对上层透明——一次调用仍是一个 EvidencePack、一次 attempt，
+    图与 state 契约不变。分解详情记在 `query.sub_queries`，未分解时该键不存在。
+
     450 题实测链路（data/eval/reports/retrieval_eval.md，2026-11-12）：语义 0.765 →
     +关键词RRF 0.791 → +混合重排 0.800 → +条件化版本过滤 0.820 → +模板降权 0.834。
-    每一步都正增益。
+    分解在难集合并题上另 +6.4pp（全难集 +1.6pp），见 reports/decomposition_eval.md。
     """
-    return run_chain(
-        query,
-        tier=PRODUCT_TIER,
-        top_k=top_k,
-        exact=exact,
-        measure=False,
-        downweight_lam=DOWNWEIGHT_LAM,
+    subs = split_intents(query)
+    if len(subs) == 1:
+        return run_chain(
+            query,
+            tier=PRODUCT_TIER,
+            top_k=top_k,
+            exact=exact,
+            measure=False,
+            downweight_lam=DOWNWEIGHT_LAM,
+        )
+    packs = [
+        run_chain(
+            s,
+            tier=PRODUCT_TIER,
+            top_k=top_k,
+            exact=exact,
+            measure=False,
+            downweight_lam=DOWNWEIGHT_LAM,
+        )
+        for s in subs
+    ]
+    return _merge_packs(query, subs, packs, top_k)
+
+
+def _merge_packs(query: str, subs: list[str], packs: list[dict], top_k: int) -> dict:
+    """把子查询的证据包合并成一个，字段契约与单查询路径完全一致。"""
+    norm = normalize(query)
+    live = [p for p in packs if p.get("query_status") == "ok"]
+    if not live:
+        empty = _skeleton(norm, tier=PRODUCT_TIER, filters_applied={})
+        empty["query_status"] = "empty_query"
+        empty["query"]["sub_queries"] = subs
+        return empty
+
+    evidence = merge_evidence(live, top_k)
+    filters: dict = {}
+    for p in live:
+        filters.update(p["query"].get("filters_applied") or {})
+    result = _skeleton(norm, tier=PRODUCT_TIER, filters_applied=filters)
+    result["query"]["sub_queries"] = subs
+    result["evidence"] = evidence
+    result["sources"] = list(dict.fromkeys(e["doc_id"] for e in evidence))
+    result["stats"].update(
+        {
+            "n_candidates": sum(p["stats"]["n_candidates"] for p in live),
+            "n_evidence": len(evidence),
+            "top_score": evidence[0]["score"] if evidence else None,
+            "elapsed_ms": round(sum(p["stats"]["elapsed_ms"] for p in live), 1),
+        }
     )
+    return result
 
 
 # ───────────────────────── CLI（闸门 1：不经图、不经模型）─────────────────────────

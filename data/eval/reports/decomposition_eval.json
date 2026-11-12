@@ -1,0 +1,76 @@
+{
+ "n_hard": 100,
+ "n_merged": 25,
+ "k": 5,
+ "baseline_all": 0.7753333333333333,
+ "baseline_merged": 0.6080000000000001,
+ "variants": {
+  "A_oracle": {
+   "circular": false,
+   "triggered": 25,
+   "true_positive": 25,
+   "false_positive": [],
+   "false_negative": [],
+   "precision": 1.0,
+   "detection": 1.0,
+   "merged_recall": {
+    "quota": 0.6639999999999999,
+    "round_robin": 0.672,
+    "rrf": 0.638
+   },
+   "overall_recall": 0.7913333333333332,
+   "overall_delta_pp": 1.5999999999999903
+  },
+  "B_bench_joiners": {
+   "circular": true,
+   "triggered": 25,
+   "true_positive": 25,
+   "false_positive": [],
+   "false_negative": [],
+   "precision": 1.0,
+   "detection": 1.0,
+   "merged_recall": {
+    "quota": 0.6639999999999999,
+    "round_robin": 0.672,
+    "rrf": 0.6613333333333334
+   },
+   "overall_recall": 0.7913333333333332,
+   "overall_delta_pp": 1.5999999999999903
+  },
+  "G1_generic_bare": {
+   "circular": false,
+   "triggered": 26,
+   "true_positive": 25,
+   "false_positive": [
+    "HT016"
+   ],
+   "false_negative": [],
+   "precision": 0.9615384615384616,
+   "detection": 1.0,
+   "merged_recall": {
+    "quota": 0.672,
+    "round_robin": 0.6799999999999998,
+    "rrf": 0.6353333333333334
+   },
+   "overall_recall": 0.7883333333333331,
+   "overall_delta_pp": 1.299999999999979
+  },
+  "G2_generic_clause": {
+   "circular": false,
+   "triggered": 25,
+   "true_positive": 25,
+   "false_positive": [],
+   "false_negative": [],
+   "precision": 1.0,
+   "detection": 1.0,
+   "merged_recall": {
+    "quota": 0.6639999999999999,
+    "round_robin": 0.672,
+    "rrf": 0.6453333333333333
+   },
+   "overall_recall": 0.7913333333333332,
+   "overall_delta_pp": 1.5999999999999903
+  }
+ },
+ "elapsed_s": 79.5
+}

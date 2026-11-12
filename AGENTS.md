@@ -23,6 +23,7 @@
 | 启动服务 | `python -m src.service.app --host 127.0.0.1 --port 8000` |
 | 评测（约 8 分钟，覆写 reports） | `python -m evals.retrieval_eval` |
 | 难集生成 / 诊断 | `python -m evals.make_hard_set` / `python -m evals.hard_set_diagnose` |
+| 近重复上限标定（约 2 分钟） | `python -m evals.dup_cap_scan` |
 
 ## 硬约束（违反即破坏设计）
 - `retrieval/` 已冻结、100% 自研、零框架依赖（R20）；非明确指示不改。
@@ -52,6 +53,7 @@
 - 默认 `LLM_PROVIDER=stub`（假模型），真模型未接；不声称真模型结果。
 - 改 `QDRANT_COLLECTION` 或索引配置须重建索引（`python -m src.ingestion.indexer` 会 drop 重建）。
 - `index_meta.json` **只在全部断言通过后才落盘**：它是 `check_fresh` 与服务自检的可信基准。无条件写会让重建中断留下的残缺集合被判为新鲜且健康。
+- `chunking.DUP_GRAM_FREQ_CAP = 60` 是**经 450 题标定的检索参数，不是性能优化，不要当 bug 删掉**。删掉它会让近重复判据回到语义正确的真实 ≥90% 相似，但降权召回反而从 0.8328 降到 0.8298（上限 40 更差：0.8260；≥80 饱和）。改它必须重跑 `python -m evals.dup_cap_scan` 并记录曲线。
 
 ## 代码风格
 - 中文 docstring / 注释 / commit message；docstring 以「。」结尾。

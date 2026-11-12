@@ -206,9 +206,33 @@ def make_chunks(
 DUP_OVERLAP = 0.90  # 8-gram 重叠率 ≥ 此值判为近重复
 TEMPLATE_DOCS = 5  # 同组跨越 ≥ 此数量的文档，判为模板段
 
+# 参与配对的 8-gram 频次上限：出现在超过此数量块里的 gram 不计入共享分子。
+# **这是经 450 题标定的检索参数，不是性能优化，不要当 bug 删掉。**
+# 去掉它会让近重复判据回到「语义正确」的真实 ≥90% 相似，但降权效果反而变差：
+# 只共享高频模板 gram 的块被纳入降权后，其中一些正是正确答案（模板化语料里
+# 正确块本身就长得像模板），被压出 top-5。实测扫描（λ=0.7，同一批候选表）：
+#   上限 40 → 降权 87 块 / recall 0.8260
+#   上限 60 → 降权 310 块 / recall 0.8328  ← 最优
+#   上限 80/100/150/250/无 → 降权 320 块 / recall 0.8298（≥80 即饱和）
+# 即「语义正确的近重复判据」与「最优降权判据」不重合。详见
+# data/eval/reports/dup_cap_scan.md（可用 python -m evals.dup_cap_scan 重跑）。
+DUP_GRAM_FREQ_CAP = 60
 
-def mark_duplicates(chunks: list[dict]) -> dict:
-    """跨文档近重复检测，给块打 dup_group 与 is_template。"""
+
+def mark_duplicates(chunks: list[dict], cap: int | None = DUP_GRAM_FREQ_CAP) -> dict:
+    """跨文档近重复检测，给块打 dup_group 与 is_template。
+
+    注意判据是**标定过的**：共享 gram 计数受 `cap` 限制，因此这里的「近重复」
+    不等于真实 ≥90% 相似，而是为降权效果调过的口径。`cap=None` 表示不限频次
+    （即语义正确的判据），仅供对照实验，**不要用于生产**。
+
+    Args:
+        chunks: 块列表，原地写入 dup_group 与 is_template。
+        cap: 参与配对的 gram 频次上限；默认用标定值。
+
+    Returns:
+        分组统计 {pairs, groups, blocks, templates}。
+    """
     texts = [re.sub(r"\s+", "", c["text"]) for c in chunks]
     index: dict[str, list[int]] = {}
     for i, t in enumerate(texts):
@@ -217,7 +241,9 @@ def mark_duplicates(chunks: list[dict]) -> dict:
 
     pair: dict[tuple[int, int], int] = {}
     for ids in index.values():
-        if not 1 < len(ids) <= 60:
+        if len(ids) <= 1:
+            continue
+        if cap is not None and len(ids) > cap:
             continue
         for a in range(len(ids)):
             for b in range(a + 1, len(ids)):

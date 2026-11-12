@@ -1,0 +1,128 @@
+{
+  "n_chunks": 491,
+  "n_cases": 450,
+  "lam": 0.7,
+  "production_cap": 60,
+  "base_recall": 0.8204338624338624,
+  "rows": [
+    {
+      "cap": 40,
+      "n_downweighted": 87,
+      "recall": 0.825952380952381
+    },
+    {
+      "cap": 60,
+      "n_downweighted": 310,
+      "recall": 0.8328042328042328
+    },
+    {
+      "cap": 80,
+      "n_downweighted": 320,
+      "recall": 0.8298042328042328
+    },
+    {
+      "cap": 100,
+      "n_downweighted": 320,
+      "recall": 0.8298042328042328
+    },
+    {
+      "cap": 150,
+      "n_downweighted": 320,
+      "recall": 0.8298042328042328
+    },
+    {
+      "cap": 250,
+      "n_downweighted": 320,
+      "recall": 0.8298042328042328
+    },
+    {
+      "cap": null,
+      "n_downweighted": 320,
+      "recall": 0.8298042328042328
+    }
+  ],
+  "gained_blocks": [
+    "A06#003",
+    "A08#003",
+    "A18#004",
+    "A19#004",
+    "A58#004",
+    "A65#001",
+    "A67#001",
+    "A70#004",
+    "A74#004",
+    "A86#004"
+  ],
+  "gained_docs": [
+    "A06",
+    "A08",
+    "A18",
+    "A19",
+    "A58",
+    "A65",
+    "A67",
+    "A70",
+    "A74",
+    "A86"
+  ],
+  "n_cases_touching_gained": 72,
+  "worse": [
+    {
+      "case_id": "SIM-068",
+      "qtype": "相似文档",
+      "prod": 1.0,
+      "uncapped": 0.5
+    },
+    {
+      "case_id": "SIM-093",
+      "qtype": "相似文档",
+      "prod": 1.0,
+      "uncapped": 0.5
+    },
+    {
+      "case_id": "VER-006",
+      "qtype": "版本更新",
+      "prod": 0.6666666666666666,
+      "uncapped": 0.3333333333333333
+    },
+    {
+      "case_id": "VER-067",
+      "qtype": "版本更新",
+      "prod": 0.6666666666666666,
+      "uncapped": 0.0
+    },
+    {
+      "case_id": "LR-076",
+      "qtype": "逻辑推理与边界",
+      "prod": 1.0,
+      "uncapped": 0.5
+    }
+  ],
+  "better": [
+    {
+      "case_id": "SIM-030",
+      "qtype": "相似文档",
+      "prod": 0.5,
+      "uncapped": 0.75
+    },
+    {
+      "case_id": "MH-043",
+      "qtype": "多跳检索",
+      "prod": 0.8,
+      "uncapped": 1.0
+    },
+    {
+      "case_id": "MH-048",
+      "qtype": "多跳检索",
+      "prod": 0.5,
+      "uncapped": 1.0
+    },
+    {
+      "case_id": "LR-043",
+      "qtype": "逻辑推理与边界",
+      "prod": 0.6,
+      "uncapped": 0.8
+    }
+  ],
+  "elapsed_s": 111.5
+}

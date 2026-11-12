@@ -44,6 +44,7 @@
 | `vectorization_experiments` | `python -m evals.vectorization_experiments` | 切分 / 前缀 / 维度的对照实验 |
 | `prefix_significance` | `python -m evals.prefix_significance` | 查询前缀方案的显著性检验 |
 | `hard_set_diagnosis` | `python -m evals.hard_set_diagnose` | 难集的首轮退化幅度 + `assess` 判据敏感度 |
+| `dup_cap_scan` | `python -m evals.dup_cap_scan` | 近重复 gram 频次上限的标定曲线（证明语义正确判据 ≠ 最优降权判据） |
 
 前五组服务检索层，最后一组服务编排层——同样按服务对象分开看。
 

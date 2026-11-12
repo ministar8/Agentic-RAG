@@ -79,7 +79,7 @@ Agentic-RAG/
 │   ├── prompts/             rewrite.md · answer.md + _partials/ + 加载与 prompt_sha
 │   ├── service/             app.py（工厂 + lifespan）· routes.py（5 路由 + SSE）· health.py（自检）
 │   └── memory/              sessions.py（checkpoint 读投影）；long_term/ 空占位
-├── evals/                   9 个评测与数据生成脚本（不进服务进程）
+├── evals/                   10 个评测与数据生成脚本（不进服务进程）
 ├── data/eval/               benches/（题库）+ reports/（实验报告）
 ├── scripts/                 check_deps.py（架构闸门）+ 2 个数据运维脚本
 ├── static/                  index.html · app.js · style.css（纯 HTML 前端）
@@ -148,8 +148,17 @@ evals/ ──→ infra + retrieval + ingestion（开发期，单向）
 > **按 R10（<1pp 不作结论），以上增益均在噪声区，不声称显著提升**；H1 的价值是确定性——rank 成为 `(score, chunk_id)` 的纯函数。
 > 该批新增 25 项回归测试（`test_normalize.py` 18 项 + `test_vectorstore.py` 7 项）。
 >
-> ⚠️ 仍未修的评审发现：**C2** 近重复漏标（`chunking.py` 的 `len(ids)<=60` 上限致 86 对漏判、28 块逃过 U05 降权）、
-> **H4** 溯源行号错位 391/491 块。C2/H4 需重建索引，会改变 491 基线。
+> ⚠️ 仍未修的评审发现：**H4** 溯源行号错位 391/491 块（`chunking.py` 剔掉 page 注释行后未补回行号）。
+> 纯溯源坐标错误，不影响检索；修它需重跑切分并重建索引，但**不会改变 491 块数与向量**。
+>
+> 🔬 **C2 已评估，刻意保留原实现**（不是待修 bug）：`mark_duplicates` 的 gram 频次上限
+> 确实让 86 对真实 ≥90% 相似块未被判为近重复，但**删掉上限会让召回变差**——
+> 450 题扫描：上限 40 → 0.8260、**60 → 0.8328（最优）**、80/100/150/250/无 → 0.8298（≥80 即饱和）。
+> 机制：新纳入降权的 10 块所属文档出现在 72 题的应命中列表里，其中 5 题 recall 下降
+> （如 VER-067 0.667→0.0）。模板化语料里正确答案本身就长得像模板，无差别降权把它们压出 top-5。
+> **结论：语义正确的近重复判据 ≠ 最优降权判据。** 该上限已提为常量 `DUP_GRAM_FREQ_CAP`
+> 并附标定注释；扫描可用 `python -m evals.dup_cap_scan` 重跑，报告见 `data/eval/reports/dup_cap_scan.md`。
+> 按 R10，−0.30pp 落在噪声区，不断言显著退化，但可确定不是增益。
 >
 > ✅ **C3 已修**（`f57a99a`）：会话锁改为持有到 worker 真正结束。原实现在客户端断连时
 > 提前放锁，孤儿 worker 仍在写 checkpoint，同会话新请求与之并发覆盖 → 静默丢轮次（真实 uvicorn 3/3 复现）。

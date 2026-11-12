@@ -105,4 +105,4 @@ class GraphState(TypedDict, total=False):
     trace: Annotated[list[dict], operator.add]
     # 每条 {turn, node, action, reason, elapsed_ms, detail}；顺序即执行顺序。
     turn: int  # 第几轮（prepare 自增），history 与 trace 靠它分轮
-    meta: dict  # 本次运行的溯源：{model, prompt_sha, started_at}
+    meta: dict  # 本次运行的溯源：{model, retrieval_tier, prompt_sha, started_at}

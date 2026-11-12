@@ -35,8 +35,13 @@ def turn_trace(state: dict) -> list[dict]:
 def to_response(state: dict) -> dict:
     """一次问答的对外响应。派生值在这里现取，不存进 state。
 
-    `sources` / `evidence` 都来自 `pack`——state 里没有它们的副本，这里也不新建
-    第二个来源。`pack` 为 `None`（检索故障）时退化成空列表，服务层不必判 status。
+    `sources` / `evidence` / `query` 都来自 `pack`——state 里没有它们的副本，
+    这里也不新建第二个来源。`pack` 为 `None`（检索故障）时退化成空值，
+    服务层不必判 status。
+
+    `query` 带归一文本、线索与 `filters_applied`，让调用方能看到
+    **本轮是否真的施加了版本过滤**——条件化过滤是检索策略的一部分，
+    不可见就无法验证它按预期生效。
     """
     pack = state.get("pack") or {}
     return {
@@ -44,6 +49,7 @@ def to_response(state: dict) -> dict:
         "status": state.get("status", ""),
         "sources": list(pack.get("sources") or []),
         "evidence": list(pack.get("evidence") or []),
+        "query": dict(pack.get("query") or {}),
         "trace": turn_trace(state),
         "errors": list(state.get("errors") or []),
         "meta": dict(state.get("meta") or {}),

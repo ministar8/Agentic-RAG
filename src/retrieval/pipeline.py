@@ -53,6 +53,10 @@ DOWNWEIGHT_LAM = 0.7
 # 数字随重排服务端抖动与排序口径变化，**以 data/eval/reports/retrieval_eval.md 为准**。
 RERANK_BLEND_ALPHA = 0.6
 
+# 产品入口使用的档位。提为常量供编排层写进 meta.retrieval_tier，
+# 使「这个答案用的哪档检索」可追溯，避免两处各写一个 4 而漂移。
+PRODUCT_TIER = 4
+
 TIER_FEATURES = {
     1: {"use_keyword": False, "use_rerank": False, "use_version_filter": False},
     2: {"use_keyword": True, "use_rerank": False, "use_version_filter": False},
@@ -425,20 +429,21 @@ def run_chain(
 
     def evi(item: dict, rank: int) -> dict:
         row = meta[item["chunk_id"]]
-        e = {
+        return {
             "content": row["text"],
+            # chunk_id 与 page_start 是段落级溯源的锚点，**产品路径也必须带**：
+            # 只给 doc_id/section 的话，引用 [n] 仅映射到数组下标，无法定位到块。
+            "chunk_id": item["chunk_id"],
             "doc_id": row["doc_id"],
             "doc_title": row["doc_title"],
             "version": row["version"],
             "status": row["status"],
             "section": row["section"],
+            "page_start": row.get("page_start"),
             "score": item["score"],
             "rank": rank,
             "hit_by": item.get("hit_by", [item.get("route", "semantic")]),
         }
-        if measure:
-            e["chunk_id"] = item["chunk_id"]
-        return e
 
     pack_sorted = _det_sort(packed, "score") if packed else []
     evidence = [evi(it, i) for i, it in enumerate(pack_sorted, start=1)]
@@ -483,7 +488,12 @@ def retrieve(query: str, *, top_k: int = 5, exact: bool = True) -> dict:
     每一步都正增益。
     """
     return run_chain(
-        query, tier=4, top_k=top_k, exact=exact, measure=False, downweight_lam=DOWNWEIGHT_LAM
+        query,
+        tier=PRODUCT_TIER,
+        top_k=top_k,
+        exact=exact,
+        measure=False,
+        downweight_lam=DOWNWEIGHT_LAM,
     )
 
 

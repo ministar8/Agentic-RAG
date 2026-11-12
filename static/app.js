@@ -388,10 +388,10 @@ function evidencePanel(evidence, uid) {
     const head = el("div", "evidence-head");
     head.append(el("span", "evidence-num", "[" + num + "]"));
     head.append(el("span", "evidence-title", (e.doc_id || "") + "《" + (e.doc_title || "") + "》"));
-    head.append(el("span", "evidence-meta", (e.version || "") + " · " + (e.status || "") + " · " + (e.section || "")));
+    head.append(el("span", "evidence-meta", (e.version || "") + " · " + (e.status || "") + " · " + (e.section || "") + (e.page_start ? " · 第 " + e.page_start + " 页" : "")));
     card.append(head);
     card.append(el("div", "evidence-content", e.content || ""));
-    card.append(el("div", "evidence-score", "score " + (e.score != null ? Number(e.score).toFixed(4) : "—") + " · rank " + (e.rank != null ? e.rank : "—") + (e.hit_by ? " · " + e.hit_by.join("/") : "")));
+    card.append(el("div", "evidence-score", "score " + (e.score != null ? Number(e.score).toFixed(4) : "—") + " · rank " + (e.rank != null ? e.rank : "—") + (e.hit_by ? " · " + e.hit_by.join("/") : "") + (e.chunk_id ? " · " + e.chunk_id : "")));
     body.append(card);
   });
   return d;
@@ -459,6 +459,19 @@ function appendUserMsg(question) {
   scrollBottom();
 }
 
+function queryLine(q) {
+  // 条件化版本过滤是检索策略的一部分，显示出来才能验证它按预期生效
+  if (!q || !q.clues) return null;
+  const f = q.filters_applied || {};
+  const mode = q.clues.time_mode;
+  const why = mode === "historical" ? "（问历史时点）" : mode === "version_conflict" ? "（新旧对照）" : "";
+  const txt = f.status ? "仅 " + f.status : "未施加" + why;
+  const line = el("div", "sources-line");
+  line.append(el("b", null, "版本过滤："));
+  line.append(document.createTextNode(txt));
+  return line;
+}
+
 function finalizeAssistant(refs, data) {
   renderAnswer(refs.answer, data.answer || "", data.evidence, refs.uid);
   const status = data.status || "ok";
@@ -475,6 +488,8 @@ function finalizeAssistant(refs, data) {
     sl.append(document.createTextNode(data.sources.join("、")));
     refs.card.append(sl);
   }
+  const ql = queryLine(data.query);
+  if (ql) refs.card.append(ql);
   scrollBottom();
 }
 

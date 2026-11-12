@@ -20,6 +20,7 @@ from langchain_core.runnables import RunnableConfig
 from src.infra import settings as C
 from src.infra.llm import get_chat_model
 from src.prompts import prompt_sha
+from src.retrieval.pipeline import PRODUCT_TIER
 from src.workflow.nodes._common import entry
 from src.workflow.state import GraphState
 
@@ -49,6 +50,8 @@ def prepare(state: GraphState, config: RunnableConfig) -> dict:
         "turn": turn,
         "meta": {
             "model": _model_label(channel_id, model),
+            # 检索档位：与 pipeline.PRODUCT_TIER 同源，使答案可追溯到「用的哪档检索」
+            "retrieval_tier": PRODUCT_TIER,
             # 提示词指纹：同一份答案要能追溯「用的哪版提示词」
             "prompt_sha": prompt_sha(),
             "started_at": datetime.now().isoformat(timespec="seconds"),

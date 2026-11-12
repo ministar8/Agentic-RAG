@@ -334,9 +334,10 @@ function renderAnswer(container, text, evidence, uid) {
     if (m) {
       const idx = parseInt(m[1], 10);
       const valid = n && idx >= 1 && idx <= n;
-      const chip = el("button", "cite-chip" + (valid ? "" : " muted"), m[1]);
-      chip.type = "button";
       if (valid) {
+        const chip = el("button", "cite-chip", m[1]);
+        chip.type = "button";
+        chip.title = `跳转到依据 [${idx}]`;
         chip.addEventListener("click", () => {
           const target = document.getElementById("ev-" + uid + "-" + idx);
           if (target) {
@@ -347,8 +348,17 @@ function renderAnswer(container, text, evidence, uid) {
             setTimeout(() => target.classList.remove("flash"), 1200);
           }
         });
+        container.append(chip);
+      } else {
+        // 无对应证据时不可跳转：用 span 而非 button，避免留下可聚焦却无行为的死按钮
+        const chip = el("span", "cite-chip muted", m[1]);
+        chip.title = !evidence
+          ? "历史轮次不保留证据全文，无法跳转"
+          : n
+            ? `引用 [${idx}] 不在依据范围（1–${n}）`
+            : "本轮无证据，无法跳转";
+        container.append(chip);
       }
-      container.append(chip);
     } else {
       container.append(document.createTextNode(p));
     }

@@ -215,9 +215,14 @@ def search(
     query_filter: models.Filter | None = None,
     hnsw_ef: int = 128,
 ) -> list[dict]:
-    """检索，返回按分数降序的结果。
+    """检索，返回按 (-score, chunk_id) 确定性排序的结果，rank 即该序名次。
 
     exact 必填：True 走全扫描（评测用），False 走 HNSW（产品用）。
+
+    **并列必须自己打破**：Qdrant 对同分点的返回序不保证稳定（语料有 57 组
+    完全同文块，实测同分三块返回 A79/A78/A77 降序）。rank 会进 RRF 的
+    1/(k+rank)，一旦依赖服务端顺序，融合分就随之漂移，下游 _det_sort 无从
+    补救。口径与 bm25.BM25Index.search 一致。
     """
     result = client.query_points(
         collection_name=COLLECTION,
@@ -227,10 +232,11 @@ def search(
         query_filter=query_filter,
         with_payload=PAYLOAD_FIELDS,
     )
-    return [
-        {"score": float(p.score), "rank": rank, **p.payload}
-        for rank, p in enumerate(result.points, start=1)
-    ]
+    hits = sorted(
+        ({"score": float(p.score), **p.payload} for p in result.points),
+        key=lambda h: (-h["score"], h["chunk_id"]),
+    )
+    return [{"rank": rank, **h} for rank, h in enumerate(hits, start=1)]
 
 
 def dump_vectors(client: QdrantClient, batch: int = 256) -> np.ndarray:

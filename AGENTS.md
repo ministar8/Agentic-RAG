@@ -16,7 +16,7 @@
 | 架构 / 依赖自检 | `python scripts/check_deps.py`（exit 0 通过） |
 | lint / 格式化 | `ruff check .` / `ruff format .` |
 | 类型 | `mypy src`（从仓库根跑） |
-| 测试（153 项，约 1 秒） | `python -m unittest discover -s tests` |
+| 测试（173 项，约 1 秒） | `python -m unittest discover -s tests` |
 | 启动自检 | `python -m src.service.health`（`--probe-llm` 才发真实请求，可能计费） |
 | 检索链验证 | `python -m src.retrieval.pipeline "<query>" --tier 4 --measure` |
 | 编排验证（stub） | `python -m src.workflow.graph "<query>" --stream`；`--graph` 只看 Mermaid 拓扑 |
@@ -79,7 +79,8 @@ def retrieve(query: str, *, top_k: int = 5, exact: bool = True) -> dict:
 
 ## 测试与架构检查
 - 测试用 unittest（`unittest.TestCase`）：`python -m unittest discover -s tests`。
-- 现有 11 个文件 / **153 项**：`test_llm`（渠道白名单、脱敏、重试分类、流式、**stub 无状态**）、`test_prompts`（占位符契约、INCLUDE 展开、prompt_sha）、`test_state`（history reducer）、`test_generate`（三出口写 history）、`test_sessions`（checkpoint 读投影）、`test_checkpointer`（memory/sqlite）、`test_service`（SSE 帧与头、同 thread 并发、**断连持锁**、**提示词闸门接入 lifespan**、边界 400）、`test_normalize`（受保护词、空查询护栏、事件动词一致性）、`test_vectorstore`（同分并列按 chunk_id 打破）、`test_indexer`（**断言失败不盖新鲜指纹**、残缺集合检出）、`test_chunking`（**页标记剔除后的绝对行号**）。后四者均用假客户端/临时目录/合成 md，离线可跑。
+- 现有 12 个文件 / **173 项**：`test_llm`（渠道白名单、脱敏、重试分类、流式、**stub 无状态**）、`test_prompts`（占位符契约、INCLUDE 展开、prompt_sha）、`test_state`（history reducer）、`test_generate`（三出口写 history）、`test_sessions`（checkpoint 读投影）、`test_checkpointer`（memory/sqlite）、`test_service`（SSE 帧与头、同 thread 并发、**断连持锁**、**提示词闸门接入 lifespan**、边界 400）、`test_normalize`（受保护词、空查询护栏、事件动词一致性）、`test_vectorstore`（同分并列按 chunk_id 打破）、`test_indexer`（**断言失败不盖新鲜指纹**、残缺集合检出）、`test_chunking`（**页标记剔除后的绝对行号**）、`test_infra_clients`（**重排 index 排列校验**、**编码 4xx 不重试 / 5xx 重试**、错误翻译）。后五者均用假客户端/假 urlopen/临时目录/合成 md，离线可跑。
+- **外部客户端的两条契约**：① 返回结构必须校验到「不会静默错位」的程度（重排 index 要是完整排列、编码返回要是等长二维数组）；② 重试只给 429/5xx/网络错误，4xx 与结构异常立即失败，且对外只抛本模块的 Error 类型。`llm.py` / `embeddings.py` 共用 `_Transient` 惯例，新增客户端照此办理。
 - **改并发或资源释放路径时，必须先证明新测试在旧代码下会失败**（临时改回旧行为跑一次再还原）。C3、H3、H4 都这样验过：原有测试全绿却照不出缺陷，因为它们没覆盖断连/失败构建/页标记剔除路径。
 - 全部用 stub 与假检索，不联网、不产生 API 费用；新增测试不要依赖 Qdrant/TEI 起没起。
 - 不引 pytest / pytest-archon：pytest-archon 靠 pytest fixture 定义架构规则，`unittest.TestCase` 用不了 fixture。

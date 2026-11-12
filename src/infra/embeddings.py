@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 import time
@@ -29,6 +30,15 @@ class EmbeddingError(RuntimeError):
     """编码失败。宁可让流程停下，也不要写入脏向量。"""
 
 
+class _Transient(Exception):
+    """可重试的失败：429 / 5xx / 网络与读超时。
+
+    4xx（请求体非法、模型名错）与返回结构异常**不在此列**——重试它们只是把
+    同一个错误等三倍超时。与 `infra/llm.py` 同一套分类惯例。
+    编码是幂等 POST，读超时重试安全（不像流式生成会重复输出）。
+    """
+
+
 def _post(batch: list[str], timeout: int) -> list[list[float]]:
     payload = json.dumps({"inputs": batch}, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(
@@ -42,16 +52,30 @@ def _post(batch: list[str], timeout: int) -> list[list[float]]:
             raw = resp.read()
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", "replace")[:200]
+        if e.code == 429 or 500 <= e.code < 600:
+            raise _Transient(f"HTTP {e.code}: {detail}") from e
         raise EmbeddingError(f"HTTP {e.code}: {detail}") from e
-    except urllib.error.URLError as e:
-        raise EmbeddingError(f"连接失败（TEI 是否在 {C.EMBEDDING_URL}？）: {e.reason}") from e
+    except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+        raise _Transient(
+            f"连接失败（TEI 是否在 {C.EMBEDDING_URL}？）: {getattr(e, 'reason', e)}"
+        ) from e
+    except (OSError, http.client.HTTPException) as e:
+        raise EmbeddingError("读取向量化响应失败") from e
 
-    data = json.loads(raw)
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as e:
+        raise EmbeddingError(f"返回不是 JSON: {raw[:120]!r}") from e
     if not isinstance(data, list) or len(data) != len(batch):
         raise EmbeddingError(
             f"返回条数不符：期望 {len(batch)}，"
             f"得到 {len(data) if isinstance(data, list) else type(data)}"
         )
+    if not all(isinstance(row, list) for row in data):
+        raise EmbeddingError("返回行不是数组（期望二维浮点数组）")
+    widths = {len(row) for row in data}
+    if len(widths) != 1:
+        raise EmbeddingError(f"返回行长不齐: {sorted(widths)}")
     return data
 
 
@@ -83,7 +107,7 @@ def embed_texts(
             try:
                 chunks.extend(_post(batch, C.EMBED_TIMEOUT))
                 break
-            except EmbeddingError as e:
+            except _Transient as e:
                 last_err = e
                 if attempt < retries:
                     time.sleep(1.5 * (attempt + 1))
@@ -113,5 +137,10 @@ def embed_query(query: str, mode: str = C.QUERY_PREFIX_MODE) -> np.ndarray:
 def served_norm_probe(n: int = 3) -> float:
     """探测服务端返回向量的 L2 范数。"""
     probes = ["范数探针：制度类知识库检索。"] * n
-    vecs = np.asarray(_post(probes, C.EMBED_TIMEOUT), dtype=np.float32)
+    try:
+        rows = _post(probes, C.EMBED_TIMEOUT)
+    except _Transient as e:
+        # 探针不重试，但对外仍只抛 EmbeddingError（本模块的错误契约）
+        raise EmbeddingError(f"范数探针失败：{e}") from e
+    vecs = np.asarray(rows, dtype=np.float32)
     return float(np.linalg.norm(vecs, axis=1).mean())

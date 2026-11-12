@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import json
+import math
 import urllib.error
 import urllib.request
 
@@ -59,10 +60,22 @@ def rerank_scores(query: str, texts: list[str]) -> list[float]:
             raise RerankError(f"返回条数不符：期望 {len(batch)}，得到 {got}")
 
         batch_scores = [0.0] * len(batch)
+        seen: set[int] = set()
         for item in data:
             try:
-                batch_scores[int(item["index"])] = float(item["score"])
-            except (KeyError, TypeError, ValueError, IndexError) as e:
+                idx, score = item["index"], float(item["score"])
+            except (KeyError, TypeError, ValueError) as e:
                 raise RerankError(f"返回项格式异常: {item!r}") from e
+            # index 必须是 0..n-1 的排列：负数会走 Python 负索引写错槽，
+            # 重复/缺失会留默认 0.0，浮点会被 int() 截断——都静默污染排序。
+            # 条数已校验相等，故「不越界 + 不重复」即等价于完整排列。
+            if isinstance(idx, bool) or not isinstance(idx, int) or not 0 <= idx < len(batch):
+                raise RerankError(f"返回 index 非整数或越界: {item!r}")
+            if idx in seen:
+                raise RerankError(f"返回 index 重复: {idx}")
+            if not math.isfinite(score):
+                raise RerankError(f"返回 score 非有限值: {item!r}")
+            seen.add(idx)
+            batch_scores[idx] = score
         out.extend(batch_scores)
     return out

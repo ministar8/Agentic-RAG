@@ -1,12 +1,14 @@
 # AGENTS.md
 
 编码 agent 的操作手册，进仓库、每次会话先读。项目背景与进度见 README.md（给人看）。
-**设计规范以本文件为准**：docs/ 已 gitignore，仅本机可读（00-设计总纲 / 01-离线 / 02-在线），不依赖其在 fresh clone 中存在。
+**设计规范以本文件为准**：docs/ 已 gitignore，仅本机可读（00-设计总纲 / 01-离线 / 02-在线 / 03-服务与前端 / 04-提示词体系 / 05-消息契约，共 6 份），不依赖其在 fresh clone 中存在。
 
 ## 环境
-- conda 环境 `Agentic-RAG`（Python 3.12）；PATH 上的 `python` 是 3.14，务必先 `conda activate Agentic-RAG`。
+- conda 环境 `Agentic-RAG`（Python 3.12.16）；PATH 上的 `python` 是 3.14，务必先 `conda activate Agentic-RAG`。
+- Git Bash 里 `conda activate` 可能报 `Run 'conda init' before 'conda activate'`；此时直接用解释器绝对路径 `/d/Anaconda/envs/Agentic-RAG/python.exe`（本机 Anaconda 装在 D 盘）。
+- 中文输出需 `PYTHONIOENCODING=utf-8 PYTHONUTF8=1`，否则 Windows 控制台按 GBK 解码成乱码。
 - 模块一律 `python -m src.xxx`；导入写 `from src.xxx`（`src` 是包，含 `__init__.py`）。
-- 配置走 `.env`（模板 `.env.example`），由 `src/infra/settings.py` 标准库解析，不引 python-dotenv。
+- 配置走 `.env`（模板 `.env.example`，37 个键），由 `src/infra/settings.py` 标准库解析，不引 python-dotenv。
 
 ## 常用命令
 | 用途 | 命令 |
@@ -14,16 +16,23 @@
 | 架构 / 依赖自检 | `python scripts/check_deps.py`（exit 0 通过） |
 | lint / 格式化 | `ruff check .` / `ruff format .` |
 | 类型 | `mypy src`（从仓库根跑） |
-| 测试 | `python -m unittest discover -s tests` |
-| 启动自检 | `python -m src.service.health` |
+| 测试（102 项，约 1 秒） | `python -m unittest discover -s tests` |
+| 启动自检 | `python -m src.service.health`（`--probe-llm` 才发真实请求，可能计费） |
 | 检索链验证 | `python -m src.retrieval.pipeline "<query>" --tier 4 --measure` |
+| 编排验证（stub） | `python -m src.workflow.graph "<query>" --stream`；`--graph` 只看 Mermaid 拓扑 |
+| 启动服务 | `python -m src.service.app --host 127.0.0.1 --port 8000` |
 | 评测（约 8 分钟，覆写 reports） | `python -m evals.retrieval_eval` |
+| 难集生成 / 诊断 | `python -m evals.make_hard_set` / `python -m evals.hard_set_diagnose` |
 
 ## 硬约束（违反即破坏设计）
 - `retrieval/` 已冻结、100% 自研、零框架依赖（R20）；非明确指示不改。
-- 检索链唯一接口 `retrieve(query, *, top_k, exact) -> EvidencePack`；上层拿不到中间候选池。
+- 检索链唯一接口 `retrieve(query, *, top_k, exact) -> EvidencePack`（dict）；上层拿不到中间候选池。
 - LangChain 只用组件（ChatModel / ChatPromptTemplate / @tool），不用 LCEL；编排走 LangGraph `StateGraph`。
 - 决策写在节点 `decision` 字段，`edges.py` 只做翻译；工具调用权归图。
+- `status` 只由 `generate` 在终态写一次；过程状态用 `pack` / `verdict` / `decision` 表达。
+- 派生值不进 state：`sources` / `evidence` 都是 `pack` 的投影，由 `response.to_response()` 出口现取。
+- 评测与 CLI **不挂 checkpointer**（state 会按 thread_id 累积，指标失真）；只有服务层注入。
+- 同一 `thread_id` 必须串行：`routes._lock_for()` 用**非阻塞** acquire，抢不到回 `ThreadBusy`。改成阻塞排队会死锁（等锁请求占满线程池，持锁请求的下一帧排不上队）。
 
 ## 可机械检查的禁令
 括号内为执行者；提交前 `check_deps.py` 必须 exit 0。
@@ -50,13 +59,13 @@
 - 约束来源：pyproject `[tool.ruff.lint.pydocstyle] convention="google"`。最小示例：
 
 ```python
-def retrieve(query: str, *, top_k: int = 5, exact: bool = False) -> EvidencePack:
-    """执行六步检索链，返回证据包。
+def retrieve(query: str, *, top_k: int = 5, exact: bool = True) -> dict:
+    """执行六步检索链，返回证据包（EvidencePack）。
 
     Args:
         query: 用户原始查询。
         top_k: 证据包条数硬上限。
-        exact: 是否走精确检索（评测对照用）。
+        exact: 是否走精确检索（True 全扫描 / False HNSW）。
 
     Returns:
         归一后的证据包；无检索价值时为空包且 query_status="empty_query"。
@@ -64,22 +73,31 @@ def retrieve(query: str, *, top_k: int = 5, exact: bool = False) -> EvidencePack
 ```
 
 ## 测试与架构检查
-- 测试用 unittest（`unittest.TestCase`）：`python -m unittest discover -s tests`（目前仅 test_llm.py）。
+- 测试用 unittest（`unittest.TestCase`）：`python -m unittest discover -s tests`。
+- 现有 7 个文件 / **102 项**：`test_llm`（渠道白名单、脱敏、重试分类、流式）、`test_prompts`（占位符契约、INCLUDE 展开、prompt_sha）、`test_state`（history reducer）、`test_generate`（三出口写 history）、`test_sessions`（checkpoint 读投影）、`test_checkpointer`（memory/sqlite）、`test_service`（SSE 帧与头、同 thread 并发、边界 400）。
+- 全部用 stub 与假检索，不联网、不产生 API 费用；新增测试不要依赖 Qdrant/TEI 起没起。
 - 不引 pytest / pytest-archon：pytest-archon 靠 pytest fixture 定义架构规则，`unittest.TestCase` 用不了 fixture。
 - 架构边界由 `scripts/check_deps.py`（标准库 AST、与运行器无关）强制，等价承担 pytest-archon 的职责。
 
 ## 提交闸门（pre-commit）
 - 配置见 `.pre-commit-config.yaml`；`pip install pre-commit` 后 `pre-commit install`，全量 `pre-commit run --all-files`。
 - 当前挂：ruff check --fix、ruff format、check_deps.py（ruff 仅查改动文件，check_deps 全局跑）。
-- mypy 暂不挂全量闸门：存量未清（mypy 131 / ruff 184），清理后再启用，避免每次提交都红。
+- **ruff 存量已于 2026-11-12 清零**（`ruff check .` 与 `ruff format --check .` 全过，184 文件）。
+- mypy 仍不挂全量闸门：存量 115 项未清（多为裸 `dict` 缺泛型参数、第三方 stub 缺失），清理后再启用，避免每次提交都红。
+- 钩子里 `check-deps` 用 `language: system`，跑的是 PATH 上的 `python`（3.14）；该脚本只用标准库 AST，跨版本可跑。
 
 ## 数据与文档
 - 原始 PDF 不进仓库（`data/external/`）；抽取后的 chunk 清单进仓库。
-- 题库在 `data/eval/benches/`；评测报告会覆写 `data/eval/reports/`。
+- 题库在 `data/eval/benches/`（`bench_450.jsonl` 官方 450 题 + `bench_hard.jsonl` 难集 100 题）；评测报告会覆写 `data/eval/reports/`。
 - docs/ 不进仓库（仅本机）；别把 docs/ 链接当已提交资源。
+- `static/recap.html`（设计复盘演示页）与 `.workbuddy/`（工具会话日志）按约定保持本地未跟踪，不要提交。
 
 ## 当前状态坑
-- 真模型未接：在 `.env.local` 填 `LLM_PROVIDER` / `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL`（厂商预设见 .env.example）。
+- 真模型未接，默认 `LLM_PROVIDER=stub`。接法两条：默认模型填 `LLM_PROVIDER=openai` / `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL`；或按渠道填 `ALIYUN_*` / `DEEPSEEK_*` / `XIAOMI_*`，其中 `*_MODELS` 是逗号分隔的白名单，**留空即该渠道未启用**，请求里的 model 必须与白名单一致。
 - Qdrant（6333/6334）/ TEI（11435 embed / 11436 rerank）可能未起；检索命令前先 `python -m src.service.health`。
+- **服务启动会被自检挡住**：`app.py` 的 lifespan 调 `preflight(strict=True)`，Qdrant 或 TEI 不可达就抛 `StartupError`、进程不接流量。这是刻意的——降级会让后面的失败看起来像检索质量问题。
 - 代理靠环境 `NO_PROXY=localhost,127.0.0.1`，代码不处理代理。
-- FastAPI / 前端未实现（service/ 仅 health.py）。
+- 生成侧从未评测：`evals/graph_eval.py` 被 `hard_set_diagnose.py` 与难集报告引用，但**文件不存在**。答案质量、引用合法率、改写挽回率都还是空白。
+- **自纠正回边目前是死代码**：难集 100 题 assess 触发率 0%（检索确实退化 6.50pp，但零参数判据感知不到）。瓶颈在判据设计，不是题目难度；详见 `data/eval/reports/hard_set_diagnosis.md`。
+- **产品路径的 exact 与「产品走 HNSW」的旧表述不一致**：`infra/vectorstore.search` 注明「True 全扫描（评测用）/ False HNSW（产品用）」，但产品入口 `retrieval.retrieve()` 默认 `exact=True`，`tools/rag_search` 也未覆盖 → 线上实际走全扫描。**实测支持现状**：491 点规模下 Qdrant exact p50 1.52ms / recall 0.7487，ANN(HNSW) p50 1.53ms / recall 0.7424——HNSW 反而慢 0.01ms 且损失 0.63pp（见 `data/eval/reports/qdrant_consistency.md`、`qdrant_ef_curve.md`）。该规模下「以精度换延迟」不成立，应修正表述而非改代码；改 `exact` 默认值属冻结层行为变更，需明确指示并重跑评测。
+- `retrieval/pipeline.py` 的 `retrieve()` docstring 仍引旧路径 `data/eval/retrieval_eval.md`，实际已移到 `data/eval/reports/`。属冻结层的文字陈旧，未改。

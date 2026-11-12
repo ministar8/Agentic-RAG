@@ -26,8 +26,8 @@
 | 服务 / 前端 | `src/service/`（app / routes / health）+ `static/`：5 个路由、SSE、会话侧栏、模型选择 | ✅ 完成（stub 下验通） |
 | 单元测试 | `tests/` 13 文件 | ✅ **181 项全过**（约 1 秒，不联网） |
 | 生成（真模型） | `LLM_PROVIDER=openai` 或渠道白名单 + `.env.local` 填 key | ⛔ 未接入 |
-| 生成侧评测 | `evals/graph_eval.py`：引用合法率 / 无引用断言 / hedging / 答案长度 | 🟡 已建立，10 题试点（mimo-v2.6-flash）；全量与改写挽回率待做 |
-| 自纠正判据研究 | `evals/assess_criterion.py`：检索侧信号判别力 + oracle 改写上界 | ✅ 已完成，结论见 `reports/assess_criterion.md` |
+| 生成侧评测 | `evals/graph_eval.py`：引用合法率 / 无引用断言 / hedging / 答案长度 | ✅ 已建立，100 题实测（10 试点 + 20 开发 + 80 留出） |
+| 自纠正判据研究 | 检索侧 `assess_criterion.py` + 生成侧 `graph_eval.py` | ⛔ **两条路线均被实测否证**，回边仍为死代码 |
 
 ---
 

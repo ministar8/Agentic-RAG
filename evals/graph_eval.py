@@ -40,7 +40,6 @@ from src.workflow.nodes.generate import _bad_citations, _render_evidence, _uncit
 _HEDGE_RE = re.compile(
     r"证据不足|无法确定|无法确认|未提及|没有提及|未覆盖|资料未|无法回答|不足以|缺少|未说明|找不到"
 )
-_SENT_SPLIT = re.compile(r"[。！？；\n，]")
 
 # **冻结判据**：在 20 题开发集（每类前 5 题）上标定，阈值 950 字。
 # 留出验证与后续接线**一律沿用此值，不得再按验证数据调整**，否则就是过拟合。
@@ -78,18 +77,33 @@ def rule_confusion(rows: list[dict]) -> dict:
 
 
 def gen_signals(answer: str, n_evidence: int) -> dict:
-    """从答案文本算生成侧信号。复用生产侧的引用校验与靶向抽检函数。"""
+    """从答案文本算生成侧信号。
+
+    **覆盖率按句切分，不含逗号**：提示词只要求「每条结论后标注引用」，
+    而一个结论句内部常有逗号，按逗号切会把同一句拆成多片、只有末片带引用，
+    分母被灌水（实测 20 题：含逗号 27.0% vs 按句 46.9%）。
+    另排除小标题与依据清单行——它们本就不需要引用。
+
+    `n_uncited_claims` 沿用生产的靶向抽检，**已知偏噪**：它按逗号切以抓
+    「依据[1]，还应…」这类后半句无据的情况，代价是把已引用整句的碎片
+    与过渡语也算进来（实测 27.3% 属此类）。故它与覆盖率分开报，不混为一谈。
+    """
     bad = _bad_citations(answer, n_evidence)
     uncited = _uncited_claims(answer, max_items=1000)
-    sents = [s.strip() for s in _SENT_SPLIT.split(answer or "") if s.strip()]
-    cited = sum(1 for s in sents if re.search(r"\[\d{1,3}\]", s))
+    lines = [s.strip() for s in re.split(r"[。！？；\n]", answer or "") if s.strip()]
+    # 小标题（**结论** / # 开头）与依据清单行（- [1] …）不计入覆盖率分母
+    substantive = [
+        s for s in lines if not s.startswith(("#", "**", "- [", "* [", "[")) and len(s) > 6
+    ]
+    cited = sum(1 for s in substantive if re.search(r"\[\d{1,3}\]", s))
     cites = re.findall(r"\[(\d{1,3})\]", answer or "")
     return {
         "n_bad_citations": len(bad),
         "citation_valid": not bad,
         "n_uncited_claims": len(uncited),
-        "n_sentences": len(sents),
-        "cited_ratio": cited / len(sents) if sents else 0.0,
+        "n_sentences": len(substantive),
+        "cited_ratio": cited / len(substantive) if substantive else 0.0,
+        "n_uncited_sentences": len(substantive) - cited,
         "n_citations": len(cites),
         "n_distinct_citations": len(set(cites)),
         "hedge": bool(_HEDGE_RE.search(answer or "")),

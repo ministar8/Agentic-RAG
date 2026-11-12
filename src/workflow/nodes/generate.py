@@ -46,6 +46,15 @@ _FACT_RE = re.compile(
     r"|以上|以下|超过|不超过|至少|不少于|以内"
 )
 
+# 纯话语标记与「关于证据本身」的元陈述：不是对制度内容的事实断言，无需引用。
+# 不加这条会把「需要说明的是」「如你需要」「本轮证据中没有给出…」算成无据断言，
+# 抽检就退化成通读全文——正是本函数想避免的。
+_DISCOURSE_RE = re.compile(
+    r"^(需要说明的是|需要指出的是|值得注意的是|综上|综上所述|以下|因此|所以|另外|此外"
+    r"|如你需要|如需|请提供|请补充|建议|也就是说|换言之)"
+    r"|本轮证据|证据(中|里)?(没有|未|不足)|资料未覆盖|需查阅|才能回答|未给出"
+)
+
 # 有真实答案、可直接入记忆的终态。其余轮次（检索故障 / 生成失败）只存问题、
 # answer 用占位：不留问题，用户接着追问时模型无法消解指代；直接存错误文案，
 # 又会把内部细节带进下一轮上下文。
@@ -83,16 +92,33 @@ def _uncited_claims(answer: str, max_items: int = 5) -> list[str]:
     按分句切（含逗号）而不是整句：中文常用「依据 [1]，办理前还应完成身份识别」
     这种结构，整句看有引用，后半句的断言其实没有依据，按整句切会漏掉。
 
+    但**引用在分句之后**时不能算无据：「A25 也明确"…"，… [2]」里前面的分句
+    属于同一处已引用陈述，只是引用挂在句末。故判据是「本句内该分句**之后**
+    还有没有引用」——有则跳过，无才是真正无据的 trailing 断言。
+    句内分隔含 `；`，因为引号内的分号不该把一处引用切成两句。
+
+    另过滤纯话语标记与关于证据本身的元陈述（「需要说明的是」「本轮证据中没有
+    给出…」）：它们不是对制度内容的事实断言，本就不需要引用。
+
     本函数**不阻断生成**，只把高风险分句记进 trace，供人工只看这些；让它影响
     status 会把「文风问题」和「事实错误」混成一个标签，反而不可归因。
     """
     out: list[str] = []
-    for sent in re.split(r"[。！？；\n，]", answer or ""):
-        s = sent.strip()
-        if not s or _CITE_RE.search(s):
+    for sent in re.split(r"[。！？\n]", answer or ""):
+        if not sent.strip():
             continue
-        if _FACT_RE.search(s):
-            out.append(s[:60])
+        parts = re.split(r"[，；]", sent)
+        for i, part in enumerate(parts):
+            # 去掉 markdown 项目符号与编号，否则「- 需要说明的是」躲过 ^ 锚点
+            s = re.sub(r"^[-*•]\s*|^\d+[.、)]\s*", "", part.strip()).strip()
+            if not s or _CITE_RE.search(s):
+                continue
+            if _CITE_RE.search("，".join(parts[i + 1 :])):
+                continue  # 引用在本句后文，该分句属已引用陈述的一部分
+            if _DISCOURSE_RE.search(s):
+                continue
+            if _FACT_RE.search(s):
+                out.append(s[:60])
     return out[:max_items]
 
 

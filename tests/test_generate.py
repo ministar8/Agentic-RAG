@@ -66,5 +66,52 @@ class GenerateHistoryTests(unittest.TestCase):
         self.assertEqual(out["history"][0]["sources"], ["A1《账户管理》", "A2《账户管理》"])
 
 
+class UncitedClaimsTests(unittest.TestCase):
+    """靶向抽检降噪：不能把已引用整句的碎片与话语标记算成无据断言。"""
+
+    def _f(self, text: str) -> list[str]:
+        from src.workflow.nodes.generate import _uncited_claims
+
+        return _uncited_claims(text, max_items=20)
+
+    def test_trailing_unsupported_clause_still_flagged(self):
+        # 这是本函数存在的理由，降噪不能把它放过
+        self.assertEqual(self._f("依据 [1]，办理前还应完成身份识别。"), ["办理前还应完成身份识别"])
+        self.assertEqual(self._f("账户有效期为 3 年 [2]，超期应重新核验。"), ["超期应重新核验"])
+
+    def test_citation_after_clause_not_flagged(self):
+        # 引用挂在句末，前面分句属同一处已引用陈述
+        self.assertEqual(self._f('A25 也明确"细则优先，成都适用A07" [2]。'), [])
+
+    def test_semicolon_inside_quote_keeps_one_sentence(self):
+        text = '依据：A19 明确"属地细则优先；在成都应适用A07" [3]。'
+        self.assertEqual(self._f(text), [])
+
+    def test_discourse_markers_not_flagged(self):
+        for t in ("需要说明的是。", "如你需要，请提供对应部分的证据。", "综上所述。", "也就是说。"):
+            self.assertEqual(self._f(t), [], t)
+
+    def test_marker_dropped_but_following_assertion_flagged(self):
+        # 话语标记本身不算断言，但其后的无据事实陈述仍要抓——降噪不能连坐
+        self.assertEqual(self._f("需要说明的是，材料应当齐全。"), ["材料应当齐全"])
+        self.assertEqual(self._f("1. 需要说明的是，应当先核验。"), ["应当先核验"])
+
+    def test_markdown_bullet_marker_stripped(self):
+        self.assertEqual(self._f("- 需要说明的是，本轮证据中没有给出材料清单。"), [])
+        self.assertEqual(self._f("1. 需要说明的是，本轮证据未给出限额。"), [])
+
+    def test_evidence_absence_meta_not_flagged(self):
+        self.assertEqual(self._f("本轮证据中没有给出开户所需的具体材料清单。"), [])
+
+    def test_genuine_uncited_claim_still_flagged(self):
+        self.assertTrue(self._f("备案回执应可在线核验。"))
+
+    def test_max_items_respected(self):
+        from src.workflow.nodes.generate import _uncited_claims
+
+        text = "。".join(f"第{i}项应当核验材料" for i in range(10))
+        self.assertLessEqual(len(_uncited_claims(text, max_items=3)), 3)
+
+
 if __name__ == "__main__":
     unittest.main()

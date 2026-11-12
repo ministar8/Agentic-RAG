@@ -16,7 +16,7 @@
 | 架构 / 依赖自检 | `python scripts/check_deps.py`（exit 0 通过） |
 | lint / 格式化 | `ruff check .` / `ruff format .` |
 | 类型 | `mypy src`（从仓库根跑） |
-| 测试（102 项，约 1 秒） | `python -m unittest discover -s tests` |
+| 测试（130 项，约 1 秒） | `python -m unittest discover -s tests` |
 | 启动自检 | `python -m src.service.health`（`--probe-llm` 才发真实请求，可能计费） |
 | 检索链验证 | `python -m src.retrieval.pipeline "<query>" --tier 4 --measure` |
 | 编排验证（stub） | `python -m src.workflow.graph "<query>" --stream`；`--graph` 只看 Mermaid 拓扑 |
@@ -74,7 +74,7 @@ def retrieve(query: str, *, top_k: int = 5, exact: bool = True) -> dict:
 
 ## 测试与架构检查
 - 测试用 unittest（`unittest.TestCase`）：`python -m unittest discover -s tests`。
-- 现有 7 个文件 / **102 项**：`test_llm`（渠道白名单、脱敏、重试分类、流式）、`test_prompts`（占位符契约、INCLUDE 展开、prompt_sha）、`test_state`（history reducer）、`test_generate`（三出口写 history）、`test_sessions`（checkpoint 读投影）、`test_checkpointer`（memory/sqlite）、`test_service`（SSE 帧与头、同 thread 并发、边界 400）。
+- 现有 9 个文件 / **130 项**：`test_llm`（渠道白名单、脱敏、重试分类、流式）、`test_prompts`（占位符契约、INCLUDE 展开、prompt_sha）、`test_state`（history reducer）、`test_generate`（三出口写 history）、`test_sessions`（checkpoint 读投影）、`test_checkpointer`（memory/sqlite）、`test_service`（SSE 帧与头、同 thread 并发、**断连持锁**、边界 400）、`test_normalize`（受保护词、空查询护栏、事件动词一致性）、`test_vectorstore`（同分并列按 chunk_id 打破，用假客户端离线跑）。
 - 全部用 stub 与假检索，不联网、不产生 API 费用；新增测试不要依赖 Qdrant/TEI 起没起。
 - 不引 pytest / pytest-archon：pytest-archon 靠 pytest fixture 定义架构规则，`unittest.TestCase` 用不了 fixture。
 - 架构边界由 `scripts/check_deps.py`（标准库 AST、与运行器无关）强制，等价承担 pytest-archon 的职责。

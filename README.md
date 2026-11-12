@@ -25,7 +25,7 @@
 | 会话记忆 | `src/memory/sessions.py`：checkpoint 读投影 + 3 轮滑窗（`long_term/` 留空占位） | ✅ 短期完成 |
 | 评测数据 | `benches/bench_450.jsonl`（450）+ `benches/bench_hard.jsonl`（100，规则扰动） | ✅ 已生成，可复现 |
 | 服务 / 前端 | `src/service/`（app / routes / health）+ `static/`：5 个路由、SSE、会话侧栏、模型选择 | ✅ 完成（stub 下验通） |
-| 单元测试 | `tests/` 7 文件 | ✅ **102 项全过**（约 1 秒，不联网） |
+| 单元测试 | `tests/` 9 文件 | ✅ **130 项全过**（约 1 秒，不联网） |
 | 生成（真模型） | `LLM_PROVIDER=openai` 或渠道白名单 + `.env.local` 填 key | ⛔ 未接入 |
 | 生成侧评测 | 答案质量 / 引用合法率 / 改写挽回率 | ⛔ 缺失（`evals/graph_eval.py` 被引用但不存在） |
 
@@ -83,7 +83,7 @@ Agentic-RAG/
 ├── data/eval/               benches/（题库）+ reports/（实验报告）
 ├── scripts/                 check_deps.py（架构闸门）+ 2 个数据运维脚本
 ├── static/                  index.html · app.js · style.css（纯 HTML 前端）
-└── tests/                   7 个 unittest 文件，102 项
+└── tests/                   9 个 unittest 文件，130 项
 ```
 
 **依赖方向**（由 `scripts/check_deps.py` 静态检查，41 文件）：
@@ -146,11 +146,14 @@ evals/ ──→ infra + retrieval + ingestion（开发期，单向）
 > **最终基线：450 题 recall@5 = 0.8328**（档1–4：0.7635 / 0.7878 / 0.7999 / 0.8204，产品配置再叠 U05 降权）。
 > H1 的归因依据：**档2 `use_rerank=False` 不调重排服务**，无服务端抖动，其变化可完全归因于该修复。
 > **按 R10（<1pp 不作结论），以上增益均在噪声区，不声称显著提升**；H1 的价值是确定性——rank 成为 `(score, chunk_id)` 的纯函数。
-> 新增 25 项回归测试（`test_normalize.py` 18 项 + `test_vectorstore.py` 7 项），全套 **127 测试**。
+> 该批新增 25 项回归测试（`test_normalize.py` 18 项 + `test_vectorstore.py` 7 项）。
 >
 > ⚠️ 仍未修的评审发现：**C2** 近重复漏标（`chunking.py` 的 `len(ids)<=60` 上限致 86 对漏判、28 块逃过 U05 降权）、
-> **C3** 断连提前释放会话锁致静默丢轮次、**H3** 索引断言失败仍写新鲜指纹、**H4** 溯源行号错位 391/491 块。
-> C2/H4 需重建索引，会改变 491 基线。
+> **H3** 索引断言失败仍写新鲜指纹、**H4** 溯源行号错位 391/491 块。C2/H4 需重建索引，会改变 491 基线。
+>
+> ✅ **C3 已修**（`f57a99a`）：会话锁改为持有到 worker 真正结束。原实现在客户端断连时
+> 提前放锁，孤儿 worker 仍在写 checkpoint，同会话新请求与之并发覆盖 → 静默丢轮次（真实 uvicorn 3/3 复现）。
+> 已验证测试区分度（改回旧位置则测试失败），全套 **130 测试**。
 
 **编排**（已实现，stub 模式验通）：`prepare → retrieve → assess → generate`，证据不足则 `rewrite → retrieve` 回边；决策写在节点里（`decision` 字段），`edges.py` 只做翻译；`graph.stream()` 按 `langgraph_node == "generate"` 过滤 token 后输出 SSE 事件流。所有路径都经 `generate`，保证终态 `answer` 非空。`status` 只由 `generate` 在终态写一次，`sources` / `evidence` 是 `pack` 的出口投影、不进 state。
 
@@ -209,7 +212,7 @@ python -m src.service.app --host 127.0.0.1 --port 8000
 # 浏览器打开 http://127.0.0.1:8000
 
 # 测试与静态检查（不联网、不需外部服务）
-python -m unittest discover -s tests          # 102 项，约 1 秒
+python -m unittest discover -s tests          # 130 项，约 1 秒
 ruff check . && ruff format --check .         # 存量已清零
 python scripts/check_deps.py                  # 架构边界，exit 0 通过
 mypy src                                      # 存量 115 项未清，不在提交闸门内

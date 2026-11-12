@@ -8,24 +8,23 @@
 提示词体系、会话记忆、FastAPI 服务与前端、单元测试**均已实现**；两套评测题库已生成。
 **真模型未接（stub 模式）、生成侧评测缺失**。
 
-> ⚠️ **当前环境自检未通过**：Qdrant `6333/6334` 连不上，TEI `11435/11436` 连接被拒绝
-> （容器未起；`data/index/qdrant/` 里的索引数据仍在）。服务启动会被 `preflight(strict=True)`
-> 挡住，这是刻意设计。下面「快速开始」里所有检索类命令需先恢复服务；
-> 历史评测数字仍是有效记录，不因环境暂不可用而失效。
+> ✅ **环境已恢复（2026-11-12）**：Qdrant `6333/6334` 与 TEI `11435/11436` 均在跑，
+> 启动自检 6 项全 PASS，索引已按修正后的切分重建（491 点 / 1024 维 / HNSW 491/491，13/13 断言全过）。
+> 服务启动仍会被 `preflight(strict=True)` 把关——容器没起就不接流量，这是刻意设计。
 
 | 层 | 产出 | 状态 |
 |---|---|---|
 | 文档加载 | 100 个 Markdown + 指纹清单 | ✅ 10 项断言全过 |
 | 切分 | 491 块 + 近重复标注（78 组 / 310 块） | ✅ 12 项断言全过 |
 | 索引 | 491×1024 向量 + Qdrant 集合 | ✅ 13 项断言全过 |
-| 检索链 | 六步 + 证据包 + 分档评测（`src/retrieval/`，4 文件） | ✅ 450 题 0.7635 → **0.8328** |
+| 检索链 | 六步 + 证据包 + 分档评测（`src/retrieval/`，4 文件） | ✅ 450 题 0.7653 → **0.8335** |
 | 基础设施 | `src/infra/`（8 文件：配置 / 日志 / embeddings / reranker / vectorstore / llm / checkpointer） | ✅ 完成 |
 | 编排与工具 | `src/workflow/`（12 文件）+ `src/tools/rag_search.py`：五节点图、条件边、流式、出口投影 | ✅ 闸门 2a 通过（stub） |
 | 提示词 | `src/prompts/`：answer / rewrite + 3 个共享片段 + `prompt_sha` 溯源 | ✅ 完成 |
 | 会话记忆 | `src/memory/sessions.py`：checkpoint 读投影 + 3 轮滑窗（`long_term/` 留空占位） | ✅ 短期完成 |
 | 评测数据 | `benches/bench_450.jsonl`（450）+ `benches/bench_hard.jsonl`（100，规则扰动） | ✅ 已生成，可复现 |
 | 服务 / 前端 | `src/service/`（app / routes / health）+ `static/`：5 个路由、SSE、会话侧栏、模型选择 | ✅ 完成（stub 下验通） |
-| 单元测试 | `tests/` 10 文件 | ✅ **143 项全过**（约 1 秒，不联网） |
+| 单元测试 | `tests/` 11 文件 | ✅ **147 项全过**（约 1 秒，不联网） |
 | 生成（真模型） | `LLM_PROVIDER=openai` 或渠道白名单 + `.env.local` 填 key | ⛔ 未接入 |
 | 生成侧评测 | 答案质量 / 引用合法率 / 改写挽回率 | ⛔ 缺失（`evals/graph_eval.py` 被引用但不存在） |
 
@@ -83,7 +82,7 @@ Agentic-RAG/
 ├── data/eval/               benches/（题库）+ reports/（实验报告）
 ├── scripts/                 check_deps.py（架构闸门）+ 2 个数据运维脚本
 ├── static/                  index.html · app.js · style.css（纯 HTML 前端）
-└── tests/                   10 个 unittest 文件，143 项
+└── tests/                   11 个 unittest 文件，147 项
 ```
 
 **依赖方向**（由 `scripts/check_deps.py` 静态检查，41 文件）：
@@ -122,7 +121,7 @@ evals/ ──→ infra + retrieval + ingestion（开发期，单向）
 
 **检索链对外只有一个接口**：`retrieve(query, *, top_k, exact) -> EvidencePack`。上层拿不到中间候选池，链路可整体替换、独立评测。`top_k` 是证据包条数硬上限（与评测截断位置同义）；归一后无检索价值时返回空包并置 `query_status="empty_query"`。
 
-**分档验证，每档只改一处**（R02，已实现）：语义路 → +关键词路+RRF → +混合重排 → +条件化版本过滤，产品配置再叠模板降权。450 题实测 **0.7635 → 0.7878 → 0.7999 → 0.8204 → 0.8328**，每档均为正增益（可复现值见 `data/eval/reports/retrieval_eval.md` / `.json`）。
+**分档验证，每档只改一处**（R02，已实现）：语义路 → +关键词路+RRF → +混合重排 → +条件化版本过滤，产品配置再叠模板降权。450 题实测 **0.7653 → 0.7911 → 0.8003 → 0.8197 → 0.8335**，每档均为正增益（可复现值见 `data/eval/reports/retrieval_eval.md` / `.json`）。
 
 被证伪的方案也留记录、不删：重排接管排序 **−0.4pp**、相对阈值 **−3.9pp**（出处：`src/retrieval/pipeline.py` 的 `RERANK_BLEND_ALPHA` 与 `rerank_stage` 注释）；一刀切版本过滤 −3.5pp、关键词路加宽召回 −0.21pp（⚠️ 这两项目前**只记在本机 `docs/01`，已提交文件里无留痕**，待补进评测报告）。
 
@@ -143,13 +142,25 @@ evals/ ──→ infra + retrieval + ingestion（开发期，单向）
 > | **H2** | `_EVENT_VERBS` 补 开立/开设/变更/修改/销户/注销/撤销/关闭，与 `ALIAS_GROUPS` 同步。原实现让「开户」判 current 而「开立」判 historical，同义问法翻转版本过滤 | recall/strict/归因不变。仅 2 题 time_mode 改变，其应命中文档全为现行有效，故方向正确但未改 top-5 |
 > | **H1** | `vectorstore.search` 取回后按 `(-score, chunk_id)` 排序再赋 rank。原实现依赖 Qdrant 返回序，同分三块曾以 A79/A78/A77 降序返回，rank 进 RRF 后融合分漂移 | 档2 recall **+0.111pp**、strict **+0.222pp**；降权后档4 **0.8321 → 0.8328** |
 >
-> **最终基线：450 题 recall@5 = 0.8328**（档1–4：0.7635 / 0.7878 / 0.7999 / 0.8204，产品配置再叠 U05 降权）。
+> **该批基线：450 题 recall@5 = 0.8328**（档1–4：0.7635 / 0.7878 / 0.7999 / 0.8204，产品配置再叠 U05 降权）。
+> 后续 H4 修复 + 重建索引后为 **0.8335**，见下方记录。
 > H1 的归因依据：**档2 `use_rerank=False` 不调重排服务**，无服务端抖动，其变化可完全归因于该修复。
 > **按 R10（<1pp 不作结论），以上增益均在噪声区，不声称显著提升**；H1 的价值是确定性——rank 成为 `(score, chunk_id)` 的纯函数。
 > 该批新增 25 项回归测试（`test_normalize.py` 18 项 + `test_vectorstore.py` 7 项）。
 >
-> ⚠️ 仍未修的评审发现：**H4** 溯源行号错位 391/491 块（`chunking.py` 剔掉 page 注释行后未补回行号）。
-> 纯溯源坐标错误，不影响检索；修它需重跑切分并重建索引，但**不会改变 491 块数与向量**。
+> ✅ **H4 已修 + 索引已重建**（2026-11-12）：`read_md` 改为逐行记录绝对行号（与 `body`/`pages` 平行的数组），
+> `make_chunks` 用 `line_nums[s]` / `line_nums[e-1]`，不再用「首行行号 + 下标」推算——页标记行被剔除后该推算会错位。
+> 重跑切分 12/12 断言全过，**491 块数与块文本 0 变化**，只有 `line_start`(391 块) 与 `line_end`(491 块) 修正；
+> 重建索引 13/13 断言全过（491 点 / 1024 维 / HNSW 491/491）。新增 4 项测试并验证区分度，全套 **147 测试**。
+>
+> **重建后基线：recall@5 = 0.8335**（档1–4：0.7653 / 0.7911 / 0.8003 / 0.8197）。
+> 行号不在 `PAYLOAD_FIELDS` 里，已逐字段核对**全部 13 个 payload 字段与重建前逐字相同**，
+> 故检索输入未变；观测到的 <1pp 差异来自重编码数值抖动与重排服务端 ~1e-3 抖动，按 R10 不作结论。
+>
+> 📌 **更正**：先前「chunks.jsonl 标签与当前算法不同源」的说法**有误**，是临时探针的 bug
+> （分组用了 `parent[i]` 而非 `find(i)`，路径压缩后非根节点被错分）。用生产函数复核：
+> `dup_group` 非空性、`is_template`、同组关系全部 0 不一致，分组数 78 双方相同——**产物本来就同源，无漂移**。
+> C2 扫描结论不受影响（只依赖 `dup_group` 非空性，且报告由生产函数独立复现）。
 >
 > 🔬 **C2 已评估，刻意保留原实现**（不是待修 bug）：`mark_duplicates` 的 gram 频次上限
 > 确实让 86 对真实 ≥90% 相似块未被判为近重复，但**删掉上限会让召回变差**——
@@ -166,7 +177,7 @@ evals/ ──→ infra + retrieval + ingestion（开发期，单向）
 >
 > ✅ **H3 已修**（`69b9952`）：断言未全过不再落盘 `index_meta`（报告仍写），
 > `check_fresh` 与服务自检都改为核对集合**实际点数**而非只判非空——原实现下
-> 重建中断留下的残缺集合（如 64/491 点）会被判为新鲜且健康。该批新增 13 项测试，全套 **143 测试**。
+> 重建中断留下的残缺集合（如 64/491 点）会被判为新鲜且健康。该批新增 13 项测试。
 
 **编排**（已实现，stub 模式验通）：`prepare → retrieve → assess → generate`，证据不足则 `rewrite → retrieve` 回边；决策写在节点里（`decision` 字段），`edges.py` 只做翻译；`graph.stream()` 按 `langgraph_node == "generate"` 过滤 token 后输出 SSE 事件流。所有路径都经 `generate`，保证终态 `answer` 非空。`status` 只由 `generate` 在终态写一次，`sources` / `evidence` 是 `pack` 的出口投影、不进 state。
 
@@ -225,7 +236,7 @@ python -m src.service.app --host 127.0.0.1 --port 8000
 # 浏览器打开 http://127.0.0.1:8000
 
 # 测试与静态检查（不联网、不需外部服务）
-python -m unittest discover -s tests          # 143 项，约 1 秒
+python -m unittest discover -s tests          # 147 项，约 1 秒
 ruff check . && ruff format --check .         # 存量已清零
 python scripts/check_deps.py                  # 架构边界，exit 0 通过
 mypy src                                      # 存量 115 项未清，不在提交闸门内

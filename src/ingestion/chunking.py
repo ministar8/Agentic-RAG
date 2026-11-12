@@ -25,8 +25,12 @@ SECTION_PREFIX = "## "
 PAGE_RE = re.compile(r"^<!-- page:(\d+) -->$")
 
 
-def read_md(path: Path) -> tuple[dict[str, str], list[str], list[int], int]:
-    """返回（front matter, 剔除页标记后的正文行, 每行所属页码, 正文首行绝对行号）。"""
+def read_md(path: Path) -> tuple[dict[str, str], list[str], list[int], list[int]]:
+    """返回（front matter, 剔除页标记后的正文行, 每行所属页码, 每行绝对行号）。
+
+    绝对行号必须逐行记录，不能用「首行行号 + 下标」推算：页标记行被剔除了，
+    下标与绝对行号之间会差出被剔行数（实测 491 块中 391 块偏 1–3 行）。
+    """
     raw = path.read_text(encoding="utf-8")
     lines = raw.splitlines()
     if not lines or lines[0].strip() != "---":
@@ -41,15 +45,17 @@ def read_md(path: Path) -> tuple[dict[str, str], list[str], list[int], int]:
 
     body: list[str] = []
     pages: list[int] = []
+    line_nums: list[int] = []
     current = 1
-    for line in lines[end + 1 :]:
+    for abs_no, line in enumerate(lines[end + 1 :], start=end + 2):
         m = PAGE_RE.match(line.strip())
         if m:
             current = int(m.group(1))
             continue
         body.append(line)
         pages.append(current)
-    return meta, body, pages, end + 2
+        line_nums.append(abs_no)
+    return meta, body, pages, line_nums
 
 
 def split_sections(body: list[str]) -> list[tuple[str, int, int]]:
@@ -160,7 +166,12 @@ def sections_in(body: list[str], start: int, end: int) -> list[str]:
 
 
 def make_chunks(
-    doc_id: str, meta: dict[str, str], body: list[str], pages: list[int], line_no: int, md_sha: str
+    doc_id: str,
+    meta: dict[str, str],
+    body: list[str],
+    pages: list[int],
+    line_nums: list[int],
+    md_sha: str,
 ) -> list[dict]:
     """把一份文档的正文切成块记录。
 
@@ -169,7 +180,7 @@ def make_chunks(
         meta: front matter 键值。
         body: 剔除页标记后的正文行。
         pages: 每行所属页码，与 body 一一对应。
-        line_no: 正文首行在 md 中的绝对行号（1-based）。
+        line_nums: 每行在 md 中的绝对行号（1-based），与 body 一一对应。
         md_sha: 源 md 文本的 sha256。
 
     Returns:
@@ -195,8 +206,8 @@ def make_chunks(
                 "text": text,
                 "char_len": len(text),
                 "page_start": pages[s] if s < len(pages) else 1,
-                "line_start": line_no + s,
-                "line_end": line_no + e - 1,
+                "line_start": line_nums[s],
+                "line_end": line_nums[e - 1],
                 "source_md_sha256": md_sha,
             }
         )
@@ -310,12 +321,12 @@ def main() -> int:
 
     for f in files:
         raw = f.read_text(encoding="utf-8")
-        meta, body, pages, line_no = read_md(f)
+        meta, body, pages, line_nums = read_md(f)
         doc_id = meta.get("doc_id", f.stem[:4])
         md_sha = sha256_text(raw)
         baselines[doc_id] = "\n".join(body)
 
-        chunks = make_chunks(doc_id, meta, body, pages, line_no, md_sha)
+        chunks = make_chunks(doc_id, meta, body, pages, line_nums, md_sha)
         per_doc[doc_id] = len(chunks)
         all_chunks.extend(chunks)
 

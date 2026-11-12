@@ -464,13 +464,13 @@ def run_chain(
 
 
 def retrieve(query: str, *, top_k: int = 5, exact: bool = True) -> dict:
-    """产品入口：默认当前实测最优配置（tier 4 全链 + U05 降权，0.833）。
+    """产品入口：默认当前实测最优配置（tier 4 全链 + U05 降权，0.834）。
 
     top_k 为证据包条数上限，与评测截断位置 EVAL_K 同义（evidence 条数 ≤ top_k）。
     归一后无检索价值（空 / 纯标点 / 只剩「请问一下」这类填充词）时返回空证据包，
     `query_status == "empty_query"`，由上层转「请补充问题」。
-    450 题实测链路（data/eval/reports/retrieval_eval.md，2026-11-12）：语义 0.764 →
-    +关键词RRF 0.788 → +混合重排 0.800 → +条件化版本过滤 0.820 → +模板降权 0.833。
+    450 题实测链路（data/eval/reports/retrieval_eval.md，2026-11-12）：语义 0.765 →
+    +关键词RRF 0.791 → +混合重排 0.800 → +条件化版本过滤 0.820 → +模板降权 0.834。
     每一步都正增益。
     """
     return run_chain(

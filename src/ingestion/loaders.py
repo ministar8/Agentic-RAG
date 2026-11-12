@@ -19,7 +19,7 @@ from pathlib import Path
 from openpyxl import load_workbook
 from pypdf import PdfReader
 
-from src.core import config as C
+from src.infra import settings as C
 
 PAGE_NO_RE = re.compile(r"^第\s*\d+\s*页$")
 SECTION_RE = re.compile(r"^[一二三四五六七八九十]+、")
@@ -48,6 +48,7 @@ STATUS_VALUES = ("现行有效", "已废止", "征求意见稿/从未生效")
 
 # ------------------------------------------------------------------ 工具
 def sha256_of(path: Path) -> str:
+    """计算文件字节的 sha256，用于清单里的源 PDF 指纹。"""
     h = hashlib.sha256()
     with path.open("rb") as fh:
         for chunk in iter(lambda: fh.read(1 << 20), b""):
@@ -56,10 +57,12 @@ def sha256_of(path: Path) -> str:
 
 
 def safe_name(text: str) -> str:
+    """把文件名中的非法字符替换为 -，供 md 文件名使用。"""
     return UNSAFE_CHARS.sub("-", text).strip()
 
 
 def extract_pages(pdf: Path) -> list[str]:
+    """逐页抽取 PDF 文本，抽不出文字的页记为空串。"""
     reader = PdfReader(str(pdf))
     return [page.extract_text() or "" for page in reader.pages]
 
@@ -269,6 +272,7 @@ def normalize_status(raw: str) -> str:
 
 
 def parse_metadata(page1: str, doc_id: str) -> dict[str, str]:
+    """从清洗后的首页抽标题与元数据字段，status 归一；必填字段缺失即抛错。"""
     head = page1[:1500]
     meta: dict[str, str] = {"doc_id": doc_id}
 
@@ -298,6 +302,7 @@ def parse_metadata(page1: str, doc_id: str) -> dict[str, str]:
 
 # ------------------------------------------------------------------ 输出
 def render_markdown(meta: dict[str, str], body: str) -> str:
+    """按固定字段顺序拼 front matter，再接标题与正文。"""
     order = (
         "doc_id",
         "doc_title",
@@ -328,6 +333,14 @@ def render_markdown(meta: dict[str, str], body: str) -> str:
 
 
 def write_clean_diff(doc_id: str, removed: list[tuple[str, str]], before: str, after: str) -> None:
+    """写单份文档的清洗对照报告。
+
+    Args:
+        doc_id: 文档编号，决定输出文件名。
+        removed: 被删的行及其判定依据。
+        before: 清洗前的全文。
+        after: 清洗后的全文。
+    """
     C.CLEAN_DIFF.mkdir(parents=True, exist_ok=True)
     parts = [
         f"# {doc_id} 清洗对照",
@@ -354,6 +367,7 @@ def write_clean_diff(doc_id: str, removed: list[tuple[str, str]], before: str, a
 
 # ------------------------------------------------------------------ 校验
 def load_case_doc_ids() -> set[str]:
+    """从案例 xlsx 收集被引用的制度编号，用于覆盖率断言。"""
     wb = load_workbook(C.CASES_XLSX, data_only=True)
     ws = wb[wb.sheetnames[0]]
     ids: set[str] = set()
@@ -367,6 +381,7 @@ def load_case_doc_ids() -> set[str]:
 
 # ------------------------------------------------------------------ 主流程
 def main() -> int:
+    """CLI 入口：全量重建 Markdown、清单与报告，返回退出码。"""
     if not C.PDF_DIR.is_dir():
         print(f"[错误] 找不到 PDF 目录：{C.PDF_DIR}")
         return 2
@@ -455,30 +470,60 @@ def main() -> int:
         text = (C.MD_DIR / r["md_file"]).read_text(encoding="utf-8")
         body = text.split("---", 2)[2]
         leftovers_page += sum(1 for ln in body.splitlines() if PAGE_NO_RE.match(ln.strip()))
-        leftovers_header += sum(1 for ln in body.splitlines() if "严禁以草稿或失效版本办理业务" in ln)
+        leftovers_header += sum(
+            1 for ln in body.splitlines() if "严禁以草稿或失效版本办理业务" in ln
+        )
         section_counts[r["doc_id"]] = sum(1 for ln in body.splitlines() if ln.startswith("## "))
 
     checks = [
         ("L1 记录数 = 100", len(records) == EXPECTED_DOCS, f"{len(records)}"),
-        ("L1b 目录文件数 = 记录数", len(list(C.MD_DIR.glob("*.md"))) == len(records),
-         f"{len(list(C.MD_DIR.glob('*.md')))} vs {len(records)}"),
-        ("L2 每份 char_len ≥ 500", all(r["char_len"] >= MIN_DOC_CHARS for r in records),
-         f"min={min((r['char_len'] for r in records), default=0)}"),
-        ("L4 status 取值合规", set(status_counter) <= set(STATUS_VALUES), str(dict(status_counter))),
+        (
+            "L1b 目录文件数 = 记录数",
+            len(list(C.MD_DIR.glob("*.md"))) == len(records),
+            f"{len(list(C.MD_DIR.glob('*.md')))} vs {len(records)}",
+        ),
+        (
+            "L2 每份 char_len ≥ 500",
+            all(r["char_len"] >= MIN_DOC_CHARS for r in records),
+            f"min={min((r['char_len'] for r in records), default=0)}",
+        ),
+        (
+            "L4 status 取值合规",
+            set(status_counter) <= set(STATUS_VALUES),
+            str(dict(status_counter)),
+        ),
         ("L5 status 三态齐全", all(status_counter.get(v, 0) > 0 for v in STATUS_VALUES), ""),
         ("L6 version 缺失 15–25", 15 <= version_missing <= 25, str(version_missing)),
         ("L8 无残留页眉", leftovers_header == 0, str(leftovers_header)),
         ("L9 无残留页码", leftovers_page == 0, str(leftovers_page)),
-        ("L10 每份 ## ≥ 2", all(v >= 2 for v in section_counts.values()),
-         f"min={min(section_counts.values(), default=0)}"),
-        ("L11 案例 doc_id 全覆盖", case_ids <= got_ids,
-         f"缺 {sorted(case_ids - got_ids)}" if case_ids - got_ids else "ok"),
+        (
+            "L10 每份 ## ≥ 2",
+            all(v >= 2 for v in section_counts.values()),
+            f"min={min(section_counts.values(), default=0)}",
+        ),
+        (
+            "L11 案例 doc_id 全覆盖",
+            case_ids <= got_ids,
+            f"缺 {sorted(case_ids - got_ids)}" if case_ids - got_ids else "ok",
+        ),
     ]
 
     ok = all(c[1] for c in checks) and not failures
-    report = ["# 加载报告", "", f"- PDF：{len(pdfs)} 份", f"- 产出 Markdown：{len(records)} 个",
-              f"- 失败：{len(failures)}", "", "## 断言", "", "| 断言 | 结果 | 实测 |", "|---|---|---|"]
-    report += [f"| {name} | {'✅' if passed else '❌'} | {detail} |" for name, passed, detail in checks]
+    report = [
+        "# 加载报告",
+        "",
+        f"- PDF：{len(pdfs)} 份",
+        f"- 产出 Markdown：{len(records)} 个",
+        f"- 失败：{len(failures)}",
+        "",
+        "## 断言",
+        "",
+        "| 断言 | 结果 | 实测 |",
+        "|---|---|---|",
+    ]
+    report += [
+        f"| {name} | {'✅' if passed else '❌'} | {detail} |" for name, passed, detail in checks
+    ]
     report += ["", "## status 分布（归一后）", "", "| 取值 | 数量 |", "|---|---|"]
     report += [f"| {k} | {v} |" for k, v in status_counter.most_common()]
     report += ["", "## status 原始写法", "", "| 原值 | 数量 |", "|---|---|"]

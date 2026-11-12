@@ -7,7 +7,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import statistics
@@ -15,7 +14,8 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from src.core import config as C
+from src.infra import settings as C
+from src.ingestion.chunks import md_manifest_digest, sha256_text
 
 TARGET_CHARS = 400
 MAX_CHARS = 600
@@ -23,10 +23,6 @@ HARD_MAX = 630  # 单节自身超过 MAX 时的容忍上限，超过才硬切
 MIN_CHARS = 150
 SECTION_PREFIX = "## "
 PAGE_RE = re.compile(r"^<!-- page:(\d+) -->$")
-
-
-def sha256_text(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def read_md(path: Path) -> tuple[dict[str, str], list[str], list[int], int]:
@@ -81,10 +77,12 @@ def split_sections(body: list[str]) -> list[tuple[str, int, int]]:
 
 
 def span_chars(body: list[str], start: int, end: int) -> int:
+    """区间内的行以换行拼接后的字符数。"""
     return len("\n".join(body[start:end]))
 
 
 def trim(body: list[str], start: int, end: int) -> tuple[int, int]:
+    """去掉区间首尾的空行，返回收紧后的行区间。"""
     while start < end and not body[start].strip():
         start += 1
     while end > start and not body[end - 1].strip():
@@ -146,6 +144,7 @@ def merge_short(body: list[str], blocks: list[tuple[int, int]]) -> list[tuple[in
 
 
 def sections_in(body: list[str], start: int, end: int) -> list[str]:
+    """块内出现的节名；块内无节标题时回溯到前面最近的节。"""
     names = [
         body[i].strip()[len(SECTION_PREFIX) :].strip()
         for i in range(start, end)
@@ -160,8 +159,22 @@ def sections_in(body: list[str], start: int, end: int) -> list[str]:
     return [""]
 
 
-def make_chunks(doc_id: str, meta: dict[str, str], body: list[str], pages: list[int],
-                line_no: int, md_sha: str) -> list[dict]:
+def make_chunks(
+    doc_id: str, meta: dict[str, str], body: list[str], pages: list[int], line_no: int, md_sha: str
+) -> list[dict]:
+    """把一份文档的正文切成块记录。
+
+    Args:
+        doc_id: 文档编号，作为 chunk_id 前缀。
+        meta: front matter 键值。
+        body: 剔除页标记后的正文行。
+        pages: 每行所属页码，与 body 一一对应。
+        line_no: 正文首行在 md 中的绝对行号（1-based）。
+        md_sha: 源 md 文本的 sha256。
+
+    Returns:
+        块记录列表，首个节名进 section，其余进 section_span。
+    """
     chunks: list[dict] = []
     for idx, (s, e) in enumerate(merge_short(body, build(body)), 1):
         names = sections_in(body, s, e)
@@ -190,8 +203,8 @@ def make_chunks(doc_id: str, meta: dict[str, str], body: list[str], pages: list[
     return chunks
 
 
-DUP_OVERLAP = 0.90   # 8-gram 重叠率 ≥ 此值判为近重复
-TEMPLATE_DOCS = 5    # 同组跨越 ≥ 此数量的文档，判为模板段
+DUP_OVERLAP = 0.90  # 8-gram 重叠率 ≥ 此值判为近重复
+TEMPLATE_DOCS = 5  # 同组跨越 ≥ 此数量的文档，判为模板段
 
 
 def mark_duplicates(chunks: list[dict]) -> dict:
@@ -251,20 +264,21 @@ def mark_duplicates(chunks: list[dict]) -> dict:
         stats["blocks"] += len(members)
         stats["templates"] += len(members) if is_tpl else 0
     stats["pairs"] = sum(
-        1 for (a, b), n in pair.items()
+        1
+        for (a, b), n in pair.items()
         if n / max(1, min(len(texts[a]), len(texts[b])) - 7) >= DUP_OVERLAP
     )
     return stats
 
 
 def main() -> int:
+    """CLI 入口：切分全部 md，写 chunks.jsonl 与报告，返回退出码。"""
     files = sorted(C.MD_DIR.glob("*.md"), key=lambda p: int(p.name.split("_")[0][1:]))
     if not files:
         print("没有 md 文件，先跑 src.ingestion.loaders")
         return 2
 
     all_chunks: list[dict] = []
-    md_shas: list[str] = []
     baselines: dict[str, str] = {}
     per_doc: dict[str, int] = {}
 
@@ -273,7 +287,6 @@ def main() -> int:
         meta, body, pages, line_no = read_md(f)
         doc_id = meta.get("doc_id", f.stem[:4])
         md_sha = sha256_text(raw)
-        md_shas.append(md_sha)
         baselines[doc_id] = "\n".join(body)
 
         chunks = make_chunks(doc_id, meta, body, pages, line_no, md_sha)
@@ -289,9 +302,14 @@ def main() -> int:
         # 构建时间放到 chunks_report.md——报告是给人看的，不需要确定性。
         "n_docs": len(files),
         "n_chunks": len(all_chunks),
-        "md_manifest_sha256": sha256_text("".join(md_shas)),
-        "params": {"target": TARGET_CHARS, "max": MAX_CHARS, "hard_max": HARD_MAX,
-                   "min": MIN_CHARS, "boundary": "section"},
+        "md_manifest_sha256": md_manifest_digest(),
+        "params": {
+            "target": TARGET_CHARS,
+            "max": MAX_CHARS,
+            "hard_max": HARD_MAX,
+            "min": MIN_CHARS,
+            "boundary": "section",
+        },
         "chunker_version": "v1",
     }
     built_at = datetime.now().isoformat(timespec="seconds")
@@ -316,50 +334,100 @@ def main() -> int:
     checks = [
         ("C1 块数 450–550", 450 <= len(all_chunks) <= 550, str(len(all_chunks))),
         ("C2 块文本为 md 子串", substr_ok == len(all_chunks), f"{substr_ok}/{len(all_chunks)}"),
-        ("C3 中位 400–600", 400 <= statistics.median(sizes) <= 600, f"{statistics.median(sizes):.0f}"),
+        (
+            "C3 中位 400–600",
+            400 <= statistics.median(sizes) <= 600,
+            f"{statistics.median(sizes):.0f}",
+        ),
         ("C3b 最大 ≤630", max(sizes) <= HARD_MAX, str(max(sizes))),
-        ("C3c <150 的块 ≤5", sum(1 for s in sizes if s < MIN_CHARS) <= 5,
-         str(sum(1 for s in sizes if s < MIN_CHARS))),
-        ("C4 非 ## 开头者仅首块或硬切续块", len(continuation) <= 3,
-         f"{len(all_chunks) - len(non_heading)} 以 ## 开头，{len(first_blocks)} 为首块(含前言)，"
-         f"{len(continuation)} 为硬切续块"),
+        (
+            "C3c <150 的块 ≤5",
+            sum(1 for s in sizes if s < MIN_CHARS) <= 5,
+            str(sum(1 for s in sizes if s < MIN_CHARS)),
+        ),
+        (
+            "C4 非 ## 开头者仅首块或硬切续块",
+            len(continuation) <= 3,
+            f"{len(all_chunks) - len(non_heading)} 以 ## 开头，{len(first_blocks)} 为首块(含前言)，"
+            f"{len(continuation)} 为硬切续块",
+        ),
         ("C5 chunk_id 唯一", len(set(ids)) == len(ids), str(len(set(ids)))),
         ("C6 每块都有 section", all(c["section"] for c in all_chunks), "ok"),
         ("C7 均带 source_md_sha256", all(c.get("source_md_sha256") for c in all_chunks), "ok"),
-        ("C8 每份 md 至少 1 块", all(v > 0 for v in per_doc.values()), f"最少 {min(per_doc.values())}"),
+        (
+            "C8 每份 md 至少 1 块",
+            all(v > 0 for v in per_doc.values()),
+            f"最少 {min(per_doc.values())}",
+        ),
         ("C9 无跨文档块", all(c["doc_id"] in baselines for c in all_chunks), "ok"),
-        ("C10 近重复已标注", all("dup_group" in c for c in all_chunks),
-         f"{dup_stats['groups']} 组 / {dup_stats['blocks']} 块 / 其中模板段 {dup_stats['templates']} 块"),
+        (
+            "C10 近重复已标注",
+            all("dup_group" in c for c in all_chunks),
+            f"{dup_stats['groups']} 组 / {dup_stats['blocks']} 块 / "
+            f"其中模板段 {dup_stats['templates']} 块",
+        ),
     ]
 
     ok = all(x[1] for x in checks)
-    L = ["# 切分报告", "", f"- 构建时间：{built_at}（仅记录，不写入 chunks.jsonl）",
-         f"- 输入 md：{len(files)} 个", f"- 产出块：{len(all_chunks)}",
-         f"- 参数：目标 {TARGET_CHARS} / 上限 {MAX_CHARS} / 短块 {MIN_CHARS} / 边界对齐节", "",
-         "## 断言", "", "| 断言 | 结果 | 实测 |", "|---|---|---|"]
+    L = [
+        "# 切分报告",
+        "",
+        f"- 构建时间：{built_at}（仅记录，不写入 chunks.jsonl）",
+        f"- 输入 md：{len(files)} 个",
+        f"- 产出块：{len(all_chunks)}",
+        f"- 参数：目标 {TARGET_CHARS} / 上限 {MAX_CHARS} / 短块 {MIN_CHARS} / 边界对齐节",
+        "",
+        "## 断言",
+        "",
+        "| 断言 | 结果 | 实测 |",
+        "|---|---|---|",
+    ]
     L += [f"| {n} | {'✅' if p else '❌'} | {d} |" for n, p, d in checks]
-    L += ["", "## 块大小", "", "| 指标 | 值 |", "|---|---|",
-          f"| 中位 | {statistics.median(sizes):.0f} |",
-          f"| 平均 | {statistics.mean(sizes):.0f} |",
-          f"| 最小 / 最大 | {min(sizes)} / {max(sizes)} |",
-          f"| p90 | {sorted(sizes)[int(len(sizes)*0.9)]} |", "", "## 单块节数", ""]
+    L += [
+        "",
+        "## 块大小",
+        "",
+        "| 指标 | 值 |",
+        "|---|---|",
+        f"| 中位 | {statistics.median(sizes):.0f} |",
+        f"| 平均 | {statistics.mean(sizes):.0f} |",
+        f"| 最小 / 最大 | {min(sizes)} / {max(sizes)} |",
+        f"| p90 | {sorted(sizes)[int(len(sizes) * 0.9)]} |",
+        "",
+        "## 单块节数",
+        "",
+    ]
     one = sum(1 for c in all_chunks if not c["section_span"])
-    L += [f"- 单节块：{one}（{one/len(all_chunks):.0%}）",
-          f"- 跨节块：{len(all_chunks)-one}（{(len(all_chunks)-one)/len(all_chunks):.0%}）", "",
-          "## 近重复与模板段（跨文档）", "",
-          f"- ≥{DUP_OVERLAP:.0%} 重叠的块对：**{dup_stats['pairs']}**",
-          f"- 重复组：**{dup_stats['groups']}**，涉及块 **{dup_stats['blocks']}**"
-          f"（{dup_stats['blocks']/len(all_chunks):.0%}）",
-          f"- 其中判定为模板段（跨 ≥{TEMPLATE_DOCS} 份文档）：**{dup_stats['templates']}** 块",
-          "", "> 这些块在检索时会造成 top-k 被同一模板占满，需在排序层降权或去重。", ""]
+    L += [
+        f"- 单节块：{one}（{one / len(all_chunks):.0%}）",
+        f"- 跨节块：{len(all_chunks) - one}（{(len(all_chunks) - one) / len(all_chunks):.0%}）",
+        "",
+        "## 近重复与模板段（跨文档）",
+        "",
+        f"- ≥{DUP_OVERLAP:.0%} 重叠的块对：**{dup_stats['pairs']}**",
+        f"- 重复组：**{dup_stats['groups']}**，涉及块 **{dup_stats['blocks']}**"
+        f"（{dup_stats['blocks'] / len(all_chunks):.0%}）",
+        f"- 其中判定为模板段（跨 ≥{TEMPLATE_DOCS} 份文档）：**{dup_stats['templates']}** 块",
+        "",
+        "> 这些块在检索时会造成 top-k 被同一模板占满，需在排序层降权或去重。",
+        "",
+    ]
     C.CHUNKS_REPORT.write_text("\n".join(L), encoding="utf-8")
 
     C.TMP.mkdir(parents=True, exist_ok=True)
     P = ["# 前 20 块预览", ""]
     for c in all_chunks[:20]:
-        P += [f"## {c['chunk_id']} · {c['doc_title']}", "",
-              f"{c['char_len']} 字 · 第 {c['page_start']} 页起 · 节：{' / '.join([c['section'], *c['section_span']])}",
-              "", "```", c["text"], "```", ""]
+        P += [
+            f"## {c['chunk_id']} · {c['doc_title']}",
+            "",
+            f"{c['char_len']} 字 · 第 {c['page_start']} 页起 · 节："
+            f"{' / '.join([c['section'], *c['section_span']])}",
+            "",
+            "```",
+            c["text"],
+            "```",
+            "",
+        ]
     C.CHUNKS_PREVIEW.write_text("\n".join(P), encoding="utf-8")
 
     for n, p, d in checks:

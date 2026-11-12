@@ -1,7 +1,7 @@
 """把 chunks 编码后灌入 Qdrant 集合，写索引元数据并校验。
 
 用法：python -m src.ingestion.indexer
-前置：Qdrant 容器在跑（端口见 src/core/config.py）
+前置：Qdrant 容器在跑（端口见 src/infra/settings.py）
 产出：data/index/index_meta.json、data/index/index_report.md
 """
 
@@ -10,11 +10,12 @@ from __future__ import annotations
 import json
 from datetime import datetime
 
-from src.core import config as C
-from src.core.embedder import embed_texts, served_norm_probe
+from src.infra import settings as C
+from src.infra import vectorstore as vs
+from src.infra.embeddings import embed_texts, served_norm_probe
+from src.infra.logging import setup_logging
 from src.ingestion.checks import collection_checks, duplicate_impact, vector_checks
-from src.ingestion.chunks import load_chunks, sha256_of
-from src.retrieval import vector_store as vs
+from src.ingestion.chunks import load_chunks, md_manifest_digest, sha256_of
 
 
 def check_fresh() -> tuple[bool, str]:
@@ -27,9 +28,25 @@ def check_fresh() -> tuple[bool, str]:
     return True, "ok"
 
 
+def check_corpus_fresh() -> tuple[bool, str]:
+    """`documents/*.md` 与 `chunks.jsonl` 是否同源。
+
+    indexer 只读 chunks.jsonl、不读 md。改了 md 却没重跑切分时，chunks.jsonl
+    本身没变，任何「基于 chunks.jsonl 自己的 sha 校验」都发现不了——索引会静默
+    建立在过期语料上。这里比对 chunking 写进 meta 的 md 清单指纹，把这种情况
+    挡在编码之前（编码要十几秒，没必要先跑完再发现）。
+    """
+    if not C.CHUNKS.exists():
+        return False, f"缺少 {C.CHUNKS}，先跑 src.ingestion.chunking"
+    meta, _ = load_chunks()
+    if meta.get("md_manifest_sha256") != md_manifest_digest():
+        return False, "documents/*.md 已变化，先跑 python -m src.ingestion.chunking"
+    return True, "ok"
+
+
 def build_index() -> dict:
     """读数据 → 编码 → 灌库 → 校验，返回报告所需的结果。"""
-    _, chunks = load_chunks()          # 读取时已校验数据契约
+    _, chunks = load_chunks()  # 读取时已校验数据契约
     texts = [c["text"] for c in chunks]
     print(f"块 {len(chunks)}，开始编码（{C.EMBEDDING_MODEL}）")
 
@@ -93,32 +110,50 @@ def write_report(r: dict, meta: dict) -> None:
     passed = sum(1 for _, ok, _ in checks if ok)
 
     lines = [
-        "# 索引构建报告", "",
+        "# 索引构建报告",
+        "",
         f"- 生成时间：{meta['created_at']}",
         f"- 集合：`{vs.COLLECTION}`，{col.points_count} 点 / {vectors.shape[1]} 维 / COSINE",
         f"- 模型：`{C.EMBEDDING_MODEL}`，服务端范数探针 {served:.6f}",
         f"- 阈值：indexing_threshold={C.QDRANT_INDEXING_THRESHOLD_KB} KB、"
         f"full_scan_threshold={C.QDRANT_FULL_SCAN_THRESHOLD_KB} KB（默认均 10000 KB）",
         f"- payload 索引：{', '.join(vs.PAYLOAD_INDEXES)}",
-        f"- chunks 指纹：`{meta['chunks_sha256'][:16]}…`", "",
-        f"## 断言（{passed}/{len(checks)} 通过）", "",
-        "| 结果 | 断言 | 实测 |", "|---|---|---|",
+        f"- chunks 指纹：`{meta['chunks_sha256'][:16]}…`",
+        "",
+        f"## 断言（{passed}/{len(checks)} 通过）",
+        "",
+        "| 结果 | 断言 | 实测 |",
+        "|---|---|---|",
     ]
     lines += [f"| {'✅' if ok else '❌'} | {name} | {detail} |" for name, ok, detail in checks]
     lines += [
-        "", "## 近重复对 top-k 的挤占", "",
-        f"抽样 {dup['probes']} 块做 top-5 检索：", "",
+        "",
+        "## 近重复对 top-k 的挤占",
+        "",
+        f"抽样 {dup['probes']} 块做 top-5 检索：",
+        "",
         f"- 平均被自身重复组占 **{dup['avg_occupied']:.1f} / 5** 席",
         f"- 完全占满（5/5）的：**{dup['full_occupied']} / {dup['probes']}**",
-        f"- 最坏：**{dup['worst']} / 5**", "",
-        "该现象源于语料的模板化，需在排序层处理（降权或组内限量），不属索引缺陷。", "",
+        f"- 最坏：**{dup['worst']} / 5**",
+        "",
+        "该现象源于语料的模板化，需在排序层处理（降权或组内限量），不属索引缺陷。",
+        "",
     ]
     C.INDEX_DIR.joinpath("index_report.md").write_text("\n".join(lines), encoding="utf-8")
 
 
 def main() -> int:
+    """CLI 入口：建索引、写元数据与报告，全部断言通过返回 0。"""
     if not C.CHUNKS.exists():
         raise SystemExit(f"缺少 {C.CHUNKS}，先跑 src.ingestion.chunking")
+
+    ok, why = check_corpus_fresh()
+    if not ok:
+        raise SystemExit(why)
+
+    # 编码 / 写入进度由 infra.embeddings 与 infra.vectorstore 用 logging 发出，
+    # 库代码不 print；这里作为 CLI 入口统一配置，只输出消息、不要时间戳。
+    setup_logging(plain=True)
 
     r = build_index()
     meta = write_meta(r)

@@ -10,13 +10,23 @@ import hashlib
 import json
 from pathlib import Path
 
-from src.core import config as C
+from src.infra import settings as C
 
 # 切分产物必须具备的字段。缺少任何一个，上层都可能以难查的方式失败。
 REQUIRED_META = ("n_docs", "n_chunks", "md_manifest_sha256")
 REQUIRED_FIELDS = (
-    "chunk_id", "doc_id", "doc_title", "status", "section", "section_span",
-    "text", "char_len", "page_start", "source_md_sha256", "dup_group", "is_template",
+    "chunk_id",
+    "doc_id",
+    "doc_title",
+    "status",
+    "section",
+    "section_span",
+    "text",
+    "char_len",
+    "page_start",
+    "source_md_sha256",
+    "dup_group",
+    "is_template",
 )
 
 
@@ -25,12 +35,31 @@ class ChunkDataError(RuntimeError):
 
 
 def sha256_of(path: Path) -> str:
-    """计算文件内容的 sha256。"""
+    """计算文件**字节**的 sha256。用于 chunks.jsonl 这类产物的指纹。"""
     h = hashlib.sha256()
     with path.open("rb") as f:
         for block in iter(lambda: f.read(1 << 20), b""):
             h.update(block)
     return h.hexdigest()
+
+
+def sha256_text(text: str) -> str:
+    """计算字符串（utf-8 编码）的 sha256。"""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def md_manifest_digest() -> str:
+    """当前 `documents/*.md` 的清单指纹，与 chunking 写进 meta 的算法**同源**。
+
+    刻意走 `read_text()` 再 hash 字符串，而不是 hash 文件字节：universal newlines
+    会把 CRLF 归一成 LF，指纹因此不随检出平台的换行风格变化。用字节 hash 的话，
+    Windows 上建的索引换到 Linux 检出会被误判成「语料已变化」。
+
+    排序键是文件名里的文档序号（A01、A02…），与 chunking 的枚举顺序一致——
+    顺序变了指纹就变了，所以两处必须共用这一个实现。
+    """
+    files = sorted(C.MD_DIR.glob("*.md"), key=lambda p: int(p.name.split("_")[0][1:]))
+    return sha256_text("".join(sha256_text(p.read_text(encoding="utf-8")) for p in files))
 
 
 def validate_chunks(meta: dict, chunks: list[dict]) -> None:
@@ -84,8 +113,7 @@ def validate_chunks(meta: dict, chunks: list[dict]) -> None:
 
     if errors:
         raise ChunkDataError(
-            f"{C.CHUNKS} 数据契约校验失败（{len(errors)} 项）：\n  - "
-            + "\n  - ".join(errors)
+            f"{C.CHUNKS} 数据契约校验失败（{len(errors)} 项）：\n  - " + "\n  - ".join(errors)
         )
 
 

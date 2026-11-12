@@ -68,5 +68,43 @@ class StripOrderTests(unittest.TestCase):
         self.assertEqual(normalize("我想知道基本户怎么办")["normalized"], "基本存款账户怎么办")
 
 
+class EventVerbConsistencyTests(unittest.TestCase):
+    """同义问法必须给出同一 time_mode，否则版本过滤会随措辞翻转（H2）。"""
+
+    def _mode(self, q: str) -> str:
+        return normalize(q)["clues"]["time_mode"]
+
+    def test_kaihu_and_kaili_agree(self):
+        # 修复前：开户 → current，开立 → historical
+        a = "2019年3月开户的账户现在需要什么材料"
+        b = "2019年3月开立的账户现在需要什么材料"
+        self.assertEqual(self._mode(a), "current")
+        self.assertEqual(self._mode(a), self._mode(b))
+
+    def test_account_lifecycle_verbs_are_events(self):
+        for verb in ("变更", "修改", "销户", "注销", "撤销", "关闭", "开设"):
+            q = f"2020年5月{verb}的预留印鉴现在有效吗"
+            self.assertEqual(self._mode(q), "current", f"{verb} 未被当作事件动词")
+
+    def test_current_gets_status_filter(self):
+        n = normalize("2019年3月开立的账户现在需要什么材料")
+        self.assertEqual(n["filters"], {"status": "现行有效"})
+
+    def test_genuine_historical_still_historical(self):
+        # 加事件动词不能把真正问历史的题判成现行
+        for q in (
+            "2019年3月当时的规定是什么",
+            "以前开户的账户现在怎么算",
+            "2019年开立的基本户当时要什么材料",
+        ):
+            self.assertEqual(self._mode(q), "historical", q)
+
+    def test_version_conflict_takes_priority(self):
+        self.assertEqual(self._mode("2026年1月后变更用途，还能按旧版执行吗"), "version_conflict")
+
+    def test_historical_gets_no_filter(self):
+        self.assertEqual(normalize("2019年3月当时的规定是什么")["filters"], {})
+
+
 if __name__ == "__main__":
     unittest.main()

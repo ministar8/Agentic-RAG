@@ -16,7 +16,7 @@
 | 架构 / 依赖自检 | `python scripts/check_deps.py`（exit 0 通过） |
 | lint / 格式化 | `ruff check .` / `ruff format .` |
 | 类型 | `mypy src`（从仓库根跑） |
-| 测试（130 项，约 1 秒） | `python -m unittest discover -s tests` |
+| 测试（143 项，约 1 秒） | `python -m unittest discover -s tests` |
 | 启动自检 | `python -m src.service.health`（`--probe-llm` 才发真实请求，可能计费） |
 | 检索链验证 | `python -m src.retrieval.pipeline "<query>" --tier 4 --measure` |
 | 编排验证（stub） | `python -m src.workflow.graph "<query>" --stream`；`--graph` 只看 Mermaid 拓扑 |
@@ -51,6 +51,7 @@
 - 分档验证每档只改一处（R02）；被证伪的方案也留记录，不删。
 - 默认 `LLM_PROVIDER=stub`（假模型），真模型未接；不声称真模型结果。
 - 改 `QDRANT_COLLECTION` 或索引配置须重建索引（`python -m src.ingestion.indexer` 会 drop 重建）。
+- `index_meta.json` **只在全部断言通过后才落盘**：它是 `check_fresh` 与服务自检的可信基准。无条件写会让重建中断留下的残缺集合被判为新鲜且健康。
 
 ## 代码风格
 - 中文 docstring / 注释 / commit message；docstring 以「。」结尾。
@@ -74,7 +75,8 @@ def retrieve(query: str, *, top_k: int = 5, exact: bool = True) -> dict:
 
 ## 测试与架构检查
 - 测试用 unittest（`unittest.TestCase`）：`python -m unittest discover -s tests`。
-- 现有 9 个文件 / **130 项**：`test_llm`（渠道白名单、脱敏、重试分类、流式）、`test_prompts`（占位符契约、INCLUDE 展开、prompt_sha）、`test_state`（history reducer）、`test_generate`（三出口写 history）、`test_sessions`（checkpoint 读投影）、`test_checkpointer`（memory/sqlite）、`test_service`（SSE 帧与头、同 thread 并发、**断连持锁**、边界 400）、`test_normalize`（受保护词、空查询护栏、事件动词一致性）、`test_vectorstore`（同分并列按 chunk_id 打破，用假客户端离线跑）。
+- 现有 10 个文件 / **143 项**：`test_llm`（渠道白名单、脱敏、重试分类、流式）、`test_prompts`（占位符契约、INCLUDE 展开、prompt_sha）、`test_state`（history reducer）、`test_generate`（三出口写 history）、`test_sessions`（checkpoint 读投影）、`test_checkpointer`（memory/sqlite）、`test_service`（SSE 帧与头、同 thread 并发、**断连持锁**、边界 400）、`test_normalize`（受保护词、空查询护栏、事件动词一致性）、`test_vectorstore`（同分并列按 chunk_id 打破）、`test_indexer`（**断言失败不盖新鲜指纹**、残缺集合检出）。后三者均用假客户端/临时目录，离线可跑。
+- **改并发或资源释放路径时，必须先证明新测试在旧代码下会失败**（临时改回旧行为跑一次再还原）。C3 与 H3 都这样验过：原有测试全绿却照不出缺陷，因为它们没覆盖断连/失败构建路径。
 - 全部用 stub 与假检索，不联网、不产生 API 费用；新增测试不要依赖 Qdrant/TEI 起没起。
 - 不引 pytest / pytest-archon：pytest-archon 靠 pytest fixture 定义架构规则，`unittest.TestCase` 用不了 fixture。
 - 架构边界由 `scripts/check_deps.py`（标准库 AST、与运行器无关）强制，等价承担 pytest-archon 的职责。

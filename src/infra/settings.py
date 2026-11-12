@@ -11,7 +11,8 @@
 **`.env` 只放随机器/部署变化的参数**（端点、端口、超时、批量、集合名、
 HNSW 阈值）。实验定稿参数——`RRF_K`、重排混合 `α`、降权 `λ`、打包预算、
 召回条数、`QUERY_PREFIX_MODE`——留在代码里：它们一改就改变 450 题指标，
-放进 `.env` 等于允许指标静默漂移。定稿值与实测依据见 `docs/01` §8。
+放进 `.env` 等于允许指标静默漂移。定稿值与实测依据见
+`data/eval/reports/retrieval_eval.md` 与 `optimization_record.md`。
 
 `.env` 由下面的 `_load_dotenv()` 用标准库解析，不引 python-dotenv，
 保持 `infra/` 零新增依赖（`retrieval/` 零框架依赖，R20）。
@@ -154,7 +155,7 @@ QDRANT_TIMEOUT = _int("QDRANT_TIMEOUT", 5)
 QDRANT_COLLECTION = _str("QDRANT_COLLECTION", "bank_chunks_v1")
 
 # HNSW 生效阈值（单位 KB）。2MB 集合低于 Qdrant 默认 10MB，不显式下调则
-# 索引不建、查询走全扫描，exact/ANN 对照失效。理由与实测见 docs/01 §3.4。
+# 索引不建、查询走全扫描，exact/ANN 对照失效。实测见 data/eval/reports/qdrant_ef_curve.md。
 QDRANT_INDEXING_THRESHOLD_KB = _int("QDRANT_INDEXING_THRESHOLD_KB", 100)
 QDRANT_FULL_SCAN_THRESHOLD_KB = _int("QDRANT_FULL_SCAN_THRESHOLD_KB", 100)
 
@@ -244,8 +245,8 @@ CHECKPOINTER_KIND = _str("CHECKPOINTER_KIND", "memory")
 
 # ---------------------------------------------------------------- 实验定稿参数
 # 以下**不读 .env**：改动即改变 450 题指标，必须重跑评测并更新报告。
-# query 前缀方案。对照实验与显著性检验见 docs/01 §4、
-# data/eval/prefix_significance.md。
+# query 前缀方案。对照实验见 data/eval/reports/vectorization_experiments.md、
+# 显著性检验见 data/eval/reports/prefix_significance.md。
 QUERY_PREFIX_MODE = "instruction"
 
 QUERY_PREFIXES = {

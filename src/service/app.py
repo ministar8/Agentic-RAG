@@ -1,4 +1,4 @@
-"""FastAPI 应用工厂 + 启动钩子 + uvicorn 入口（docs/03 §1）。
+"""FastAPI 应用工厂 + 启动钩子 + uvicorn 入口。
 
 service 是最上层：依赖 workflow / memory / infra，把图接成 HTTP。
 路由实现见 routes.py；本文件只负责组装、启动自检与生命周期。

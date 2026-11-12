@@ -16,7 +16,7 @@ START → prepare → retrieve → assess ─┬─ 够 ────────
 （LangGraph 兜底）。后者必须**始终松于**前者，见 `recursion_limit_for()`。
 
 拓扑以代码为准：`python -m src.workflow.graph --graph` 打印 Mermaid 源码，
-可直接贴进 `docs/02` 与论文——手画的 ASCII 图会漂移，这个不会。
+可直接贴进论文——手画的 ASCII 图会漂移，这个不会。
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ RECURSION_FLOOR = 25
 
 
 def recursion_limit_for(max_attempts: int) -> int:
-    """最坏步数 = 3N + 1（prepare + N×检索/判定 + (N−1)×改写 + generate）。
+    """最坏步数 = 3N + 2（prepare + N×检索/判定 + (N−1)×改写 + generate，再留 1 步余量）。
 
     框架级兜底必须始终松于业务级上限，否则业务还没到顶就先被 LangChain 掐断，
     报出来的是「递归超限」而不是业务错误，归因会被误导。

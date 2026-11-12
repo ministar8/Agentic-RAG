@@ -20,7 +20,9 @@
 3. **派生值不进 state**。`sources` / `evidence` 都是 `pack` 的投影，出口处
    现取；state 里存副本必然与 `pack` 分叉。
 
-不变量（实现后应写成断言）：
+不变量（设计约束，靠节点实现保证）。**测试覆盖现状**：第 7 条（history 窗口）由
+`test_state.py` 覆盖、第 1/6 条的三出口行为由 `test_generate.py` 与 `test_service.py`
+间接覆盖；第 2–5 条**尚未写成断言**，改这些节点时要自行验证：
 
 1. 终态 `answer` 非空——所有路径都经 `generate`，空查询与检索故障走确定性兜底
 2. `attempts ≤ configurable.max_attempts`，且等于**本轮**检索次数
@@ -89,7 +91,7 @@ class GraphState(TypedDict, total=False):
 
     # ── 判定 ────────────────────────────────────────────────
     verdict: dict | None  # assess 结论：{sufficient, reason, signals}
-    decision: str  # assess/rewrite 写的路由信号：retrieve|rewrite|generate|end
+    decision: str  # assess/rewrite 写的路由信号：retrieve|rewrite|generate
 
     # ── 输出 ────────────────────────────────────────────────
     status: str  # 终态：ok|degraded|citation_invalid
@@ -103,4 +105,4 @@ class GraphState(TypedDict, total=False):
     trace: Annotated[list[dict], operator.add]
     # 每条 {turn, node, action, reason, elapsed_ms, detail}；顺序即执行顺序。
     turn: int  # 第几轮（prepare 自增），history 与 trace 靠它分轮
-    meta: dict  # 本次运行的溯源：{model, retrieval_tier, prompt_sha, started_at}
+    meta: dict  # 本次运行的溯源：{model, prompt_sha, started_at}

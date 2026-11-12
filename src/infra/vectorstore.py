@@ -4,7 +4,7 @@
 - 点 ID 等于 chunks.jsonl 的行序（去掉 meta），业务标识见 payload.chunk_id；
 - 检索必须显式指定 exact，不设默认值。评测与产品入口当前都走 `True`——
   491 点下 exact 精度不劣、延迟相当（p50 1.6 vs 1.5 ms），ANN 只用于规模化实验
-  （CLI `--ann`），其召回损失见 `data/eval/qdrant_ef_curve.md`。
+  （CLI `--ann`），其召回损失见 `data/eval/reports/qdrant_ef_curve.md`。
 
 **代理由运行环境处理**（`NO_PROXY`），项目不介入。注意 qdrant-client 底层是
 httpx，默认 `trust_env=True`，会读 `HTTP_PROXY`/`HTTPS_PROXY`——若 shell 里有代理
@@ -55,6 +55,9 @@ PAYLOAD_INDEXES: dict[str, models.PayloadSchemaType] = {
     "family": models.PayloadSchemaType.KEYWORD,
     "dup_group": models.PayloadSchemaType.KEYWORD,
     "is_template": models.PayloadSchemaType.BOOL,
+    # effective_date 建了索引但**不在 PAYLOAD_FIELDS**，故检索结果取不回该字段；
+    # 目前也没有按日期过滤的代码（normalize 的 date_hint 只用于判 time_mode）。
+    # 保留索引是为将来做日期区间过滤预留，**不是已具备的能力**。
     "effective_date": models.PayloadSchemaType.KEYWORD,
 }
 

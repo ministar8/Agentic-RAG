@@ -4,7 +4,7 @@
 `@@INCLUDE: name@@` 引入 `_partials/<name>.md`（先于模板解析替换，不递归）。
 占位符沿用 `ChatPromptTemplate` 的 `{name}` 语法（字面花括号写双花括号）。
 
-机制（设计真源 docs/04）：
+机制：
 - **内容寻址缓存**：key = 展开后文本的 sha256，片段改动即重解析，不拿旧模板；
 - **PROMPTS 注册表**是占位符契约的单一真源，`load()` 逐份校验；
 - `validate()` 启动期跑契约 + 哑值/空值剖面 + 卫生不变量（service lifespan 调用）；

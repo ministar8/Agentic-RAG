@@ -21,7 +21,9 @@ from src.retrieval.pipeline import retrieve
 def rag_search(query: str) -> dict:
     """在制度知识库中检索证据块，返回 EvidencePack。
 
-    返回包含 evidence / sources / query_status / stats 四部分；
-    top_k、分档与降权系数由图的配置固定，不暴露给调用方。
+    返回包含 evidence / sources / query_status / stats 四部分。
+    top_k、分档与降权系数**在检索链内定稿**（`pipeline.retrieve()` 的默认值），
+    图不干预、也不暴露给调用方——它们一改就改变 450 题指标，属实验条件而非运行时旋钮。
+    图掌握的是**是否调用、何时调用、调用几次**（由 assess 的 decision 决定）。
     """
     return retrieve(query)

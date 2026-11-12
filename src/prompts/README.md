@@ -1,6 +1,6 @@
 # 提示词模块约定
 
-文本住 `.md`，代码只读取 / 展开 / 渲染（改提示词不动 Python）。设计真源见 `docs/04`。
+文本住 `.md`，代码只读取 / 展开 / 渲染（改提示词不动 Python）。机制与契约见 `__init__.py` 的模块 docstring，回归测试见 `tests/test_prompts.py`。
 
 ## 文件
 

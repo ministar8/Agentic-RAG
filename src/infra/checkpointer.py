@@ -5,7 +5,7 @@
 Postgres）只改这一处，`memory/` 的语义层不受影响。
 
 **评测与 CLI 不要挂 checkpointer。** 挂上之后 state 按 `thread_id` 累积：
-同一线程跑第二题会带上一题的 `evidence` 与 `trace`（`trace` 是 `operator.add`），
+同一线程跑第二题会带上一题的 `pack` 与 `trace`（`trace` 是 `operator.add`），
 指标和 trace 长度都会失真。所以 `graph.run()` 默认不挂，服务层才注入。
 
 用法（服务层）::

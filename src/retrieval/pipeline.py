@@ -1,4 +1,4 @@
-"""在线检索链六步：归一 → (增强) → 双路召回 → RRF 融合 → 重排 → 打包。
+"""在线检索链六步：归一 → 双路召回 → RRF 融合 → 混合重排 → 模板降权 → 打包。
 
 对上层只暴露 `retrieve(query) -> EvidencePack`（dict）。包的 `query_status`
 为 `ok` / `empty_query`（归一后无检索价值，返回空包不检索），与
@@ -9,9 +9,14 @@ qdrant-client、numpy、标准库。
 分档（每档只多开一个开关，R02）：
     1 归一 + 语义路 + 打包
     2 + 关键词路 + RRF 融合
-    3 + 重排
+    3 + 混合重排
     4 + 条件化版本过滤（仅查询问现行时，D25）
-    5 + 查询改写（LLM，待生成侧就绪后实现）
+    产品配置 = 档 4 + 模板降权（U05）
+
+**关于「增强 / 查询改写」**：早期设计把它列为链内第 ② 步（tier 5），现该档位
+保留为 `NotImplementedError` 的设计位，**永不执行**。改写已上移到编排层
+（`workflow/nodes/rewrite.py`，由 assess 判定后触发），因为「是否重试」属于
+图的决策而非检索策略。故实际执行的六步不含增强、含降权。
 
 确定性排序（硬性）：所有排序按 (-score, chunk_id)，并列不依赖输入顺序。
 """
@@ -43,7 +48,9 @@ DOWNWEIGHT_LAM = 0.7
 
 # 重排分数混合（U02 定稿）：score = α·重排分 + (1−α)·融合分（池内 min-max 归一）。
 # 实测：纯重排接管排序 −0.4pp、加相对阈值 −3.9pp（正确块被砍，档 3 的元凶）；
-# 混合 α=0.5–0.6 平台较纯融合 +1.3pp，叠加降权后 +1.9pp（0.787 → 0.806）。
+# 混合优于纯融合。设计当时档2→3 +1.32pp、叠加降权 0.7867→0.8056；
+# 当前报告（H1 确定性修复后）档2→3 +0.91pp、降权 0.8003→0.8067。
+# 数字随重排服务端抖动与排序口径变化，**以 data/eval/reports/retrieval_eval.md 为准**。
 RERANK_BLEND_ALPHA = 0.6
 
 TIER_FEATURES = {
@@ -203,7 +210,8 @@ def rerank_stage(
     """cross-encoder 重排：**分数混合**，不做排序接管（U02 定稿）。
 
     score = blend_alpha·重排分 + (1−blend_alpha)·融合分（池内 min-max 归一）。
-    实测依据：纯重排接管 −0.4pp、相对阈值 −3.9pp（正确块被砍）、混合 +1.3pp。
+    实测依据：纯重排接管 −0.4pp、相对阈值 −3.9pp（正确块被砍）、混合优于纯融合
+    （具体 pp 见模块头 RERANK_BLEND_ALPHA 注释与评测报告）。
     rel_threshold 默认 0（关闭）；传 0.2 可复现旧配置（实测 −3.9pp，勿在生产开启）。
     query 用**原文**而非归一文本：A/B 实测归一后 −0.11pp（噪声内），故保持现状。
     不改入参（fused 元素可能是缓存共享的）。
@@ -356,13 +364,14 @@ def run_chain(
             }
         return result
 
-    # ② 增强（tier 5 才有）
+    # 设计位：增强（tier 5，永不执行）。改写已上移到 workflow/nodes/rewrite.py，
+    # 由 assess 判定后触发——「是否重试」是图的决策，不是检索策略。
     query_vec = cache.get("vec", {}).get(norm["normalized"])
     if query_vec is None:
         query_vec = embed_query(norm["normalized"])
         cache.setdefault("vec", {})[norm["normalized"]] = query_vec
 
-    # ③ 双路召回
+    # ② 双路召回
     vfilter = None
     filters_applied = {}
     if feat["use_version_filter"] and norm["filters"]:
@@ -390,10 +399,10 @@ def run_chain(
             cache.setdefault("kw", {})[kw_key] = kw
         routes["keyword"] = kw
 
-    # ④ 融合（单路时 RRF 与原序一致）
+    # ③ RRF 融合（单路时 RRF 与原序一致）
     fused = fuse(routes)
 
-    # ⑤ 重排
+    # ④ 混合重排
     if feat["use_rerank"]:
         rk_key = (query, tuple(x["chunk_id"] for x in fused[:RERANK_POOL]))
         final = cache.get("rerank", {}).get(rk_key)
@@ -403,7 +412,7 @@ def run_chain(
     else:
         final = fused
 
-    # ⑤.5 U05 模板/近重复降权（只降权不删除）
+    # ⑤ U05 模板/近重复降权（只降权不删除）
     if downweight_lam > 0:
         final = downweight(final, downweight_lam)
 

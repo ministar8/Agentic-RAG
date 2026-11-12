@@ -396,10 +396,6 @@ def main() -> int:
     for stale in list(C.MD_DIR.glob("*.md")) + list(C.CLEAN_DIFF.glob("*.md")):
         stale.unlink()
 
-    # 全量重建：先清空输出目录，避免旧文件名残留造成"同一文档两份"
-    for stale in list(C.MD_DIR.glob("*.md")) + list(C.CLEAN_DIFF.glob("*.md")):
-        stale.unlink()
-
     records: list[dict] = []
     failures: list[str] = []
 
@@ -458,8 +454,6 @@ def main() -> int:
                 status_raw_counter[line.split(":", 1)[1].strip().strip("'")] += 1
             elif line.startswith("status:"):
                 status_counter[line.split(":", 1)[1].strip().strip("'")] += 1
-            if line.startswith("version:"):
-                version_missing += 0
         if "version:" not in md_text.split("---")[1]:
             version_missing += 1
 

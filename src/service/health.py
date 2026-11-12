@@ -1,7 +1,7 @@
 """启动自检：把「服务起来了但检索不可用」挡在第一个用户请求之前。
 
 **为什么不在 `infra/`**：`infra/` 是底座，`retrieval/` 会 import 它；自检要同时
-摸 Qdrant、TEI、检索链与模型，放回 core 就成了 `core → retrieval` 的反向依赖。
+摸 Qdrant、TEI、检索链与模型，放回 infra 就成了 `infra → retrieval` 的反向依赖。
 自检只能放在最上层 `service/`。
 
 失败分两类，只有一类阻断启动：

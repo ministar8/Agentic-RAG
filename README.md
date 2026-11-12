@@ -126,7 +126,14 @@ evals/ ──→ infra + retrieval + ingestion（开发期，单向）
 
 被证伪的方案也留记录、不删：重排接管排序 **−0.4pp**、相对阈值 **−3.9pp**（出处：`src/retrieval/pipeline.py` 的 `RERANK_BLEND_ALPHA` 与 `rerank_stage` 注释）；一刀切版本过滤 −3.5pp、关键词路加宽召回 −0.21pp（⚠️ 这两项目前**只记在本机 `docs/01`，已提交文件里无留痕**，待补进评测报告）。
 
-**失败可归因**（已实现）：每个失败题落到一个互斥标签——`QUERY_LOST` / `RECALL_MISS` / `WRONG_VERSION` / `FUSE_LOST` / `RERANK_LOST` / `PACK_LOST`。档 4 的剩余瓶颈：`RERANK_LOST` 133、`RECALL_MISS` 60、`WRONG_VERSION` 7、`QUERY_LOST` 3。
+**失败可归因**（已实现）：每个失败题落到一个互斥标签——`QUERY_LOST` / `RECALL_MISS` / `WRONG_VERSION` / `FUSE_LOST` / `RERANK_LOST` / `PACK_LOST`。档 4 的剩余瓶颈：`RERANK_LOST` **167**、`RECALL_MISS` 60、`WRONG_VERSION` 15、`QUERY_LOST` 3（2026-11-12 重跑值）。
+
+> 📌 **2026-11-12 重跑记录**：环境恢复后重跑 450 题，四档 recall 与 strict **全精度逐位复现**
+> （0.7635 / 0.7867 / 0.7999 / 0.8204，降权后 0.8321），证明检索链的 ruff 清理未改变行为。
+> MRR 有 +0.15pp 级差异（重排服务端 ~1e-3 分数抖动改变了 top-5 内部名次；recall@5 是集合度量故不受影响），按 R10 的 <1pp 噪声口径不作结论。
+> **归因表已修正**：旧报告的 OK 数（档 4 为 901）与它自身的 recall 不自洽，且档 3 的 OK 低于档 2 却 recall 更高；
+> 重跑后 OK 随档位单调上升（797→824→835→859），与 recall 走势一致。已验证当前评测确定且自洽
+> （同批题连跑两遍结果全等，OK 数 == 逐题命中和，`pack` 集合恒等于 `top5`）。旧归因数字不可再引用。
 
 **编排**（已实现，stub 模式验通）：`prepare → retrieve → assess → generate`，证据不足则 `rewrite → retrieve` 回边；决策写在节点里（`decision` 字段），`edges.py` 只做翻译；`graph.stream()` 按 `langgraph_node == "generate"` 过滤 token 后输出 SSE 事件流。所有路径都经 `generate`，保证终态 `answer` 非空。`status` 只由 `generate` 在终态写一次，`sources` / `evidence` 是 `pack` 的出口投影、不进 state。
 

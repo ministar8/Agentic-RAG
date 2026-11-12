@@ -19,12 +19,23 @@ from src.ingestion.chunks import load_chunks, md_manifest_digest, sha256_of
 
 
 def check_fresh() -> tuple[bool, str]:
-    """判断集合是否与 chunks.jsonl 匹配，返回（是否可用, 原因）。"""
+    """判断集合是否与 chunks.jsonl 匹配，返回（是否可用, 原因）。
+
+    只比指纹不够：rebuild 是 drop → 分批 upsert，中断会留下残缺集合，而
+    chunks.jsonl 没变、指纹照样匹配。必须同时核对集合实际点数。
+    """
     if not C.INDEX_META.exists():
         return False, "缺少 index_meta.json，需要重建索引"
     meta = json.loads(C.INDEX_META.read_text(encoding="utf-8"))
     if meta.get("chunks_sha256") != sha256_of(C.CHUNKS):
         return False, "chunks.jsonl 已变化，需重建索引"
+    client = vs.get_client()
+    if not client.collection_exists(vs.COLLECTION):
+        return False, f"集合 {vs.COLLECTION} 不存在，需重建索引"
+    n = client.count(vs.COLLECTION, exact=True).count
+    want = meta.get("count")
+    if want is not None and n != want:
+        return False, f"集合 {n} 点与元数据 {want} 点不符（疑似重建中断），需重建索引"
     return True, "ok"
 
 
@@ -75,10 +86,10 @@ def build_index() -> dict:
     }
 
 
-def write_meta(r: dict) -> dict:
-    """写 index_meta.json（索引层的唯一元数据）。"""
+def build_meta(r: dict) -> dict:
+    """构造 index_meta 内容（纯函数，不落盘）。"""
     vectors, col = r["vectors"], r["col"]
-    meta = {
+    return {
         "collection": vs.COLLECTION,
         "model": C.EMBEDDING_MODEL,
         "dim": int(vectors.shape[1]),
@@ -98,9 +109,16 @@ def write_meta(r: dict) -> dict:
         "chunks_sha256": sha256_of(C.CHUNKS),
         "created_at": datetime.now().isoformat(timespec="seconds"),
     }
+
+
+def write_meta(meta: dict) -> None:
+    """落盘 index_meta.json。
+
+    **只有全部断言通过才该调用**：它是「索引可用」的凭证，check_fresh 与
+    服务自检都拿它当基准。失败构建盖上指纹，会让残缺集合被判为新鲜。
+    """
     C.INDEX_DIR.mkdir(parents=True, exist_ok=True)
     C.INDEX_META.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
-    return meta
 
 
 def write_report(r: dict, meta: dict) -> None:
@@ -156,17 +174,27 @@ def main() -> int:
     setup_logging(plain=True)
 
     r = build_index()
-    meta = write_meta(r)
-    write_report(r, meta)
-
     checks = r["checks"]
     passed = sum(1 for _, ok, _ in checks if ok)
+    all_ok = passed == len(checks)
+
+    meta = build_meta(r)
+    # 报告无论成败都写：失败时正需要看到哪条断言挂了。
+    write_report(r, meta)
+    # 元数据是「索引可用」的凭证，断言未全过就不盖章，否则残缺集合会被
+    # check_fresh 与服务自检判为新鲜。
+    if all_ok:
+        write_meta(meta)
+
     print()
     for name, ok, detail in checks:
         print(f"{'PASS' if ok else 'FAIL'}  {name}  {detail}")
-    print(f"\n元数据 → {C.INDEX_META}")
-    print(f"报告 → {C.INDEX_DIR / 'index_report.md'}")
-    return 0 if passed == len(checks) else 1
+    print(f"\n报告 → {C.INDEX_DIR / 'index_report.md'}")
+    if all_ok:
+        print(f"元数据 → {C.INDEX_META}")
+    else:
+        print(f"断言 {passed}/{len(checks)} 通过，**未写元数据**：集合不可信，请修复后重建。")
+    return 0 if all_ok else 1
 
 
 if __name__ == "__main__":

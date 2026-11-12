@@ -1,0 +1,190 @@
+"""索引新鲜度与元数据闸门测试（H3）。
+
+对应缺陷：断言失败仍写 index_meta（残缺集合被判新鲜）、check_fresh 从不查
+集合实际点数、health 只判非空。全部用假客户端与临时目录，不连 Qdrant、
+不重建索引。
+"""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import numpy as np
+
+from src.infra import settings as C
+from src.ingestion import indexer
+from src.service import health
+
+
+def _result(failing: bool) -> dict:
+    """构造 build_index 的返回值；failing=True 时含一条失败断言。"""
+    checks = [("I1 点数一致", True, "491/491"), ("I2 维度一致", True, "1024")]
+    if failing:
+        checks.append(("I3 索引已建", False, "0/491"))
+    return {
+        "vectors": np.zeros((491, 8), dtype=np.float32),
+        "col": SimpleNamespace(points_count=491),
+        "checks": checks,
+        "served": 1.0,
+        "dup_impact": {"probes": 20, "avg_occupied": 1.8, "full_occupied": 0, "worst": 4},
+    }
+
+
+class _Client:
+    def __init__(self, exists: bool = True, count: int = 491) -> None:
+        self._exists = exists
+        self._count = count
+
+    def collection_exists(self, name):
+        return self._exists
+
+    def count(self, name, exact=True):
+        return SimpleNamespace(count=self._count)
+
+
+class MetaGateTests(unittest.TestCase):
+    """断言未全过不得落盘元数据，但报告仍要写（失败时要能看到哪条挂了）。"""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.meta = self.dir / "index_meta.json"
+        self.chunks = self.dir / "chunks.jsonl"
+        self.chunks.write_text('{"chunk_id": "A01#001"}\n', encoding="utf-8")
+        for target, value in (
+            ("INDEX_DIR", self.dir),
+            ("INDEX_META", self.meta),
+            ("CHUNKS", self.chunks),
+        ):
+            p = patch.object(C, target, value)
+            p.start()
+            self.addCleanup(p.stop)
+        for target in ("check_corpus_fresh", "setup_logging"):
+            p = patch.object(
+                indexer,
+                target,
+                return_value=(True, "ok") if target == "check_corpus_fresh" else None,
+            )
+            p.start()
+            self.addCleanup(p.stop)
+
+    def _run(self, failing: bool) -> int:
+        with patch.object(indexer, "build_index", return_value=_result(failing)):
+            return indexer.main()
+
+    def test_failed_build_does_not_stamp_meta(self):
+        self.assertEqual(self._run(failing=True), 1)
+        self.assertFalse(self.meta.exists(), "断言失败却写了元数据，残缺集合会被判新鲜")
+        self.assertTrue((self.dir / "index_report.md").exists(), "失败时报告仍应写出")
+
+    def test_failed_build_keeps_previous_meta_untouched(self):
+        self.meta.write_text(json.dumps({"count": 491, "old": True}), encoding="utf-8")
+        self._run(failing=True)
+        self.assertTrue(json.loads(self.meta.read_text(encoding="utf-8")).get("old"))
+
+    def test_passed_build_writes_meta(self):
+        self.assertEqual(self._run(failing=False), 0)
+        self.assertTrue(self.meta.exists())
+        meta = json.loads(self.meta.read_text(encoding="utf-8"))
+        self.assertEqual(meta["count"], 491)
+        self.assertIn("chunks_sha256", meta)
+
+    def test_report_shows_failure(self):
+        self._run(failing=True)
+        text = (self.dir / "index_report.md").read_text(encoding="utf-8")
+        self.assertIn("❌", text)
+        self.assertIn("2/3", text)
+
+
+class FreshnessTests(unittest.TestCase):
+    """check_fresh 必须查集合实际点数，不能只比指纹。"""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.meta = self.dir / "index_meta.json"
+        self.chunks = self.dir / "chunks.jsonl"
+        self.chunks.write_text("x\n", encoding="utf-8")
+        for target, value in (("INDEX_META", self.meta), ("CHUNKS", self.chunks)):
+            p = patch.object(C, target, value)
+            p.start()
+            self.addCleanup(p.stop)
+        self.meta.write_text(
+            json.dumps({"count": 491, "chunks_sha256": indexer.sha256_of(self.chunks)}),
+            encoding="utf-8",
+        )
+
+    def _check(self, client) -> tuple[bool, str]:
+        with patch.object(indexer.vs, "get_client", return_value=client):
+            return indexer.check_fresh()
+
+    def test_matching_collection_is_fresh(self):
+        ok, why = self._check(_Client(count=491))
+        self.assertTrue(ok, why)
+
+    def test_partial_collection_detected(self):
+        ok, why = self._check(_Client(count=64))
+        self.assertFalse(ok)
+        self.assertIn("64", why)
+        self.assertIn("491", why)
+
+    def test_missing_collection_detected(self):
+        ok, why = self._check(_Client(exists=False))
+        self.assertFalse(ok)
+        self.assertIn("不存在", why)
+
+    def test_changed_chunks_detected(self):
+        self.chunks.write_text("changed\n", encoding="utf-8")
+        ok, why = self._check(_Client(count=491))
+        self.assertFalse(ok)
+        self.assertIn("chunks.jsonl", why)
+
+    def test_missing_meta_detected(self):
+        self.meta.unlink()
+        ok, _ = self._check(_Client(count=491))
+        self.assertFalse(ok)
+
+
+class HealthCollectionTests(unittest.TestCase):
+    """服务自检不能只判非空：残缺集合必须挡住启动。"""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.meta = Path(tmp.name) / "index_meta.json"
+        p = patch.object(C, "INDEX_META", self.meta)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def _check(self, client) -> str:
+        with patch.object(health.vs, "get_client", return_value=client):
+            return health._check_collection()
+
+    def test_partial_collection_blocked(self):
+        self.meta.write_text(json.dumps({"count": 491}), encoding="utf-8")
+        with self.assertRaises(RuntimeError) as cm:
+            self._check(_Client(count=64))
+        self.assertIn("491", str(cm.exception))
+
+    def test_matching_collection_passes(self):
+        self.meta.write_text(json.dumps({"count": 491}), encoding="utf-8")
+        self.assertIn("491", self._check(_Client(count=491)))
+
+    def test_empty_collection_blocked(self):
+        with self.assertRaises(RuntimeError):
+            self._check(_Client(count=0))
+
+    def test_no_meta_falls_back_to_nonempty(self):
+        # 无元数据时不阻断（例如手工建的集合），保持原行为
+        self.assertIn("491", self._check(_Client(count=491)))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -73,6 +74,15 @@ def _check_collection() -> str:
     n = client.count(vs.COLLECTION, exact=True).count
     if n == 0:
         raise RuntimeError(f"集合 {vs.COLLECTION} 为空")
+    # 只判非空会放过残缺集合：rebuild 是 drop → 分批 upsert，中断后可能只剩几十点。
+    # 元数据只在全部断言通过后才写，是可信基准，有就按它核对点数。
+    if C.INDEX_META.exists():
+        want = json.loads(C.INDEX_META.read_text(encoding="utf-8")).get("count")
+        if want is not None and n != want:
+            raise RuntimeError(
+                f"集合 {n} 点与元数据 {want} 点不符（疑似重建中断），"
+                "先跑 python -m src.ingestion.indexer"
+            )
     return f"{vs.COLLECTION}：{n} 点"
 
 

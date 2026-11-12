@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>制度问答 · Agentic-RAG</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%231e40af'/%3E%3Ctext x='16' y='23' font-size='18' text-anchor='middle' font-family='serif' fill='%23ffffff'%3E制%3C/text%3E%3C/svg%3E">
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="seal">制</div>
+        <div class="brand-text">
+          <h1>制度问答</h1>
+          <p>Agentic RAG · 可溯源</p>
+        </div>
+      </div>
+
+      <div class="side-section">
+        <button class="new-chat" id="newChat"><span data-icon="plus"></span> 新建会话</button>
+      </div>
+
+      <div class="side-label" style="padding:0 20px;">历史会话</div>
+      <div class="sessions" id="sessions"></div>
+
+      <div class="side-foot">
+        <span class="health-dot" id="healthDot"></span>
+        <span id="healthText">检查服务中…</span>
+      </div>
+    </aside>
+
+    <div class="scrim" id="scrim"></div>
+
+    <main class="main">
+      <header class="topbar">
+        <button class="menu-btn" id="menuBtn" aria-label="打开菜单"><span data-icon="menu"></span></button>
+        <span class="title" id="topTitle">对公账户运营制度问答</span>
+        <span class="model-tag" id="modelTag">默认模型</span>
+      </header>
+
+      <div class="banner" id="banner"></div>
+
+      <div class="chat" id="chat">
+        <div class="chat-inner" id="chatInner"></div>
+      </div>
+
+      <footer class="composer">
+        <div class="composer-card">
+          <textarea id="input" rows="1" placeholder="输入制度问题，例如「企业开立基本存款账户需要哪些材料」"></textarea>
+          <div class="composer-bar">
+            <div class="model-picker" id="modelPickerRoot">
+              <button class="model-trigger" id="modelTrigger" type="button" aria-haspopup="listbox" aria-expanded="false">
+                <span class="mt-badge" id="mtBadge"></span>
+                <span class="mt-label" id="mtLabel">默认模型</span>
+                <span class="mt-chev" data-icon="chevronDown"></span>
+              </button>
+              <div class="model-menu" id="modelMenu" role="listbox" aria-label="选择模型" hidden></div>
+            </div>
+            <button class="send-btn" id="send" aria-label="发送" disabled><span data-icon="arrowUp"></span></button>
+          </div>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

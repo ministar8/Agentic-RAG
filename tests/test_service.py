@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import unittest
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -150,6 +151,82 @@ class ServiceTests(unittest.TestCase):
         busy = sum(1 for r in results if parse_sse(r.text)[-1]["event"] == "error")
         hist = self.client.get(f"/api/sessions/{tid}").json()["history"]
         self.assertEqual(len(hist) + busy, 2, f"history={len(hist)} busy={busy}")
+
+    def _slow_stream(self, started, release, finished):
+        """可控时长的假 stream：worker 卡在 release 上，用于制造断连重叠窗口。"""
+
+        def slow(question, **kw):
+            started.set()
+            release.wait(10)
+            yield "token", "x"
+            yield (
+                "done",
+                {
+                    "answer": "a",
+                    "status": "ok",
+                    "pack": FAKE_PACK,
+                    "trace": [],
+                    "errors": [],
+                    "meta": {},
+                    "verdict": {},
+                    "turn": 1,
+                },
+            )
+            finished.set()
+
+        return slow
+
+    def test_disconnect_holds_lock_until_worker_done(self):
+        """C3 回归：断连后 worker 仍在跑图，锁不能提前释放。
+
+        提前放锁会让同会话新请求与孤儿 worker 并发写 checkpoint，静默丢轮次
+        （实测断连后 history 只剩后一轮）。本用例在修复前失败：worker 未结束
+        时第二个请求竟能拿到锁并正常返回 done。
+        """
+        tid = str(uuid.uuid4())
+        started, release, finished = (threading.Event() for _ in range(3))
+        try:
+            with patch(
+                "src.service.routes.stream",
+                side_effect=self._slow_stream(started, release, finished),
+            ):
+                with self.client.stream("POST", "/api/chat", json=req(thread_id=tid)) as r:
+                    self.assertEqual(r.status_code, 200)
+                self.assertTrue(started.is_set(), "worker 应已启动")
+                self.assertFalse(finished.is_set(), "worker 应仍在跑图")
+                rb = self.client.post("/api/chat", json=req(thread_id=tid, question="第二问"))
+                ev = parse_sse(rb.text)[-1]
+                self.assertEqual(ev["event"], "error")
+                self.assertEqual(ev["data"]["type"], "ThreadBusy")
+        finally:
+            release.set()
+        self.assertTrue(finished.wait(5), "worker 应最终跑完")
+
+    def test_lock_released_after_worker_finishes(self):
+        """worker 跑完后必须放锁，否则该会话永久 ThreadBusy。"""
+        tid = str(uuid.uuid4())
+        started, release, finished = (threading.Event() for _ in range(3))
+        with patch(
+            "src.service.routes.stream",
+            side_effect=self._slow_stream(started, release, finished),
+        ):
+            with self.client.stream("POST", "/api/chat", json=req(thread_id=tid)):
+                pass
+            release.set()
+            self.assertTrue(finished.wait(5))
+        r = self.client.post("/api/chat", json=req(thread_id=tid, question="第二问"))
+        self.assertEqual(parse_sse(r.text)[-1]["event"], "done")
+
+    def test_thread_start_failure_releases_lock(self):
+        """线程起不来时也要放锁，否则该会话永久 ThreadBusy。"""
+        tid = str(uuid.uuid4())
+        with patch("src.service.routes.threading") as th:
+            th.Event = threading.Event
+            th.Thread.return_value.start.side_effect = RuntimeError("cannot start")
+            with self.assertRaises(RuntimeError):
+                self.client.post("/api/chat", json=req(thread_id=tid))
+        r = self.client.post("/api/chat", json=req(thread_id=tid, question="重试"))
+        self.assertEqual(parse_sse(r.text)[-1]["event"], "done")
 
     def test_models_no_secrets(self):
         r = self.client.get("/api/models")

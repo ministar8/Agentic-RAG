@@ -101,6 +101,7 @@ async def chat(req: ChatRequest, request: Request) -> StreamingResponse:
             return
 
         # try 紧贴 acquire：线程启动失败等异常也要放锁，否则该会话永久 ThreadBusy。
+        started = False
         try:
             loop = asyncio.get_running_loop()
             box: asyncio.Queue[tuple[str, object]] = asyncio.Queue()
@@ -128,8 +129,15 @@ async def chat(req: ChatRequest, request: Request) -> StreamingResponse:
                     push("error", e)
                 finally:
                     push("end", None)
+                    # 锁持有到图真正跑完，**不能**交给下面的生成器 finally：
+                    # 客户端断连会立刻关闭生成器，而本线程仍在写 checkpoint。
+                    # 提前放锁会让同会话新请求与孤儿 worker 并发覆盖状态、
+                    # 静默丢轮次（实测断连后 history 只剩后一轮）。
+                    # threading.Lock 允许跨线程释放。
+                    lock.release()
 
             threading.Thread(target=worker, daemon=True, name="sse-chat").start()
+            started = True
             while True:
                 try:
                     kind, payload = await asyncio.wait_for(box.get(), timeout=_HEARTBEAT_SECONDS)
@@ -151,7 +159,9 @@ async def chat(req: ChatRequest, request: Request) -> StreamingResponse:
                     yield _sse("done", resp)
         finally:
             closed.set()
-            lock.release()
+            # 只有线程没起来才由这里放锁；起来了就归 worker 的 finally 管。
+            if not started:
+                lock.release()
 
     return StreamingResponse(gen(), media_type="text/event-stream", headers=_SSE_HEADERS)
 

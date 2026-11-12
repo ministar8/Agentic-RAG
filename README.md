@@ -18,7 +18,7 @@
 | 文档加载 | 100 个 Markdown + 指纹清单 | ✅ 10 项断言全过 |
 | 切分 | 491 块 + 近重复标注（78 组 / 310 块） | ✅ 12 项断言全过 |
 | 索引 | 491×1024 向量 + Qdrant 集合 | ✅ 13 项断言全过 |
-| 检索链 | 六步 + 证据包 + 分档评测（`src/retrieval/`，4 文件） | ✅ **已冻结**，450 题 0.7635 → 0.8321 |
+| 检索链 | 六步 + 证据包 + 分档评测（`src/retrieval/`，4 文件） | ✅ 450 题 0.7635 → **0.8328** |
 | 基础设施 | `src/infra/`（8 文件：配置 / 日志 / embeddings / reranker / vectorstore / llm / checkpointer） | ✅ 完成 |
 | 编排与工具 | `src/workflow/`（12 文件）+ `src/tools/rag_search.py`：五节点图、条件边、流式、出口投影 | ✅ 闸门 2a 通过（stub） |
 | 提示词 | `src/prompts/`：answer / rewrite + 3 个共享片段 + `prompt_sha` 溯源 | ✅ 完成 |
@@ -122,7 +122,7 @@ evals/ ──→ infra + retrieval + ingestion（开发期，单向）
 
 **检索链对外只有一个接口**：`retrieve(query, *, top_k, exact) -> EvidencePack`。上层拿不到中间候选池，链路可整体替换、独立评测。`top_k` 是证据包条数硬上限（与评测截断位置同义）；归一后无检索价值时返回空包并置 `query_status="empty_query"`。
 
-**分档验证，每档只改一处**（R02，已实现）：语义路 → +关键词路+RRF → +混合重排 → +条件化版本过滤，产品配置再叠模板降权。450 题实测 **0.7635 → 0.7867 → 0.7999 → 0.8204 → 0.8321**，每档均为正增益（可复现值见 `data/eval/reports/retrieval_eval.md` / `.json`）。
+**分档验证，每档只改一处**（R02，已实现）：语义路 → +关键词路+RRF → +混合重排 → +条件化版本过滤，产品配置再叠模板降权。450 题实测 **0.7635 → 0.7878 → 0.7999 → 0.8204 → 0.8328**，每档均为正增益（可复现值见 `data/eval/reports/retrieval_eval.md` / `.json`）。
 
 被证伪的方案也留记录、不删：重排接管排序 **−0.4pp**、相对阈值 **−3.9pp**（出处：`src/retrieval/pipeline.py` 的 `RERANK_BLEND_ALPHA` 与 `rerank_stage` 注释）；一刀切版本过滤 −3.5pp、关键词路加宽召回 −0.21pp（⚠️ 这两项目前**只记在本机 `docs/01`，已提交文件里无留痕**，待补进评测报告）。
 
@@ -134,6 +134,23 @@ evals/ ──→ infra + retrieval + ingestion（开发期，单向）
 > **归因表已修正**：旧报告的 OK 数（档 4 为 901）与它自身的 recall 不自洽，且档 3 的 OK 低于档 2 却 recall 更高；
 > 重跑后 OK 随档位单调上升（797→824→835→859），与 recall 走势一致。已验证当前评测确定且自洽
 > （同批题连跑两遍结果全等，OK 数 == 逐题命中和，`pack` 集合恒等于 `top5`）。旧归因数字不可再引用。
+
+> 🔧 **2026-11-12 评审后修复记录（C1 → H2 → H1，逐条重跑评测归因）**
+>
+> | 修复 | 内容 | 评测影响 |
+> |---|---|---|
+> | **C1** | `normalize._strip_edge_fillers` 的受保护词判定移入循环每轮重算。原实现只算一次，剥掉「请问」后继续剥领域词：「请问介绍信怎么开立」→「信怎么开立」、「麻烦解释一下解释权」→「权」 | 四档全部逐位不变。**题库 0/550 题触发**——基准对「礼貌前缀+受保护领域词」零覆盖 |
+> | **H2** | `_EVENT_VERBS` 补 开立/开设/变更/修改/销户/注销/撤销/关闭，与 `ALIAS_GROUPS` 同步。原实现让「开户」判 current 而「开立」判 historical，同义问法翻转版本过滤 | recall/strict/归因不变。仅 2 题 time_mode 改变，其应命中文档全为现行有效，故方向正确但未改 top-5 |
+> | **H1** | `vectorstore.search` 取回后按 `(-score, chunk_id)` 排序再赋 rank。原实现依赖 Qdrant 返回序，同分三块曾以 A79/A78/A77 降序返回，rank 进 RRF 后融合分漂移 | 档2 recall **+0.111pp**、strict **+0.222pp**；降权后档4 **0.8321 → 0.8328** |
+>
+> **最终基线：450 题 recall@5 = 0.8328**（档1–4：0.7635 / 0.7878 / 0.7999 / 0.8204，产品配置再叠 U05 降权）。
+> H1 的归因依据：**档2 `use_rerank=False` 不调重排服务**，无服务端抖动，其变化可完全归因于该修复。
+> **按 R10（<1pp 不作结论），以上增益均在噪声区，不声称显著提升**；H1 的价值是确定性——rank 成为 `(score, chunk_id)` 的纯函数。
+> 新增 25 项回归测试（`test_normalize.py` 18 项 + `test_vectorstore.py` 7 项），全套 **127 测试**。
+>
+> ⚠️ 仍未修的评审发现：**C2** 近重复漏标（`chunking.py` 的 `len(ids)<=60` 上限致 86 对漏判、28 块逃过 U05 降权）、
+> **C3** 断连提前释放会话锁致静默丢轮次、**H3** 索引断言失败仍写新鲜指纹、**H4** 溯源行号错位 391/491 块。
+> C2/H4 需重建索引，会改变 491 基线。
 
 **编排**（已实现，stub 模式验通）：`prepare → retrieve → assess → generate`，证据不足则 `rewrite → retrieve` 回边；决策写在节点里（`decision` 字段），`edges.py` 只做翻译；`graph.stream()` 按 `langgraph_node == "generate"` 过滤 token 后输出 SSE 事件流。所有路径都经 `generate`，保证终态 `answer` 非空。`status` 只由 `generate` 在终态写一次，`sources` / `evidence` 是 `pack` 的出口投影、不进 state。
 

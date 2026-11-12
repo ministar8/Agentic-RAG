@@ -47,7 +47,7 @@
 - 密钥只放 `.env.local`，禁入仓库 / 聊天（.gitignore 已挡 `.env` / `.env.local`）
 
 ## 改动纪律
-- 改检索链必须重跑 `evals.retrieval_eval`，记录前后数字（450 题基线 0.8321）。
+- 改检索链必须重跑 `evals.retrieval_eval`，记录前后数字（450 题基线 **0.8328**，2026-11-12 修 C1/H2/H1 后）。
 - 分档验证每档只改一处（R02）；被证伪的方案也留记录，不删。
 - 默认 `LLM_PROVIDER=stub`（假模型），真模型未接；不声称真模型结果。
 - 改 `QDRANT_COLLECTION` 或索引配置须重建索引（`python -m src.ingestion.indexer` 会 drop 重建）。

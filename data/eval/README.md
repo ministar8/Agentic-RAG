@@ -16,7 +16,7 @@
 | `bench_450.jsonl` | **检索层**（已冻结） | 官方 xlsx 转换 | doc_recall@5 / strict / mrr / 分档增益 | 冻结，450 条 |
 | `bench_hard.jsonl` | **编排层自纠正** | 450 题规则扰动 | 首轮失败率 / 改写触发率 / 挽回率 / 引用合法率 | 100 条，seed 固定 |
 
-- 450 题用于证明「六步检索链每一步都正增益」（0.764 → 0.832），**不要**拿它验证自纠正——
+- 450 题用于证明「六步检索链每一步都正增益」（0.764 → 0.833），**不要**拿它验证自纠正——
   它的首轮几乎不失败，回边是死代码。
 - 难集专门制造首轮失败，答的是「改写能不能挽回」。它**不用于**检索层分档评测。
 - 难集带 `source_case_id`，可与母题做配对比较；`perturbation` 用于分层统计，
@@ -38,7 +38,7 @@
 
 | 报告 | 生成命令 | 回答什么问题 |
 |---|---|---|
-| `retrieval_eval` | `python -m evals.retrieval_eval` | 六步检索链的分档增益（0.764 → 0.832） |
+| `retrieval_eval` | `python -m evals.retrieval_eval` | 六步检索链的分档增益（0.764 → 0.833） |
 | `qdrant_consistency` | `python -m evals.qdrant_consistency` | 换后端是否改变语义（450/450 分数一致） |
 | `qdrant_ef_curve` | `python -m evals.qdrant_ef_curve` | ANN 相对 exact 的召回损失与延迟 |
 | `vectorization_experiments` | `python -m evals.vectorization_experiments` | 切分 / 前缀 / 维度的对照实验 |

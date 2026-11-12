@@ -42,6 +42,40 @@ _HEDGE_RE = re.compile(
 )
 _SENT_SPLIT = re.compile(r"[。！？；\n，]")
 
+# **冻结判据**：在 20 题开发集（每类前 5 题）上标定，阈值 950 字。
+# 留出验证与后续接线**一律沿用此值，不得再按验证数据调整**，否则就是过拟合。
+# 开发集表现：触发 6/20、精确率 83.3%、5 个失败全命中（样本小，检出率 CI 约 [48%,100%]）。
+FROZEN_RULE_CHARS = 950
+
+
+def frozen_rule(r: dict) -> bool:
+    """生成侧判据：模型自认证据不足 且 答案偏长。"""
+    return bool(r["hedge"]) and r["answer_chars"] > FROZEN_RULE_CHARS
+
+
+def rule_confusion(rows: list[dict]) -> dict:
+    """把冻结规则当「检索失败」检测器，算混淆矩阵与比率。"""
+    ok = [r for r in rows if not r["llm_error"]]
+    tp = sum(1 for r in ok if frozen_rule(r) and r["failed"])
+    fp = sum(1 for r in ok if frozen_rule(r) and not r["failed"])
+    fn = sum(1 for r in ok if not frozen_rule(r) and r["failed"])
+    tn = sum(1 for r in ok if not frozen_rule(r) and not r["failed"])
+    n = tp + fp
+    return {
+        "rule": f"hedge AND answer_chars > {FROZEN_RULE_CHARS}",
+        "n_evaluated": len(ok),
+        "n_failed": tp + fn,
+        "triggered": n,
+        "true_positive": tp,
+        "false_positive": fp,
+        "false_negative": fn,
+        "true_negative": tn,
+        "trigger_rate": n / len(ok) if ok else 0.0,
+        "precision": tp / n if n else 0.0,
+        "detection_rate": tp / (tp + fn) if (tp + fn) else 0.0,
+        "base_failure_rate": (tp + fn) / len(ok) if ok else 0.0,
+    }
+
 
 def gen_signals(answer: str, n_evidence: int) -> dict:
     """从答案文本算生成侧信号。复用生产侧的引用校验与靶向抽检函数。"""
@@ -71,6 +105,20 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--limit", type=int, default=10, help="题数上限（控制花费），默认 10")
     ap.add_argument("--bench", choices=["hard", "450"], default="hard")
     ap.add_argument("--offset", type=int, default=0)
+    ap.add_argument(
+        "--per-type",
+        type=int,
+        default=0,
+        help="分层抽样：每种扰动类型取 N 题（仅 hard 库）。难集按类型排序，"
+        "连续切片会全落在同一类型上造成抽样偏差，故信号挖掘应用本选项。",
+    )
+    ap.add_argument(
+        "--per-type-offset",
+        type=int,
+        default=0,
+        help="分层抽样时每种类型先跳过 N 题。用于留出验证：开发集取每类前 5 题，"
+        "验证集用 --per-type 20 --per-type-offset 5 取每类第 6–25 题，两者不重叠。",
+    )
     args = ap.parse_args(argv)
 
     model = build_chat_model(args.channel_id, args.model)
@@ -79,9 +127,25 @@ def main(argv: list[str] | None = None) -> int:
     _, chunks = load_chunks()
     idx_of = {c["chunk_id"]: i for i, c in enumerate(chunks)}
     path = C.BENCH_HARD if args.bench == "hard" else C.BENCH
-    cases = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
-    cases = cases[args.offset : args.offset + args.limit]
-    print(f"题库 {path.name}，取 {len(cases)} 题（offset={args.offset}）", file=sys.stderr)
+    all_cases = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
+    if args.per_type > 0:
+        by_type: dict[str, list[dict]] = {}
+        for c in all_cases:
+            by_type.setdefault(c.get("perturbation", c.get("qtype", "")), []).append(c)
+        cases = [
+            c
+            for group in by_type.values()
+            for c in group[args.per_type_offset : args.per_type_offset + args.per_type]
+        ]
+        sample = f"strat{args.per_type}skip{args.per_type_offset}"
+        print(
+            f"分层抽样：{ {k: min(len(v), args.per_type) for k, v in by_type.items()} }",
+            file=sys.stderr,
+        )
+    else:
+        cases = all_cases[args.offset : args.offset + args.limit]
+        sample = f"n{len(cases)}o{args.offset}"
+    print(f"题库 {path.name}，取 {len(cases)} 题", file=sys.stderr)
 
     template = load_prompt("answer")
     rows = []
@@ -133,6 +197,7 @@ def main(argv: list[str] | None = None) -> int:
         "channel_id": args.channel_id,
         "model": args.model,
         "bench": str(path),
+        "sample": sample,
         "n_cases": len(rows),
         "n_llm_error": len(rows) - len(ok),
         "elapsed_s": round(time.perf_counter() - t0, 1),
@@ -157,16 +222,31 @@ def main(argv: list[str] | None = None) -> int:
                 "answer_chars",
             )
         },
+        "frozen_rule": rule_confusion(rows),
+        "by_perturbation": {
+            p: {
+                "n": len(g),
+                "n_failed": sum(r["failed"] for r in g),
+                "hedge_rate": sum(r["hedge"] for r in g) / len(g),
+                "mean_chars": float(np.mean([r["answer_chars"] for r in g])),
+                "rule_triggered": sum(frozen_rule(r) for r in g),
+            }
+            for p in sorted({r["perturbation"] for r in rows if r["perturbation"]})
+            for g in [[r for r in rows if r["perturbation"] == p]]
+        },
         "rows": rows,
     }
     C.REPORT_DIR.mkdir(parents=True, exist_ok=True)
-    tag = f"graph_eval_{args.channel_id}_{args.model}".replace("/", "_")
+    tag = f"graph_eval_{args.channel_id}_{args.model}_{sample}".replace("/", "_")
     C.REPORT_DIR.joinpath(f"{tag}.json").write_text(
         json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8"
     )
     print(f"\n明细 → {C.REPORT_DIR / (tag + '.json')}（{out['elapsed_s']}s）", file=sys.stderr)
     print(json.dumps(out["quality"], ensure_ascii=False, indent=1), file=sys.stderr)
     print(json.dumps(out["discrimination"], ensure_ascii=False, indent=1), file=sys.stderr)
+    print(
+        "冻结判据:", json.dumps(out["frozen_rule"], ensure_ascii=False, indent=1), file=sys.stderr
+    )
     return 0
 
 

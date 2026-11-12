@@ -1,14 +1,10 @@
-# 项目依赖 —— 按阶段增长，不是一次性堆上来
-#
-# 离线链（文档加载 / 切分 / 建索引）：pypdf、openpyxl、numpy
-# 在线链（检索 / 服务）：numpy、qdrant-client
-# 共用：numpy（矩阵运算）
-#
-# 到生成侧才会加 langchain-core / langchain-openai / langgraph，且只用于
-# 生成侧模型调用 / 提示模板 / 工具契约与 workflow 控制流。
-# retrieval/ 零框架依赖（R20，由 scripts/check_deps.py 静态检查）
-
 numpy>=2.0,<3
 qdrant-client>=1.12,<2
 pypdf>=5.0,<8
 openpyxl>=3.1,<4
+langgraph==1.2.20
+langchain-core==1.7.5
+langgraph-checkpoint-sqlite>=3.1,<4
+fastapi>=0.162,<1
+uvicorn>=0.54,<1
+httpx>=0.28,<1

@@ -1,0 +1,17 @@
+# 提交闸门：ruff（lint + format）+ 架构边界自检。
+# mypy 暂不挂：存量告警未清（mypy 131 / ruff 184，见 AGENTS.md「提交闸门」），清理后再启用。
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.15.1
+    hooks:
+      - id: ruff
+        args: [--fix]
+      - id: ruff-format
+  - repo: local
+    hooks:
+      - id: check-deps
+        name: check dependency boundaries
+        entry: python scripts/check_deps.py
+        language: system
+        pass_filenames: false
+        always_run: true

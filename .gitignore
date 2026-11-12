@@ -30,6 +30,7 @@ __pycache__/
 !/data/tmp/README.md
 *.sqlite
 *.sqlite3
+/data/sessions.db*
 
 # 编辑器与系统
 .idea/

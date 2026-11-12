@@ -105,7 +105,8 @@ def retrieve(query: str, *, top_k: int = 5, exact: bool = True) -> dict:
 - Qdrant（6333/6334）/ TEI（11435 embed / 11436 rerank）可能未起；检索命令前先 `python -m src.service.health`。
 - **服务启动会被自检挡住**：`app.py` 的 lifespan 调 `preflight(strict=True)`，Qdrant 或 TEI 不可达就抛 `StartupError`、进程不接流量。这是刻意的——降级会让后面的失败看起来像检索质量问题。
 - 代理靠环境 `NO_PROXY=localhost,127.0.0.1`，代码不处理代理。
-- 生成侧从未评测：`evals/graph_eval.py` 被 `hard_set_diagnose.py` 与难集报告引用，但**文件不存在**。答案质量、引用合法率、改写挽回率都还是空白。
-- **自纠正回边目前是死代码**：难集 100 题 assess 触发率 0%（检索确实退化 6.50pp，但零参数判据感知不到）。瓶颈在判据设计，不是题目难度；详见 `data/eval/reports/hard_set_diagnosis.md`。
+- 生成侧评测已建立：`evals/graph_eval.py`（此前被引用却缺失，现已补齐）。用**生产提示词与生产证据渲染**、不跑图，强制显式 `--channel-id/--model`、`--limit` 默认 10 以控花费。**会产生 API 费用，跑前先确认模型与题数**。已有 10 题试点（xiaomi/mimo-v2.6-flash）：引用合法率 100%、引用覆盖率仅 22.9%、hedging 率 70%。全量评测与改写挽回率仍待做。
+- **自纠正判据已研究，检索侧路线被否证**：`evals/assess_criterion.py` 实测所有相关度信号**方向相反**（失败时原始重排分反而更高，因语料 310/491 是模板块），`max_fam_count` 失败组与成功组完全相同。唯一同向的可用信号是 `status_mixed`（触发 11%、精确率 90.9%、但检出率仅 18.2%，且几乎全落在未施加版本过滤的题上，属查询类型代理）。oracle 改写（还原母题）整体 **−3.27pp**，三类单母题平均仅 +0.89pp。**失败模式是 RERANK_LOST（正确文档已在池中却被挤出 top-5），改写查询不对症**。详见 `data/eval/reports/assess_criterion.md`。
+- **自纠正回边仍是死代码**：难集 100 题 assess 触发率 0%（检索确实退化 6.50pp）。**根因已查明，不是「判据没标定」而是干预手段不对症**——见上一条与 `assess_criterion.md`。改判据前必读该报告，别再重复尝试相关度阈值。
 - **产品路径的 exact 与「产品走 HNSW」的旧表述不一致**：`infra/vectorstore.search` 注明「True 全扫描（评测用）/ False HNSW（产品用）」，但产品入口 `retrieval.retrieve()` 默认 `exact=True`，`tools/rag_search` 也未覆盖 → 线上实际走全扫描。**实测支持现状**：491 点规模下 Qdrant exact p50 1.52ms / recall 0.7487，ANN(HNSW) p50 1.53ms / recall 0.7424——HNSW 反而慢 0.01ms 且损失 0.63pp（见 `data/eval/reports/qdrant_consistency.md`、`qdrant_ef_curve.md`）。该规模下「以精度换延迟」不成立，应修正表述而非改代码；改 `exact` 默认值属冻结层行为变更，需明确指示并重跑评测。
-- `retrieval/pipeline.py` 的 `retrieve()` docstring 仍引旧路径 `data/eval/retrieval_eval.md`，实际已移到 `data/eval/reports/`。属冻结层的文字陈旧，未改。
+- `retrieval/pipeline.py` 的 `retrieve()` docstring 路径已修正为 `data/eval/reports/`（原引旧路径，属冻结层文字陈旧，已随 H4 批次修掉）。

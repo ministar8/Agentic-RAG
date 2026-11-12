@@ -6,7 +6,7 @@
 
 **当前状态（2026-11-12）**：离线链、六步检索链、基础设施层、LangGraph 编排层、工具封装、
 提示词体系、会话记忆、FastAPI 服务与前端、单元测试**均已实现**；两套评测题库已生成。
-**真模型未接（stub 模式）、生成侧评测缺失**。
+**默认仍为 stub（真模型未设为默认）、生成侧评测已建立但样本量尚小**。
 
 > ✅ **环境已恢复（2026-11-12）**：Qdrant `6333/6334` 与 TEI `11435/11436` 均在跑，
 > 启动自检 6 项全 PASS，索引已按修正后的切分重建（491 点 / 1024 维 / HNSW 491/491，13/13 断言全过）。
@@ -26,7 +26,8 @@
 | 服务 / 前端 | `src/service/`（app / routes / health）+ `static/`：5 个路由、SSE、会话侧栏、模型选择 | ✅ 完成（stub 下验通） |
 | 单元测试 | `tests/` 13 文件 | ✅ **181 项全过**（约 1 秒，不联网） |
 | 生成（真模型） | `LLM_PROVIDER=openai` 或渠道白名单 + `.env.local` 填 key | ⛔ 未接入 |
-| 生成侧评测 | 答案质量 / 引用合法率 / 改写挽回率 | ⛔ 缺失（`evals/graph_eval.py` 被引用但不存在） |
+| 生成侧评测 | `evals/graph_eval.py`：引用合法率 / 无引用断言 / hedging / 答案长度 | 🟡 已建立，10 题试点（mimo-v2.6-flash）；全量与改写挽回率待做 |
+| 自纠正判据研究 | `evals/assess_criterion.py`：检索侧信号判别力 + oracle 改写上界 | ✅ 已完成，结论见 `reports/assess_criterion.md` |
 
 ---
 
@@ -78,7 +79,7 @@ Agentic-RAG/
 │   ├── prompts/             rewrite.md · answer.md + _partials/ + 加载与 prompt_sha
 │   ├── service/             app.py（工厂 + lifespan）· routes.py（5 路由 + SSE）· health.py（自检）
 │   └── memory/              sessions.py（checkpoint 读投影）；long_term/ 空占位
-├── evals/                   10 个评测与数据生成脚本（不进服务进程）
+├── evals/                   12 个评测与数据生成脚本（不进服务进程）
 ├── data/eval/               benches/（题库）+ reports/（实验报告）
 ├── scripts/                 check_deps.py（架构闸门）+ 2 个数据运维脚本
 ├── static/                  index.html · app.js · style.css（纯 HTML 前端）

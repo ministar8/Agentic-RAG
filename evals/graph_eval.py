@@ -1,0 +1,179 @@
+"""生成侧评测 + 自纠正判据信号挖掘（填补此前被引用却缺失的 graph_eval）。
+
+两个目的，即使判据不成立也有交付：
+1. **生成侧质量评测**：引用合法率、无引用断言率、 hedging 率——此前完全空白。
+2. **判据信号挖掘**：检索侧信号已证明无力（见 assess_criterion.md，相关度分数
+   方向相反），本脚本检验**生成侧**信号能否判别检索失败。
+
+口径要点：
+- 用**生产提示词**（`prompts/answer.md`）与**生产证据渲染**（generate._render_evidence），
+  不另写变体，否则评的不是真实链路。
+- 不跑图：直接调模型，隔离生成质量，避免 stub 与 checkpointer 干扰。
+- 标签仍是检索侧 `recall@5`（应命中文档是否进 top-5）。**注意二者不等价**：
+  检索命中但模型没用好 → 误报；检索没命中但模型引用模板块编出看似有据的答案 → 漏检。
+  后者正是本语料的主要失败模式，故生成侧信号也可能无力，这是本实验要检验的。
+
+用法（**会产生 API 费用，必须显式指定渠道与模型**）：
+    python -m evals.graph_eval --channel-id xiaomi --model mimo-v2.6-flash --limit 10
+产出：data/eval/reports/graph_eval.md / .json
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+import time
+
+import numpy as np
+
+from evals.metrics import EVAL_K, score_case
+from src.infra import settings as C
+from src.infra.llm import LLMError, build_chat_model
+from src.ingestion.chunks import load_chunks
+from src.prompts import load as load_prompt
+from src.retrieval.pipeline import retrieve
+from src.workflow.nodes.generate import _bad_citations, _render_evidence, _uncited_claims
+
+# 模型自认证据不足的表述（hedging）。命中说明它意识到答不了，是候选判据信号。
+_HEDGE_RE = re.compile(
+    r"证据不足|无法确定|无法确认|未提及|没有提及|未覆盖|资料未|无法回答|不足以|缺少|未说明|找不到"
+)
+_SENT_SPLIT = re.compile(r"[。！？；\n，]")
+
+
+def gen_signals(answer: str, n_evidence: int) -> dict:
+    """从答案文本算生成侧信号。复用生产侧的引用校验与靶向抽检函数。"""
+    bad = _bad_citations(answer, n_evidence)
+    uncited = _uncited_claims(answer, max_items=1000)
+    sents = [s.strip() for s in _SENT_SPLIT.split(answer or "") if s.strip()]
+    cited = sum(1 for s in sents if re.search(r"\[\d{1,3}\]", s))
+    cites = re.findall(r"\[(\d{1,3})\]", answer or "")
+    return {
+        "n_bad_citations": len(bad),
+        "citation_valid": not bad,
+        "n_uncited_claims": len(uncited),
+        "n_sentences": len(sents),
+        "cited_ratio": cited / len(sents) if sents else 0.0,
+        "n_citations": len(cites),
+        "n_distinct_citations": len(set(cites)),
+        "hedge": bool(_HEDGE_RE.search(answer or "")),
+        "answer_chars": len(answer or ""),
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    """命令行入口：逐题检索 + 真实模型生成，采集质量指标与判据信号。"""
+    ap = argparse.ArgumentParser(description="生成侧评测（会产生 API 费用）")
+    ap.add_argument("--channel-id", required=True, help="模型渠道，如 xiaomi / deepseek / aliyun")
+    ap.add_argument("--model", required=True, help="白名单内的 API 模型名")
+    ap.add_argument("--limit", type=int, default=10, help="题数上限（控制花费），默认 10")
+    ap.add_argument("--bench", choices=["hard", "450"], default="hard")
+    ap.add_argument("--offset", type=int, default=0)
+    args = ap.parse_args(argv)
+
+    model = build_chat_model(args.channel_id, args.model)
+    print(f"模型 {args.channel_id}/{args.model}（{_llm_type(model)}）", file=sys.stderr)
+
+    _, chunks = load_chunks()
+    idx_of = {c["chunk_id"]: i for i, c in enumerate(chunks)}
+    path = C.BENCH_HARD if args.bench == "hard" else C.BENCH
+    cases = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
+    cases = cases[args.offset : args.offset + args.limit]
+    print(f"题库 {path.name}，取 {len(cases)} 题（offset={args.offset}）", file=sys.stderr)
+
+    template = load_prompt("answer")
+    rows = []
+    t0 = time.perf_counter()
+    for i, case in enumerate(cases, 1):
+        pack = retrieve(case["question"], top_k=EVAL_K)
+        ev = pack["evidence"]
+        # 用与生产 generate 节点完全一致的渲染与提示词
+        msgs = template.format_messages(
+            question=case["question"],
+            history="（无）",
+            evidence=_render_evidence(ev),
+            degraded_note="",
+        )
+        rec = {
+            "case_id": case.get("case_id"),
+            "perturbation": case.get("perturbation", ""),
+            "qtype": case.get("qtype", ""),
+            "n_evidence": len(ev),
+        }
+        try:
+            answer = model.invoke(msgs).content.strip()
+            rec["answer"] = answer
+            rec.update(gen_signals(answer, len(ev)))
+            rec["llm_error"] = None
+        except LLMError as e:
+            rec["answer"] = ""
+            rec.update(gen_signals("", len(ev)))
+            rec["llm_error"] = str(e)[:200]
+        # 检索侧标签：把 evidence 的 chunk_id 映射回块序算 recall
+        order = np.array(
+            [idx_of[e["chunk_id"]] for e in ev if e.get("chunk_id") in idx_of], dtype=np.int64
+        )
+        r, s, m = score_case(order, chunks, case, EVAL_K)
+        rec.update({"recall": r, "strict": s, "mrr": m, "failed": r < 1.0})
+        rows.append(rec)
+        print(
+            f"  {i}/{len(cases)} {rec['case_id']} recall={r:.2f} "
+            f"bad={rec['n_bad_citations']} uncited={rec['n_uncited_claims']} "
+            f"hedge={rec['hedge']} err={bool(rec['llm_error'])}",
+            file=sys.stderr,
+            flush=True,
+        )
+
+    ok = [r for r in rows if not r["llm_error"]]
+    failed = [r for r in ok if r["failed"]]
+    good = [r for r in ok if not r["failed"]]
+    out = {
+        "channel_id": args.channel_id,
+        "model": args.model,
+        "bench": str(path),
+        "n_cases": len(rows),
+        "n_llm_error": len(rows) - len(ok),
+        "elapsed_s": round(time.perf_counter() - t0, 1),
+        "quality": {
+            "citation_valid_rate": sum(r["citation_valid"] for r in ok) / len(ok) if ok else 0,
+            "mean_uncited_claims": float(np.mean([r["n_uncited_claims"] for r in ok])) if ok else 0,
+            "mean_cited_ratio": float(np.mean([r["cited_ratio"] for r in ok])) if ok else 0,
+            "hedge_rate": sum(r["hedge"] for r in ok) / len(ok) if ok else 0,
+            "mean_answer_chars": float(np.mean([r["answer_chars"] for r in ok])) if ok else 0,
+        },
+        "discrimination": {
+            k: {
+                "failed_mean": float(np.mean([r[k] for r in failed])) if failed else None,
+                "success_mean": float(np.mean([r[k] for r in good])) if good else None,
+            }
+            for k in (
+                "n_bad_citations",
+                "n_uncited_claims",
+                "cited_ratio",
+                "n_citations",
+                "hedge",
+                "answer_chars",
+            )
+        },
+        "rows": rows,
+    }
+    C.REPORT_DIR.mkdir(parents=True, exist_ok=True)
+    tag = f"graph_eval_{args.channel_id}_{args.model}".replace("/", "_")
+    C.REPORT_DIR.joinpath(f"{tag}.json").write_text(
+        json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8"
+    )
+    print(f"\n明细 → {C.REPORT_DIR / (tag + '.json')}（{out['elapsed_s']}s）", file=sys.stderr)
+    print(json.dumps(out["quality"], ensure_ascii=False, indent=1), file=sys.stderr)
+    print(json.dumps(out["discrimination"], ensure_ascii=False, indent=1), file=sys.stderr)
+    return 0
+
+
+def _llm_type(model: object) -> str:
+    """取模型类型标识，仅用于日志。"""
+    return str(getattr(model, "_llm_type", type(model).__name__))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -45,6 +45,8 @@
 | `prefix_significance` | `python -m evals.prefix_significance` | 查询前缀方案的显著性检验 |
 | `hard_set_diagnosis` | `python -m evals.hard_set_diagnose` | 难集的首轮退化幅度 + `assess` 判据敏感度 |
 | `dup_cap_scan` | `python -m evals.dup_cap_scan` | 近重复 gram 频次上限的标定曲线（证明语义正确判据 ≠ 最优降权判据） |
+| `assess_criterion` | `python -m evals.assess_criterion` | 自纠正判据可行性：检索侧信号判别力 + oracle 改写挽回上界（不花钱） |
+| `graph_eval` | `python -m evals.graph_eval --channel-id X --model Y --limit N` | 生成侧质量与判据信号（**会产生 API 费用**） |
 
 前五组服务检索层，最后一组服务编排层——同样按服务对象分开看。
 

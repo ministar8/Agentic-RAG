@@ -1,7 +1,7 @@
 """校验 Qdrant 与 numpy 的检索一致性，并做 exact/ANN 与版本过滤对照。
 
 用法：python -m evals.qdrant_consistency
-产出：data/eval/qdrant_consistency.md / .json
+产出：data/eval/reports/qdrant_consistency.md / .json
 """
 
 from __future__ import annotations
@@ -9,17 +9,16 @@ from __future__ import annotations
 import json
 import statistics
 import time
-from collections import defaultdict
 
 import numpy as np
 
-from src.core import config as C
-from src.core.embedder import embed_texts
+from evals.metrics import EVAL_K as K
+from evals.metrics import aggregate_cases
+from src.infra import settings as C
+from src.infra import vectorstore as vs
+from src.infra.embeddings import embed_texts
 from src.ingestion.chunks import load_chunks
 from src.ingestion.indexer import check_fresh
-from src.retrieval import vector_store as vs
-from evals.metrics import EVAL_K as K, aggregate_cases, score_case
-
 
 
 def to_order(hits: list[dict], by_chunk: dict[str, int]) -> np.ndarray:
@@ -27,9 +26,153 @@ def to_order(hits: list[dict], by_chunk: dict[str, int]) -> np.ndarray:
     return np.asarray([by_chunk[h["chunk_id"]] for h in hits], dtype=int)
 
 
+def render_report(d: dict) -> str:
+    """由结果 dict 生成报告。所有数字、案例与结论均来自数据，不写死。"""
+    cs = d["consistency"]
+    n_cases, k = d["n_cases"], d.get("k", K)
+    np_r, ex_r, an_r = d["numpy"], d["qdrant_exact"], d["qdrant_ann"]
+    lat, vf = d["latency"], d["version_filter"]
+    dup = d.get("dup_stats", {})
+    ids = cs.get("order_diff_ids", [])
+    example = d.get("example") or {}
+
+    L = [
+        "# Qdrant 一致性与 exact/ANN 对照",
+        "",
+        f"- 集合 `{d.get('collection', vs.COLLECTION)}`，{d['n_chunks']} 块，"
+        f"评测 {n_cases} 题，k={k}",
+        "",
+        "## 一致性（换后端是否改变语义）",
+        "",
+        "| 结果 | 断言 | 实测 |",
+        "|---|---|---|",
+    ]
+    for a in d["assertions"]:
+        L.append(f"| {'✅' if a['ok'] else '❌'} | {a['name']} | {a['detail']} |")
+
+    unexplainable = cs["set_diff"] - cs["boundary_explained"]
+    example_txt = f"（样例 case_id：{', '.join(ids)}）" if ids else ""
+    L += [
+        "",
+        "### 为什么不能直接比 chunk_id 序列",
+        "",
+        f"{n_cases} 题里有 {n_cases - cs['identical']} 题的 top-{k} 序列与 numpy 不同，"
+        f"其中 {cs['order_diff']} 题同集合仅换序、{cs['boundary_explained']} 题属边界并列，"
+        f"**无法用并列解释的：{unexplainable} 题**{example_txt}。",
+        "",
+        f"- 分数序列逐位一致：**{cs['sequence_same']}/{n_cases}**"
+        f"（最大偏差 {cs['max_score_diff']:.2e}）",
+        f"- 完全一致：{cs['identical']}",
+        f"- 同集合、仅顺序不同：{cs['order_diff']}",
+        f"- 集合不同但边界并列：{cs['boundary_explained']}",
+        "",
+    ]
+    if dup:
+        ratio = dup["blocks"] / d["n_chunks"] if d["n_chunks"] else 0.0
+        L += [
+            f"根源是语料本身的近重复：本次 {d['n_chunks']} 块中 {dup['blocks']} 块"
+            f"（{ratio:.0%}）标注了近重复组，共 {dup['groups']} 组；",
+            "这些块在向量空间里几乎重合，分数常常完全相同。**这不是迁移错误，是数据特征。**",
+            "",
+        ]
+    else:
+        L += [
+            "根源是语料本身的近重复（统计见 `chunks_report.md`）。"
+            "这些块在向量空间里几乎重合，**这不是迁移错误，是数据特征。**",
+            "",
+        ]
+
+    drift = abs(ex_r["recall"] - np_r["recall"]) * 100
+    L += [
+        f"**但它有一个必须写进论文的后果**：top-{k} 边界处的并列会让 `doc_recall@{k}`",
+        f"在不同实现间浮动约 {drift:.1f} 个百分点"
+        f"（numpy {np_r['recall']:.4f} vs Qdrant exact {ex_r['recall']:.4f}）。",
+        "报告指标时应同时说明 tie-break 规则与后端（R12 / R13）。",
+        "",
+        "## 三组检索方式对比",
+        "",
+        f"| 方式 | doc_recall@{k} | strict@{k} | MRR | 延迟 p50 |",
+        "|---|---|---|---|---|",
+        f"| numpy 精确 | {np_r['recall']:.4f} | {np_r['strict']:.4f} | {np_r['mrr']:.4f} "
+        f"| {lat['numpy_p50']:.2f} ms |",
+        f"| Qdrant exact | {ex_r['recall']:.4f} | {ex_r['strict']:.4f} | {ex_r['mrr']:.4f} "
+        f"| {lat['exact_p50']:.2f} ms |",
+        f"| Qdrant ANN (HNSW) | {an_r['recall']:.4f} | {an_r['strict']:.4f} | {an_r['mrr']:.4f} "
+        f"| {lat['ann_p50']:.2f} ms |",
+        "",
+        f"- **ANN 召回损失**：{ex_r['recall'] - an_r['recall']:+.4f}"
+        f"（exact {ex_r['recall']:.4f} → ANN {an_r['recall']:.4f}）",
+        f"- **ANN 延迟差**：{lat['ann_p50'] - lat['exact_p50']:+.2f} ms"
+        f"（HNSW 在这规模下{'更慢' if lat['ann_p50'] > lat['exact_p50'] else '更快'}）",
+        "",
+        f"## Q9 版本状态过滤（只对「版本更新」类，{vf['all']['base']['n']} 题）",
+        "",
+        "| 子集 | n | 不过滤 | 过滤现行有效 | 差值 |",
+        "|---|---|---|---|---|",
+    ]
+    for key, label in (
+        ("all", "全部版本更新题"),
+        ("all_valid", "应命中全为现行有效"),
+        ("has_old", "应命中含已废止/未生效"),
+    ):
+        base, filt = vf[key]["base"], vf[key]["filtered"]
+        L.append(
+            f"| {label} | {base['n']} | {base['recall']:.4f} | {filt['recall']:.4f} "
+            f"| **{(filt['recall'] - base['recall']) * 100:+.2f}pp** |"
+        )
+
+    d_all = (vf["all"]["filtered"]["recall"] - vf["all"]["base"]["recall"]) * 100
+    d_v = (vf["all_valid"]["filtered"]["recall"] - vf["all_valid"]["base"]["recall"]) * 100
+    d_o = (vf["has_old"]["filtered"]["recall"] - vf["has_old"]["base"]["recall"]) * 100
+    n_old, n_all = vf["has_old"]["base"]["n"], vf["all"]["base"]["n"]
+    L += [
+        "",
+        f"**一刀切过滤使整体 recall {'下降' if d_all < 0 else '上升'} {abs(d_all):.2f}pp**；"
+        f"分层后，应命中全为现行有效的 {vf['all_valid']['base']['n']} 题 {d_v:+.2f}pp，"
+        f"应命中含已废止/未生效的 {n_old} 题 {d_o:+.2f}pp。",
+    ]
+    if d_v * d_o < 0:
+        L.append("两个子集**方向相反**：过滤对前者有利、对后者等于先把答案删掉再搜。")
+
+    if example:
+        q = example.get("question", "")
+        refs = "、".join(f"`{x['doc_id']}（{x['status']}）`" for x in example.get("expected", []))
+        L += [
+            "",
+            f"这 {n_all} 道「版本更新」题里，有 {n_old} 道的答案本身就是旧版本——",
+            "题目问的是「当时的规定」，例如：",
+            "",
+            f"> {q}",
+            "",
+            f"应命中 {refs}。过滤掉已废止文档，等于**先把答案删了再搜**。",
+            "",
+        ]
+    else:
+        L += [
+            "",
+            f"这 {n_all} 道「版本更新」题里，有 {n_old} 道的答案本身就是旧版本，",
+            "过滤掉已废止文档，等于**先把答案删了再搜**。",
+            "",
+        ]
+
+    if d_all < 0:
+        L += [
+            "**版本过滤必须由查询是否含时间线索决定，不能对所有问题统一施加**（D25）。",
+            "该结论修正了早期「版本过滤是白送的实验」的乐观预期；实验仍值得做，",
+            "但结论是「过滤有害，除非问题问的是历史」，而不是「过滤能提升」。",
+            "",
+        ]
+    else:
+        L += [
+            "**本次整体未出现下降**，是否施加过滤仍需按「应命中是否含旧版」分层判断；",
+            "结论以本表两个子集的差值为准，不外推到其他数据版本。",
+            "",
+        ]
+    return "\n".join(L)
 
 
 def main() -> int:
+    """命令行入口。"""
     _, chunks = load_chunks()
     client = vs.get_client()
     vectors = vs.dump_vectors(client)
@@ -45,11 +188,11 @@ def main() -> int:
 
     # ---- Q2 / Q3：exact 与 numpy 的一致性 ----
     print("对齐 exact 模式与 numpy …")
-    identical = 0                                        # 顺序也完全一致
-    seq_same = 0                                         # 分数序列逐位一致
-    order_diff: list[tuple[str, list[str], list[str]]] = []   # 同集合、仅顺序不同
-    set_diff: list[tuple] = []                           # 集合不同
-    boundary_explained = 0                               # 集合差异中可用边界并列解释的
+    identical = 0  # 顺序也完全一致
+    seq_same = 0  # 分数序列逐位一致
+    order_diff: list[tuple[str, list[str], list[str]]] = []  # 同集合、仅顺序不同
+    set_diff: list[tuple] = []  # 集合不同
+    boundary_explained = 0  # 集合差异中可用边界并列解释的
     score_diffs: list[float] = []
     t_np: list[float] = []
     t_exact: list[float] = []
@@ -91,7 +234,9 @@ def main() -> int:
             # 集合不同：必须能用"第 K 名与第 K+1 名同分"解释
             sixth = float(vectors[full[K]] @ qv) if len(full) > K else -9.0
             boundary_tie = abs(sixth - np_seq[-1]) < 1e-6
-            set_diff.append((case["case_id"], boundary_tie, np_ids[-1], ex_ids[-1], sixth, np_seq[-1]))
+            set_diff.append(
+                (case["case_id"], boundary_tie, np_ids[-1], ex_ids[-1], sixth, np_seq[-1])
+            )
             if boundary_tie:
                 boundary_explained += 1
 
@@ -108,7 +253,7 @@ def main() -> int:
     n_cases = len(cases)
 
     # ---- 三组指标 ----
-    def pack(orders):
+    def pack(orders: list[np.ndarray]) -> list[tuple[np.ndarray, dict, list[dict]]]:
         return [(o, c, chunks) for o, c in zip(orders, cases)]
 
     res_np = aggregate_cases(pack(np_orders), K)
@@ -136,9 +281,13 @@ def main() -> int:
     ]
     mask_has_old = [not m for m in mask_all_valid]
 
-    def eval_subset(orders, mask):
+    def eval_subset(orders: list[np.ndarray], mask: list[bool]) -> dict:
         pairs = [(o, c, chunks) for o, c, m in zip(orders, ver_cases, mask) if m]
-        return aggregate_cases(pairs, K) if pairs else {"n": 0, "recall": float("nan"), "strict": 0, "mrr": 0, "by_type": {}}
+        return (
+            aggregate_cases(pairs, K)
+            if pairs
+            else {"n": 0, "recall": float("nan"), "strict": 0, "mrr": 0, "by_type": {}}
+        )
 
     res_ver_base = eval_subset(base_orders, [True] * len(ver_cases))
     res_ver_filt = eval_subset(filt_orders, [True] * len(ver_cases))
@@ -150,88 +299,35 @@ def main() -> int:
     # ---- 断言 ----
     checks = [
         ("Q2a 分数序列逐位一致", seq_same == n_cases, f"{seq_same}/{n_cases}"),
-        ("Q2b chunk_id 可完全解释", identical + len(order_diff) + boundary_explained == n_cases,
-         f"完全一致 {identical}，并列换序 {len(order_diff)}，"
-         f"边界并列 {boundary_explained}，无法解释 {len(set_diff) - boundary_explained}"),
+        (
+            "Q2b chunk_id 可完全解释",
+            identical + len(order_diff) + boundary_explained == n_cases,
+            f"完全一致 {identical}，并列换序 {len(order_diff)}，"
+            f"边界并列 {boundary_explained}，无法解释 {len(set_diff) - boundary_explained}",
+        ),
         ("Q3 分数差 < 1e-4", max_diff < 1e-4, f"最大偏差 {max_diff:.2e}"),
     ]
 
     # ---- 报告 ----
-    L = [
-        "# Qdrant 一致性与 exact/ANN 对照",
-        "",
-        f"- 集合 `{vs.COLLECTION}`，{len(chunks)} 块，评测 {len(cases)} 题，k={K}",
-        "",
-        "## 一致性（换后端是否改变语义）",
-        "",
-        "| 结果 | 断言 | 实测 |",
-        "|---|---|---|",
-    ]
-    for name, ok_, detail in checks:
-        L.append(f"| {'✅' if ok_ else '❌'} | {name} | {detail} |")
-
-    L += [
-        "",
-        "### 为什么不能直接比 chunk_id 序列",
-        "",
-        f"450 题里有 {n_cases - identical} 题的 top-5 序列与 numpy 不同，但**全部可由并列分数解释**：",
-        "",
-        f"- 分数序列逐位一致：**{seq_same}/{n_cases}**（最大偏差 {max_diff:.2e}）",
-        f"- 完全一致：{identical}",
-        f"- 同集合、仅顺序不同：{len(order_diff)}（如 BF-038 的第 4、5 名同为 0.555396）",
-        f"- 集合不同但边界并列：{boundary_explained}"
-        f"（第 5 名与第 6 名同分，取谁进 top-5 由 tie-break 决定）",
-        f"- **无法用并列解释的：{len(set_diff) - boundary_explained}**",
-        "",
-        "根源是语料本身的近重复：切分阶段测得 78 个重复组、310 块参与（63%），",
-        "这些块在向量空间里几乎重合，分数常常完全相同。**这不是迁移错误，是数据特征。**",
-        "",
-        "**但它有一个必须写进论文的后果**：top-k 边界处的并列会让 `doc_recall@5`",
-        f"在不同实现间浮动约 {abs(res_exact['recall'] - res_np['recall']) * 100:.1f} 个百分点"
-        f"（numpy {res_np['recall']:.4f} vs Qdrant {res_exact['recall']:.4f}）。",
-        "报告指标时应同时说明 tie-break 规则。",
-        "",
-        "## 三组检索方式对比",
-        "",
-        "| 方式 | doc_recall@5 | strict@5 | MRR | 延迟 p50 |",
-        "|---|---|---|---|---|",
-        f"| numpy 精确 | {res_np['recall']:.4f} | {res_np['strict']:.4f} | {res_np['mrr']:.4f} | {statistics.median(t_np):.2f} ms |",
-        f"| Qdrant exact | **{res_exact['recall']:.4f}** | {res_exact['strict']:.4f} | {res_exact['mrr']:.4f} | {statistics.median(t_exact):.2f} ms |",
-        f"| Qdrant ANN (HNSW) | **{res_ann['recall']:.4f}** | {res_ann['strict']:.4f} | {res_ann['mrr']:.4f} | {statistics.median(t_ann):.2f} ms |",
-        "",
-        f"- **ANN 召回损失**：{res_exact['recall'] - res_ann['recall']:+.4f}"
-        f"（{res_exact['recall']:.4f} → {res_ann['recall']:.4f}）",
-        f"- **ANN 延迟差**：{statistics.median(t_ann) - statistics.median(t_exact):+.2f} ms"
-        f"（HNSW 在这规模下{'更慢' if statistics.median(t_ann) > statistics.median(t_exact) else '更快'}）",
-        "",
-        "## Q9 版本状态过滤（只对「版本更新」类）",
-        "",
-        "| 子集 | n | 不过滤 | 过滤现行有效 | 差值 |",
-        "|---|---|---|---|---|",
-        f"| 全部版本更新题 | {res_ver_base['n']} | {res_ver_base['recall']:.4f} "
-        f"| {res_ver_filt['recall']:.4f} | **{res_ver_filt['recall'] - res_ver_base['recall']:+.4f}** |",
-        f"| 应命中全为现行有效 | {res_valid_base['n']} | {res_valid_base['recall']:.4f} "
-        f"| **{res_valid_filt['recall']:.4f}** | {res_valid_filt['recall'] - res_valid_base['recall']:+.4f} |",
-        f"| 应命中含已废止/未生效 | {res_old_base['n']} | {res_old_base['recall']:.4f} "
-        f"| {res_old_filt['recall']:.4f} | **{res_old_filt['recall'] - res_old_base['recall']:+.4f}** |",
-        "",
-        f"**一刀切过滤是错的。** 100 道「版本更新」题里，有 **{res_old_base['n']} 道的答案本身就是旧版本**——",
-        "题目问的是「当时的规定」，例如：",
-        "",
-        "> 帮我还原一下 2025年1月15日成都工程款专户**当时的**材料和额度。",
-        "",
-        "应命中 `A05（已废止）` + `A28（现行有效）`。过滤掉已废止文档，等于**先把答案删了再搜**。",
-        "",
-        "这解释了为什么整体指标掉了 3+ 个百分点，而不是涨——**版本过滤必须由查询是否含时间线索决定，",
-        "不能对所有问题统一施加**。该策略属于检索排序阶段的条件过滤设计，此处只留证据。",
-        "",
-        "**这一条也修正了 `DECISIONS` 里「版本过滤是白送的实验」的乐观预期。**",
-        "实验本身仍然值得做，但结论是「过滤有害除非问题问的是历史」，而不是「过滤能提升」。",
-        "",
-    ]
-    C.EVAL_DIR.joinpath("qdrant_consistency.md").write_text("\n".join(L), encoding="utf-8")
+    dup_groups = {c["dup_group"] for c in chunks if c["dup_group"]}
+    dup_blocks = sum(1 for c in chunks if c["dup_group"])
+    example = None
+    for c, m in zip(ver_cases, mask_has_old):
+        if m:
+            example = {
+                "question": c["question"],
+                "expected": [
+                    {"doc_id": x, "status": status_of.get(x, "")} for x in c["expected_doc_ids"]
+                ],
+            }
+            break
 
     out = {
+        "collection": vs.COLLECTION,
+        "n_chunks": len(chunks),
+        "n_cases": len(cases),
+        "k": K,
+        "assertions": [{"name": n, "ok": bool(o), "detail": dt} for n, o, dt in checks],
         "consistency": {
             "identical": identical,
             "sequence_same": seq_same,
@@ -239,30 +335,41 @@ def main() -> int:
             "set_diff": len(set_diff),
             "boundary_explained": boundary_explained,
             "max_score_diff": max_diff,
+            "order_diff_ids": [x[0] for x in order_diff[:3]],
         },
-        "numpy": res_np, "qdrant_exact": res_exact, "qdrant_ann": res_ann,
-        "latency": {"numpy_p50": statistics.median(t_np),
-                    "exact_p50": statistics.median(t_exact),
-                    "ann_p50": statistics.median(t_ann)},
+        "dup_stats": {"groups": len(dup_groups), "blocks": dup_blocks},
+        "numpy": res_np,
+        "qdrant_exact": res_exact,
+        "qdrant_ann": res_ann,
+        "latency": {
+            "numpy_p50": statistics.median(t_np),
+            "exact_p50": statistics.median(t_exact),
+            "ann_p50": statistics.median(t_ann),
+        },
         "version_filter": {
             "all": {"base": res_ver_base, "filtered": res_ver_filt},
             "all_valid": {"base": res_valid_base, "filtered": res_valid_filt},
             "has_old": {"base": res_old_base, "filtered": res_old_filt},
         },
+        "example": example,
     }
-    C.EVAL_DIR.joinpath("qdrant_consistency.json").write_text(
-        json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
+    C.REPORT_DIR.joinpath("qdrant_consistency.md").write_text(render_report(out), encoding="utf-8")
+    C.REPORT_DIR.joinpath("qdrant_consistency.json").write_text(
+        json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
 
     print()
     for name, ok_, detail in checks:
         print(f"{'PASS' if ok_ else 'FAIL'}  {name}  {detail}")
     print()
     print(f"numpy        recall@5 {res_np['recall']:.4f}  p50 {statistics.median(t_np):.2f} ms")
-    print(f"Qdrant exact recall@5 {res_exact['recall']:.4f}  p50 {statistics.median(t_exact):.2f} ms")
+    print(
+        f"Qdrant exact recall@5 {res_exact['recall']:.4f}  p50 {statistics.median(t_exact):.2f} ms"
+    )
     print(f"Qdrant ANN   recall@5 {res_ann['recall']:.4f}  p50 {statistics.median(t_ann):.2f} ms")
     print(f"ANN 召回损失 {res_exact['recall'] - res_ann['recall']:+.4f}")
     print(f"版本过滤 {res_ver_base['recall']:.4f} → {res_ver_filt['recall']:.4f}")
-    print(f"\n报告 → {C.EVAL_DIR / 'qdrant_consistency.md'}")
+    print(f"\n报告 → {C.REPORT_DIR / 'qdrant_consistency.md'}")
     return 0 if all(o for _, o, _ in checks) else 1
 
 

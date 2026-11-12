@@ -6,9 +6,13 @@
 
 ```
 index/
-├── vectors.npy         # (n_chunks, dim) float32，约 2 MB
-└── index_meta.json     # 维度 / embedding 模型 / 块数 / chunks 的 sha256 / 构建时间
+├── qdrant/             # Qdrant 容器的存储目录（Docker volume 挂载点）
+├── index_meta.json     # 集合名 / 模型 / 维度 / 点数 / chunks 指纹 / HNSW 参数 / 构建时间
+└── index_report.md     # 建索引报告：13 项断言 + 近重复挤占统计
 ```
+
+向量只存 Qdrant 一份，**不落 vectors.npy**。评测需要矩阵时用
+`infra/vectorstore.py` 的 `dump_vectors()` 从集合读回。
 
 ## 怎么重建
 
@@ -16,20 +20,35 @@ index/
 python -m src.ingestion.indexer
 ```
 
-约 15 秒（526 次 embedding 调用）。
-
 **重建不读 PDF，只读 `data/corpus/bank/chunks.jsonl`**——保证入库内容与审过的内容完全一致。
+
+## 两道新鲜度校验
+
+重建前会依次检查，任一不过就拒绝执行：
+
+| 校验 | 比什么 | 不过时的提示 |
+|---|---|---|
+| `check_corpus_fresh()` | `documents/*.md` 的清单指纹 vs `chunks.jsonl` 里记录的 | `documents/*.md 已变化，先跑 python -m src.ingestion.chunking` |
+| `check_fresh()` | `chunks.jsonl` 的 sha256 vs `index_meta.json` 里记录的 | `chunks.jsonl 已变化，需重建索引` |
+
+第一道是必要的：indexer 只读 `chunks.jsonl`、不读 md，改了 md 却没重跑切分时，
+`chunks.jsonl` 本身没变，只看它自己的 sha 是发现不了的。
+
+清单指纹用 `read_text()` 再 hash 字符串（不是 hash 文件字节），universal newlines
+会把 CRLF 归一成 LF，所以**指纹不随检出平台的换行风格变化**。
 
 ## 什么时候会失效
 
-`index_meta.json` 里存着 `chunks.jsonl` 的 `sha256`。以下任一情况会让它失效，建索引脚本会拒绝执行并要求先重跑切分：
+- 改了 `documents/*.md` 但没重跑切分 → 第一道校验拦住
+- 重跑了切分（块数或内容变了）→ 第二道校验拦住
+- 换了 embedding 模型或维度 → 维度断言（I2 / Q2）失败
 
-- 改了 `documents/*.md` 但没重跑切分
-- 重跑了切分但块数变了
-- 换了 embedding 模型或维度
+## 为什么用 Qdrant 而不是本地矩阵
 
-## 为什么不用向量库
+491 块 × 1024 维只有 2 MB，全量余弦确实不到 2 ms——但索引层要的是**可替换的后端**
+与**可测的 ANN**：`exact=True` 与 HNSW 两条路径都能跑，才能测出「ANN 召回损失」，
+也才能把 `Q5 HNSW 索引已建立` 作为断言（索引没建成时 ANN 会静默退化为全扫描，
+看起来"零损失"，实际没测到）。
 
-526 个块 × 1024 维 = 2 MB，全量余弦相似度不到 1 ms。用 ANN 索引没有收益，却会引入**无法归因的召回损失**——某题召回不到目标时，分不清是语义不匹配还是索引近似，分层归因会被污染。
-
-超过 5 万块再考虑 FAISS，届时只需替换 `indexer.py` 一个文件。
+当前规模下产品与评测都走 `exact=True`（精度不劣、延迟相当），ANN 只用于规模化实验，
+曲线见 `data/eval/qdrant_ef_curve.md`。集合名来自 `.env` 的 `QDRANT_COLLECTION`。

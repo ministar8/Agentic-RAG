@@ -13,6 +13,7 @@ XLSX = ROOT / "bank-rag-benchmark-test-cases.xlsx"
 
 
 def probe_pdfs() -> None:
+    """探查 PDF 可解析性与正文规模。"""
     files = sorted(DOCS.glob("*.pdf"))
     print(f"PDF 总数：{len(files)}")
     rows = []
@@ -58,6 +59,7 @@ def probe_pdfs() -> None:
 
 
 def probe_xlsx() -> None:
+    """探查测试案例表的字段与分布。"""
     wb = load_workbook(XLSX, data_only=True)
     print(f"\n工作表：{wb.sheetnames}")
     ws = wb[wb.sheetnames[0]]
@@ -91,7 +93,9 @@ def probe_xlsx() -> None:
         print(f"    {r[0]} → {r[5]}")
 
     lens = [len(str(r[4] or "")) for r in data]
-    print(f"\n预期答案长度：中位 {statistics.median(lens):.0f} 字，最少 {min(lens)}，最多 {max(lens)}")
+    print(
+        f"\n预期答案长度：中位 {statistics.median(lens):.0f} 字，最少 {min(lens)}，最多 {max(lens)}"
+    )
     qlens = [len(str(r[2] or "")) for r in data]
     print(f"问题长度：中位 {statistics.median(qlens):.0f} 字")
 

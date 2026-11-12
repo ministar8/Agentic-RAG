@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Iterable
 
 import numpy as np
 
@@ -39,7 +40,8 @@ def score_case(
 
 
 def aggregate(
-    rows: list[tuple[float, int, float]], by_type: dict[str, list[tuple[float, int, float]]] | None = None
+    rows: list[tuple[float, int, float]],
+    by_type: dict[str, list[tuple[float, int, float]]] | None = None,
 ) -> dict:
     """汇总逐题结果；by_type 传分类型明细时一并返回。
 
@@ -60,7 +62,9 @@ def aggregate(
     return out
 
 
-def aggregate_cases(orders_and_cases, k: int = EVAL_K) -> dict:
+def aggregate_cases(
+    orders_and_cases: Iterable[tuple[np.ndarray, dict, list[dict]]], k: int = EVAL_K
+) -> dict:
     """从 (排序, 案例, 块列表) 序列直接算指标并按问题类型分组。"""
     per_type: dict[str, list[tuple[float, int, float]]] = defaultdict(list)
     for order, case, chunks in orders_and_cases:

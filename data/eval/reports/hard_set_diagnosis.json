@@ -1,0 +1,2502 @@
+{
+  "bench": "data/eval/benches/bench_hard.jsonl",
+  "n_hard": 100,
+  "n_mothers": 91,
+  "k": 5,
+  "overall": {
+    "mother_recall": 0.8333,
+    "hard_recall": 0.7683,
+    "delta_pp": -6.5
+  },
+  "by_perturbation": {
+    "口语化": {
+      "n": 25,
+      "recall": 0.84,
+      "mother_recall": 0.86,
+      "delta_pp": -2.0,
+      "triggered": 0,
+      "dual_route_ratio": 0.936
+    },
+    "省略限定": {
+      "n": 25,
+      "recall": 0.77,
+      "mother_recall": 0.7967,
+      "delta_pp": -2.67,
+      "triggered": 0,
+      "dual_route_ratio": 0.84
+    },
+    "同音错别字": {
+      "n": 25,
+      "recall": 0.8633,
+      "mother_recall": 0.8433,
+      "delta_pp": 2.0,
+      "triggered": 0,
+      "dual_route_ratio": 0.888
+    },
+    "跨文档合并": {
+      "n": 25,
+      "recall": 0.6,
+      "mother_recall": 0.8333,
+      "delta_pp": -23.33,
+      "triggered": 0,
+      "dual_route_ratio": 0.944
+    }
+  },
+  "assess_verdicts": {
+    "evidence_ok": 100
+  },
+  "trigger_rate": 0.0,
+  "candidate_rules": {
+    "dual_route == 0（两路候选完全无交集）": {
+      "triggered": 0,
+      "trigger_rate": 0.0,
+      "recall_if_triggered": null,
+      "recall_if_not": 0.7683
+    },
+    "semantic_hit == 0（现有）": {
+      "triggered": 0,
+      "trigger_rate": 0.0,
+      "recall_if_triggered": null,
+      "recall_if_not": 0.7683
+    },
+    "n_evidence == 0（现有）": {
+      "triggered": 0,
+      "trigger_rate": 0.0,
+      "recall_if_triggered": null,
+      "recall_if_not": 0.7683
+    },
+    "n_docs <= 2（需标定，仅参考）": {
+      "triggered": 6,
+      "trigger_rate": 0.06,
+      "recall_if_triggered": 0.8445,
+      "recall_if_not": 0.7635,
+      "gap_pp": 8.1
+    }
+  },
+  "rows": [
+    {
+      "case_id": "HC001",
+      "perturbation": "口语化",
+      "source_case_id": "BF-034",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 3,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "V1.0",
+          "V1.2",
+          "V3.1"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HC002",
+      "perturbation": "口语化",
+      "source_case_id": "BF-013",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 3,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "V1.0",
+          "V1.1",
+          "V2.2"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HC003",
+      "perturbation": "口语化",
+      "source_case_id": "BF-001",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 5,
+        "dual_route": 4,
+        "dual_route_ratio": 0.8,
+        "semantic_hit": 5,
+        "versions": [
+          "V1.1",
+          "V1.2",
+          "V2.1",
+          "V2.2",
+          "V3.0"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HC004",
+      "perturbation": "口语化",
+      "source_case_id": "BF-025",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 3,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.5",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HC005",
+      "perturbation": "口语化",
+      "source_case_id": "BF-033",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 5,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.0",
+          "V1.2",
+          "V3.1"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HC006",
+      "perturbation": "口语化",
+      "source_case_id": "SIM-031",
+      "recall": 0.6667,
+      "strict": 0.0,
+      "mrr": 0.5,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 4,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.2",
+          "V1.4"
+        ]
+      },
+      "mother_recall": 0.6667,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HC007",
+      "perturbation": "口语化",
+      "source_case_id": "SIM-098",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 3,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.2",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HC008",
+      "perturbation": "口语化",
+      "source_case_id": "SIM-047",
+      "recall": 0.5,
+      "strict": 0.0,
+      "mrr": 0.5,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 4,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.0",
+          "V3.1"
+        ]
+      },
+      "mother_recall": 0.5,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HC009",
+      "perturbation": "口语化",
+      "source_case_id": "SIM-059",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 3,
+        "dual_route": 4,
+        "dual_route_ratio": 0.8,
+        "semantic_hit": 4,
+        "versions": [
+          "",
+          "V1.2",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HC010",
+      "perturbation": "口语化",
+      "source_case_id": "SIM-042",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 4,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "V1.0",
+          "V1.4",
+          "V2.1",
+          "V3.0"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HC011",
+      "perturbation": "口语化",
+      "source_case_id": "VER-036",
+      "recall": 0.75,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 5,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.3",
+          "V1.5",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 0.75,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HC012",
+      "perturbation": "口语化",
+      "source_case_id": "VER-010",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 4,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.0",
+          "V1.2"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HC013",
+      "perturbation": "口语化",
+      "source_case_id": "VER-074",
+      "recall": 0.6667,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 3,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.0",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 0.6667,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HC014",
+      "perturbation": "口语化",
+      "source_case_id": "VER-087",
+      "recall": 0.6667,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 3,
+        "dual_route": 3,
+        "dual_route_ratio": 0.6,
+        "semantic_hit": 3,
+        "versions": [
+          "",
+          "V1.2",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 0.6667,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HC015",
+      "perturbation": "口语化",
+      "source_case_id": "VER-014",
+      "recall": 0.6667,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 4,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.0",
+          "V1.2",
+          "V1.3-DRAFT"
+        ]
+      },
+      "mother_recall": 0.6667,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HC016",
+      "perturbation": "口语化",
+      "source_case_id": "MH-049",
+      "recall": 0.6667,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 3,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "V1.0",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 0.6667,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HC017",
+      "perturbation": "口语化",
+      "source_case_id": "MH-098",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 3,
+        "dual_route": 4,
+        "dual_route_ratio": 0.8,
+        "semantic_hit": 4,
+        "versions": [
+          "",
+          "V1.2",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HC018",
+      "perturbation": "口语化",
+      "source_case_id": "MH-041",
+      "recall": 0.75,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 3,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.0",
+          "V1.2"
+        ]
+      },
+      "mother_recall": 0.75,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HC019",
+      "perturbation": "口语化",
+      "source_case_id": "MH-067",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 3,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.2",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HC020",
+      "perturbation": "口语化",
+      "source_case_id": "MH-081",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 2,
+        "dual_route": 4,
+        "dual_route_ratio": 0.8,
+        "semantic_hit": 4,
+        "versions": [
+          "",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HC021",
+      "perturbation": "口语化",
+      "source_case_id": "LR-097",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 3,
+        "dual_route": 4,
+        "dual_route_ratio": 0.8,
+        "semantic_hit": 4,
+        "versions": [
+          "",
+          "V1.2",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HC022",
+      "perturbation": "口语化",
+      "source_case_id": "LR-017",
+      "recall": 0.5,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 5,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "V1.0",
+          "V1.1",
+          "V1.2",
+          "V2.0",
+          "V3.1"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": -0.5,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HC023",
+      "perturbation": "口语化",
+      "source_case_id": "LR-051",
+      "recall": 0.6667,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 3,
+        "dual_route": 4,
+        "dual_route_ratio": 0.8,
+        "semantic_hit": 4,
+        "versions": [
+          "",
+          "V1.2",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 0.6667,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HC024",
+      "perturbation": "口语化",
+      "source_case_id": "LR-068",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 3,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.2",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HC025",
+      "perturbation": "口语化",
+      "source_case_id": "LR-021",
+      "recall": 0.5,
+      "strict": 0.0,
+      "mrr": 0.25,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 5,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.0",
+          "V3.0"
+        ]
+      },
+      "mother_recall": 0.5,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HE001",
+      "perturbation": "省略限定",
+      "source_case_id": "BF-041",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 0.25,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 4,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "V1.0",
+          "V1.1",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HE002",
+      "perturbation": "省略限定",
+      "source_case_id": "BF-001",
+      "recall": 0.0,
+      "strict": 0.0,
+      "mrr": 0.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 4,
+        "dual_route": 3,
+        "dual_route_ratio": 0.6,
+        "semantic_hit": 4,
+        "versions": [
+          "",
+          "V1.0"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": -1.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HE003",
+      "perturbation": "省略限定",
+      "source_case_id": "BF-032",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 0.5,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 3,
+        "dual_route": 3,
+        "dual_route_ratio": 0.6,
+        "semantic_hit": 5,
+        "versions": [
+          "V1.0",
+          "V3.1"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HE004",
+      "perturbation": "省略限定",
+      "source_case_id": "BF-019",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 0.25,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 5,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V2.0",
+          "V3.1",
+          "V4.2"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HE005",
+      "perturbation": "省略限定",
+      "source_case_id": "BF-039",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 0.3333,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 3,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "V1.0",
+          "V2.0",
+          "V2.3"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HE006",
+      "perturbation": "省略限定",
+      "source_case_id": "SIM-024",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 5,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "V1.0",
+          "V1.2",
+          "V2.0",
+          "V3.0"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HE007",
+      "perturbation": "省略限定",
+      "source_case_id": "SIM-099",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 2,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "V1.2",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HE008",
+      "perturbation": "省略限定",
+      "source_case_id": "SIM-047",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 0.5,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 5,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "V1.0",
+          "V1.3",
+          "V2.0",
+          "V3.1",
+          "V4.2"
+        ]
+      },
+      "mother_recall": 0.5,
+      "delta": 0.5,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HE009",
+      "perturbation": "省略限定",
+      "source_case_id": "SIM-031",
+      "recall": 0.3333,
+      "strict": 0.0,
+      "mrr": 0.25,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 5,
+        "dual_route": 4,
+        "dual_route_ratio": 0.8,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.0",
+          "V1.2",
+          "V1.4",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 0.6667,
+      "delta": -0.3334,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HE010",
+      "perturbation": "省略限定",
+      "source_case_id": "SIM-094",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 3,
+        "dual_route": 3,
+        "dual_route_ratio": 0.6,
+        "semantic_hit": 3,
+        "versions": [
+          "V1.2",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HE011",
+      "perturbation": "省略限定",
+      "source_case_id": "VER-031",
+      "recall": 0.75,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 5,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.3",
+          "V1.5",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 0.75,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HE012",
+      "perturbation": "省略限定",
+      "source_case_id": "VER-070",
+      "recall": 0.6667,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 3,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 0.6667,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HE013",
+      "perturbation": "省略限定",
+      "source_case_id": "VER-065",
+      "recall": 0.6667,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 3,
+        "dual_route": 3,
+        "dual_route_ratio": 0.6,
+        "semantic_hit": 3,
+        "versions": [
+          "",
+          "V1.0",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 0.6667,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HE014",
+      "perturbation": "省略限定",
+      "source_case_id": "VER-048",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 5,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.0",
+          "V1.5",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HE015",
+      "perturbation": "省略限定",
+      "source_case_id": "VER-006",
+      "recall": 0.3333,
+      "strict": 0.0,
+      "mrr": 0.3333,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 5,
+        "dual_route": 2,
+        "dual_route_ratio": 0.4,
+        "semantic_hit": 3,
+        "versions": [
+          "",
+          "V1.0",
+          "V1.3-DRAFT",
+          "V3.1"
+        ]
+      },
+      "mother_recall": 0.6667,
+      "delta": -0.3334,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HE016",
+      "perturbation": "省略限定",
+      "source_case_id": "MH-048",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 4,
+        "dual_route": 4,
+        "dual_route_ratio": 0.8,
+        "semantic_hit": 4,
+        "versions": [
+          "",
+          "V1.0",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 0.5,
+      "delta": 0.5,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HE017",
+      "perturbation": "省略限定",
+      "source_case_id": "MH-031",
+      "recall": 0.3333,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 4,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.0",
+          "V1.2",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 0.3333,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HE018",
+      "perturbation": "省略限定",
+      "source_case_id": "MH-038",
+      "recall": 0.75,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 4,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.0"
+        ]
+      },
+      "mother_recall": 0.75,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HE019",
+      "perturbation": "省略限定",
+      "source_case_id": "MH-023",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 5,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.5",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HE020",
+      "perturbation": "省略限定",
+      "source_case_id": "MH-041",
+      "recall": 0.75,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 3,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.0",
+          "V1.2"
+        ]
+      },
+      "mother_recall": 0.75,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HE021",
+      "perturbation": "省略限定",
+      "source_case_id": "LR-002",
+      "recall": 0.5,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 4,
+        "dual_route": 2,
+        "dual_route_ratio": 0.4,
+        "semantic_hit": 2,
+        "versions": [
+          "V1.0",
+          "V1.1",
+          "V1.2",
+          "V3.1"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": -0.5,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HE022",
+      "perturbation": "省略限定",
+      "source_case_id": "LR-027",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 5,
+        "dual_route": 4,
+        "dual_route_ratio": 0.8,
+        "semantic_hit": 4,
+        "versions": [
+          "V1.0",
+          "V1.2",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HE023",
+      "perturbation": "省略限定",
+      "source_case_id": "LR-038",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 4,
+        "dual_route": 3,
+        "dual_route_ratio": 0.6,
+        "semantic_hit": 5,
+        "versions": [
+          "V1.0",
+          "V2.0",
+          "V3.1",
+          "V4.2"
+        ]
+      },
+      "mother_recall": 0.0,
+      "delta": 1.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HE024",
+      "perturbation": "省略限定",
+      "source_case_id": "LR-033",
+      "recall": 0.6667,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 5,
+        "dual_route": 4,
+        "dual_route_ratio": 0.8,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.0",
+          "V1.2",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 0.6667,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HE025",
+      "perturbation": "省略限定",
+      "source_case_id": "LR-012",
+      "recall": 0.5,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 5,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.0",
+          "V1.1",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": -0.5,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HT001",
+      "perturbation": "同音错别字",
+      "source_case_id": "BF-002",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 5,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "V1.1",
+          "V1.2",
+          "V1.4",
+          "V2.1",
+          "V3.0"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HT002",
+      "perturbation": "同音错别字",
+      "source_case_id": "BF-031",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 0.5,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 4,
+        "dual_route": 2,
+        "dual_route_ratio": 0.4,
+        "semantic_hit": 2,
+        "versions": [
+          "V1.0",
+          "V1.2",
+          "V2.0",
+          "V3.1"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HT003",
+      "perturbation": "同音错别字",
+      "source_case_id": "BF-010",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 0.5,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 4,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.0",
+          "V2.1"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HT004",
+      "perturbation": "同音错别字",
+      "source_case_id": "BF-048",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 3,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "V1.0",
+          "V2.0",
+          "V3.0"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HT005",
+      "perturbation": "同音错别字",
+      "source_case_id": "BF-024",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 0.5,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 5,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.3",
+          "V1.5",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HT006",
+      "perturbation": "同音错别字",
+      "source_case_id": "SIM-010",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 4,
+        "dual_route": 4,
+        "dual_route_ratio": 0.8,
+        "semantic_hit": 4,
+        "versions": [
+          "",
+          "V1.0",
+          "V2.0",
+          "V3.0"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HT007",
+      "perturbation": "同音错别字",
+      "source_case_id": "SIM-062",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 2,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "V1.2",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HT008",
+      "perturbation": "同音错别字",
+      "source_case_id": "SIM-056",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 0.5,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 3,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.2",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HT009",
+      "perturbation": "同音错别字",
+      "source_case_id": "SIM-011",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 0.25,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 5,
+        "dual_route": 3,
+        "dual_route_ratio": 0.6,
+        "semantic_hit": 5,
+        "versions": [
+          "V1.0",
+          "V1.2",
+          "V2.0",
+          "V3.0"
+        ]
+      },
+      "mother_recall": 0.5,
+      "delta": 0.5,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HT010",
+      "perturbation": "同音错别字",
+      "source_case_id": "SIM-045",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 2,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "V1.4",
+          "V2.1"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HT011",
+      "perturbation": "同音错别字",
+      "source_case_id": "VER-032",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 4,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.5",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HT012",
+      "perturbation": "同音错别字",
+      "source_case_id": "VER-020",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 4,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.0",
+          "V1.2"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HT013",
+      "perturbation": "同音错别字",
+      "source_case_id": "VER-058",
+      "recall": 0.6667,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 4,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.0",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 0.6667,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HT014",
+      "perturbation": "同音错别字",
+      "source_case_id": "VER-086",
+      "recall": 0.3333,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 3,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          ""
+        ]
+      },
+      "mother_recall": 0.3333,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HT015",
+      "perturbation": "同音错别字",
+      "source_case_id": "VER-043",
+      "recall": 0.75,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 5,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.0",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 0.75,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HT016",
+      "perturbation": "同音错别字",
+      "source_case_id": "MH-038",
+      "recall": 0.75,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 4,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.0"
+        ]
+      },
+      "mother_recall": 0.75,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HT017",
+      "perturbation": "同音错别字",
+      "source_case_id": "MH-025",
+      "recall": 0.6667,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 2,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "V1.0",
+          "V3.1"
+        ]
+      },
+      "mother_recall": 0.6667,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HT018",
+      "perturbation": "同音错别字",
+      "source_case_id": "MH-044",
+      "recall": 0.6667,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 3,
+        "dual_route": 4,
+        "dual_route_ratio": 0.8,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.0",
+          "V3.0"
+        ]
+      },
+      "mother_recall": 0.6667,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HT019",
+      "perturbation": "同音错别字",
+      "source_case_id": "MH-005",
+      "recall": 0.75,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 4,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.0",
+          "V1.2"
+        ]
+      },
+      "mother_recall": 0.75,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HT020",
+      "perturbation": "同音错别字",
+      "source_case_id": "MH-051",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 3,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HT021",
+      "perturbation": "同音错别字",
+      "source_case_id": "LR-019",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 4,
+        "dual_route": 3,
+        "dual_route_ratio": 0.6,
+        "semantic_hit": 3,
+        "versions": [
+          "V1.0",
+          "V1.1",
+          "V2.0",
+          "V2.2"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HT022",
+      "perturbation": "同音错别字",
+      "source_case_id": "LR-060",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 4,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.0",
+          "V1.2",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HT023",
+      "perturbation": "同音错别字",
+      "source_case_id": "LR-090",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 3,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.2",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HT024",
+      "perturbation": "同音错别字",
+      "source_case_id": "LR-041",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 5,
+        "dual_route": 2,
+        "dual_route_ratio": 0.4,
+        "semantic_hit": 5,
+        "versions": [
+          "V1.0",
+          "V1.5",
+          "V2.0",
+          "V4.2"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HT025",
+      "perturbation": "同音错别字",
+      "source_case_id": "LR-049",
+      "recall": 0.0,
+      "strict": 0.0,
+      "mrr": 0.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 5,
+        "dual_route": 3,
+        "dual_route_ratio": 0.6,
+        "semantic_hit": 5,
+        "versions": [
+          "V1.2",
+          "V1.5",
+          "V2.0",
+          "V3.1",
+          "V4.2"
+        ]
+      },
+      "mother_recall": 0.0,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HM001",
+      "perturbation": "跨文档合并",
+      "source_case_id": "BF-047",
+      "recall": 0.6667,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 5,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.0",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": -0.3333,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HM002",
+      "perturbation": "跨文档合并",
+      "source_case_id": "BF-043",
+      "recall": 0.5,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 4,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "V1.0",
+          "V1.1",
+          "V2.0",
+          "V2.2"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": -0.5,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HM003",
+      "perturbation": "跨文档合并",
+      "source_case_id": "BF-006",
+      "recall": 0.5,
+      "strict": 0.0,
+      "mrr": 0.3333,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 4,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.0",
+          "V1.2",
+          "V3.0"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": -0.5,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HM004",
+      "perturbation": "跨文档合并",
+      "source_case_id": "BF-020",
+      "recall": 1.0,
+      "strict": 1.0,
+      "mrr": 0.5,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 5,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.0",
+          "V3.0",
+          "V4.2"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HM005",
+      "perturbation": "跨文档合并",
+      "source_case_id": "BF-034",
+      "recall": 0.5,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 5,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.0",
+          "V1.2",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": -0.5,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HM006",
+      "perturbation": "跨文档合并",
+      "source_case_id": "SIM-067",
+      "recall": 0.75,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 5,
+        "dual_route": 4,
+        "dual_route_ratio": 0.8,
+        "semantic_hit": 4,
+        "versions": [
+          "",
+          "V1.2",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": -0.25,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HM007",
+      "perturbation": "跨文档合并",
+      "source_case_id": "SIM-096",
+      "recall": 0.5,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 5,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.0",
+          "V1.2",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": -0.5,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HM008",
+      "perturbation": "跨文档合并",
+      "source_case_id": "SIM-092",
+      "recall": 0.5,
+      "strict": 0.0,
+      "mrr": 0.5,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 3,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.2",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": -0.5,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HM009",
+      "perturbation": "跨文档合并",
+      "source_case_id": "SIM-073",
+      "recall": 0.5,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 4,
+        "dual_route": 4,
+        "dual_route_ratio": 0.8,
+        "semantic_hit": 4,
+        "versions": [
+          "",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 0.5,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HM010",
+      "perturbation": "跨文档合并",
+      "source_case_id": "SIM-011",
+      "recall": 0.6,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 5,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.5",
+          "V2.0",
+          "V4.2"
+        ]
+      },
+      "mother_recall": 0.5,
+      "delta": 0.1,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HM011",
+      "perturbation": "跨文档合并",
+      "source_case_id": "VER-035",
+      "recall": 0.6,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 4,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.5",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 0.6667,
+      "delta": -0.0667,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HM012",
+      "perturbation": "跨文档合并",
+      "source_case_id": "VER-061",
+      "recall": 0.6,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 4,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.0",
+          "V1.2",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 0.6667,
+      "delta": -0.0667,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HM013",
+      "perturbation": "跨文档合并",
+      "source_case_id": "VER-028",
+      "recall": 0.75,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 5,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.0",
+          "V2.0",
+          "V3.1"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": -0.25,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HM014",
+      "perturbation": "跨文档合并",
+      "source_case_id": "VER-018",
+      "recall": 0.8,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 4,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.0",
+          "V1.2"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": -0.2,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HM015",
+      "perturbation": "跨文档合并",
+      "source_case_id": "VER-090",
+      "recall": 0.6,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 4,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.0",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 0.3333,
+      "delta": 0.2667,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HM016",
+      "perturbation": "跨文档合并",
+      "source_case_id": "MH-081",
+      "recall": 0.75,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 4,
+        "dual_route": 3,
+        "dual_route_ratio": 0.6,
+        "semantic_hit": 4,
+        "versions": [
+          "",
+          "V1.2",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": -0.25,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HM017",
+      "perturbation": "跨文档合并",
+      "source_case_id": "MH-079",
+      "recall": 0.4,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 2,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "V1.4",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": -0.6,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HM018",
+      "perturbation": "跨文档合并",
+      "source_case_id": "MH-032",
+      "recall": 0.6,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 4,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.0",
+          "V1.2"
+        ]
+      },
+      "mother_recall": 0.25,
+      "delta": 0.35,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HM019",
+      "perturbation": "跨文档合并",
+      "source_case_id": "MH-001",
+      "recall": 0.6,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 5,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.0",
+          "V1.2"
+        ]
+      },
+      "mother_recall": 0.75,
+      "delta": -0.15,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HM020",
+      "perturbation": "跨文档合并",
+      "source_case_id": "MH-016",
+      "recall": 0.4,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 3,
+        "dual_route": 3,
+        "dual_route_ratio": 0.6,
+        "semantic_hit": 3,
+        "versions": [
+          "",
+          "V1.2",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 0.6667,
+      "delta": -0.2667,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HM021",
+      "perturbation": "跨文档合并",
+      "source_case_id": "LR-061",
+      "recall": 0.5,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 3,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.2",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": -0.5,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HM022",
+      "perturbation": "跨文档合并",
+      "source_case_id": "LR-018",
+      "recall": 0.5,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 3,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.2",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 0.5,
+      "delta": 0.0,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HM023",
+      "perturbation": "跨文档合并",
+      "source_case_id": "LR-019",
+      "recall": 0.75,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 4,
+        "dual_route": 4,
+        "dual_route_ratio": 0.8,
+        "semantic_hit": 4,
+        "versions": [
+          "V1.0",
+          "V2.0",
+          "V2.2"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": -0.25,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HM024",
+      "perturbation": "跨文档合并",
+      "source_case_id": "LR-006",
+      "recall": 0.8,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 4,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.0",
+          "V2.0"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": -0.2,
+      "verdict": "evidence_ok"
+    },
+    {
+      "case_id": "HM025",
+      "perturbation": "跨文档合并",
+      "source_case_id": "LR-036",
+      "recall": 0.3333,
+      "strict": 0.0,
+      "mrr": 1.0,
+      "query_status": "ok",
+      "signals": {
+        "n_evidence": 5,
+        "n_docs": 4,
+        "dual_route": 5,
+        "dual_route_ratio": 1.0,
+        "semantic_hit": 5,
+        "versions": [
+          "",
+          "V1.0",
+          "V1.5"
+        ]
+      },
+      "mother_recall": 1.0,
+      "delta": -0.6667,
+      "verdict": "evidence_ok"
+    }
+  ]
+}

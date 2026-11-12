@@ -1,7 +1,7 @@
 """对 query 前缀的增益做配对 bootstrap 显著性检验。
 
 用法：python -m evals.prefix_significance
-产出：data/eval/prefix_significance.md
+产出：data/eval/reports/prefix_significance.md
 """
 
 from __future__ import annotations
@@ -10,16 +10,20 @@ import json
 
 import numpy as np
 
-from src.core import config as C
-from src.core.embedder import embed_texts
-from src.retrieval import vector_store as vs
+from evals.metrics import EVAL_K as K
+from evals.metrics import score_case
+from src.infra import settings as C
+from src.infra import vectorstore as vs
+from src.infra.embeddings import embed_texts
 from src.ingestion.chunks import load_chunks
-from evals.metrics import EVAL_K as K, score_case
 
 ROUNDS = 5000
 
 
-def per_case_recall(qvecs: np.ndarray, vectors: np.ndarray, chunks: list[dict], cases: list[dict]) -> np.ndarray:
+def per_case_recall(
+    qvecs: np.ndarray, vectors: np.ndarray, chunks: list[dict], cases: list[dict]
+) -> np.ndarray:
+    """逐题算 recall，返回与 cases 一一对齐的数组。"""
     out = []
     for qv, case in zip(qvecs, cases):
         order = np.argsort(-(vectors @ qv))
@@ -29,6 +33,7 @@ def per_case_recall(qvecs: np.ndarray, vectors: np.ndarray, chunks: list[dict], 
 
 
 def main() -> int:
+    """命令行入口。"""
     _, chunks = load_chunks()
     client = vs.get_client()
     vectors = vs.dump_vectors(client)
@@ -89,7 +94,7 @@ def main() -> int:
         "",
     ]
 
-    path = C.EVAL_DIR / "prefix_significance.md"
+    path = C.REPORT_DIR / "prefix_significance.md"
     path.write_text("\n".join(lines), encoding="utf-8")
 
     print()

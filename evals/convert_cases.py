@@ -1,4 +1,4 @@
-"""把 xlsx 评测案例转成 data/eval/bench_450.jsonl。
+"""把 xlsx 评测案例转成 data/eval/benches/bench_450.jsonl。
 
 用法：python -m evals.convert_cases
 前置：data/external/bank-rag-benchmark/ 下的 xlsx
@@ -12,7 +12,7 @@ from collections import Counter
 
 from openpyxl import load_workbook
 
-from src.core import config as C
+from src.infra import settings as C
 
 # 文档引用形如 "A01 全国工程款专用账户操作规程_V3.0.pdf"，取开头的 A + 数字。
 # 注意不能写 `\b`：中文也算 \w，"A01全国…" 这种没有空格的写法下数字与汉字之间
@@ -44,6 +44,7 @@ def parse_doc_ids(raw: str) -> list[str]:
 
 
 def main() -> int:
+    """命令行入口。"""
     if not C.CASES_XLSX.exists():
         raise SystemExit(f"缺少 {C.CASES_XLSX}")
 
@@ -71,15 +72,17 @@ def main() -> int:
             if d not in have_docs:
                 missing_docs.append((str(case_id), d))
 
-        cases.append({
-            "case_id": str(case_id).strip(),
-            "qtype": str(qtype or "").strip(),
-            "question": str(question or "").strip(),
-            "difficulty": str(difficulty or "").strip(),
-            "expected_behavior": behavior,
-            "expected_answer": answer,
-            "expected_doc_ids": doc_ids,
-        })
+        cases.append(
+            {
+                "case_id": str(case_id).strip(),
+                "qtype": str(qtype or "").strip(),
+                "question": str(question or "").strip(),
+                "difficulty": str(difficulty or "").strip(),
+                "expected_behavior": behavior,
+                "expected_answer": answer,
+                "expected_doc_ids": doc_ids,
+            }
+        )
 
     # ---- 断言 ----
     qtypes = Counter(c["qtype"] for c in cases)
@@ -95,7 +98,7 @@ def main() -> int:
         ("E6 问题类型 5 类", len(qtypes) == 5, str(dict(qtypes))),
     ]
 
-    C.EVAL_DIR.mkdir(parents=True, exist_ok=True)
+    C.BENCH_DIR.mkdir(parents=True, exist_ok=True)
     with C.BENCH.open("w", encoding="utf-8") as f:
         for c in cases:
             f.write(json.dumps(c, ensure_ascii=False) + "\n")
@@ -106,7 +109,7 @@ def main() -> int:
         "# 评测集转换报告",
         "",
         f"- 来源：`{C.CASES_XLSX.name}`（L1，不进仓库）",
-        f"- 产出：`{C.BENCH.relative_to(C.ROOT)}`（进仓库，评测唯一真源）",
+        f"- 产出：`{C.BENCH.relative_to(C.ROOT).as_posix()}`（进仓库，评测唯一真源）",
         f"- 案例数：**{len(cases)}**",
         "",
         f"## 断言（{passed}/{len(checks)} 通过）",
@@ -133,11 +136,10 @@ def main() -> int:
         "",
         f"**多目标案例**（应命中 ≥2 份文档）：{multi} 条（{multi / len(cases):.0%}）",
         "",
-        "> 多目标必须用 `doc_recall@k`（命中数 / 应命中数），"
-        "单目标 `hit@k` 会把结论吃掉。",
+        "> 多目标必须用 `doc_recall@k`（命中数 / 应命中数），单目标 `hit@k` 会把结论吃掉。",
         "",
     ]
-    C.EVAL_DIR.joinpath("case_report.md").write_text("\n".join(lines), encoding="utf-8")
+    C.BENCH_DIR.joinpath("case_report.md").write_text("\n".join(lines), encoding="utf-8")
 
     print(f"写入 {len(cases)} 条 → {C.BENCH}")
     for name, ok, detail in checks:

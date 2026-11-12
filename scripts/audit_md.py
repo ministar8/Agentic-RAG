@@ -14,7 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from src.core import config as C  # noqa: E402
+from src.infra import settings as C  # noqa: E402
 
 PAGE_NO = re.compile(r"^第\s*\d+\s*页$")
 META_KEY = re.compile(
@@ -26,6 +26,7 @@ BULLET_PREFIX = re.compile(r"^[•·・\-*]")
 
 
 def parse_front_matter(text: str) -> tuple[dict[str, str], str]:
+    """拆出 front matter 字段与正文。"""
     if not text.startswith("---"):
         return {}, text
     _, fm, body = text.split("---", 2)
@@ -38,6 +39,7 @@ def parse_front_matter(text: str) -> tuple[dict[str, str], str]:
 
 
 def main() -> int:
+    """命令行入口。"""
     files = sorted(C.MD_DIR.glob("*.md"), key=lambda p: int(p.name.split("_")[0][1:]))
     if not files:
         print("没有找到 md 文件，先跑 src.ingestion.loaders")
@@ -99,12 +101,23 @@ def main() -> int:
     sections = [r["sections"] for r in rows]
     broken = [r["broken"] for r in rows]
 
-    L: list[str] = ["# Markdown 质量审计", "", f"- 文件数：{n_docs}", f"- 正文总字符：{total_chars:,}", ""]
+    L: list[str] = [
+        "# Markdown 质量审计",
+        "",
+        f"- 文件数：{n_docs}",
+        f"- 正文总字符：{total_chars:,}",
+        "",
+    ]
 
     L += ["## 1. 结构与字段", "", "| 指标 | 结果 |", "|---|---|"]
     L.append(f"| front matter 字段数 | 中位 {statistics.median(r['fm_keys'] for r in rows):.0f} |")
-    L.append(f"| 正文字符数 | 中位 {statistics.median(chars):.0f}，范围 {min(chars)}–{max(chars)} |")
-    L.append(f"| `##` 节数 | 中位 {statistics.median(sections):.0f}，范围 {min(sections)}–{max(sections)} |")
+    L.append(
+        f"| 正文字符数 | 中位 {statistics.median(chars):.0f}，范围 {min(chars)}–{max(chars)} |"
+    )
+    L.append(
+        f"| `##` 节数 | 中位 {statistics.median(sections):.0f}，"
+        f"范围 {min(sections)}–{max(sections)} |"
+    )
     L.append(f"| 保留「使用提示」 | {sum(1 for r in rows if r['has_use_hint'])} 份 |")
 
     L += ["", "## 2. 残留噪声（应全为 0）", "", "| 类型 | 命中总数 | 涉及文档数 |", "|---|---|---|"]
@@ -137,14 +150,26 @@ def main() -> int:
     L.append(f"| 段落数 | {len(para_lens)} |")
     L.append(f"| 平均段落长度 | {statistics.mean(para_lens):.0f} 字 |")
     L.append(f"| 中位段落长度 | {statistics.median(para_lens):.0f} 字 |")
-    L.append(f"| 短段落（<40 字） | {short_paras}（{short_paras / len(para_lens):.1%}），其中项目符号 {bullet_short} |")
-    L += ["", f"仍有 {statistics.mean(broken):.1%} 的长行不以句末标点收尾——**这些主要是表格单元格的末行**"
-          "（表格按单元格逐行抽取，单元格本身还会折行），不是句子被切断。", ""]
+    L.append(
+        f"| 短段落（<40 字） | {short_paras}（{short_paras / len(para_lens):.1%}），"
+        f"其中项目符号 {bullet_short} |"
+    )
+    L += [
+        "",
+        f"仍有 {statistics.mean(broken):.1%} 的长行不以句末标点收尾——**这些主要是表格单元格的末行**"
+        "（表格按单元格逐行抽取，单元格本身还会折行），不是句子被切断。",
+        "",
+    ]
 
-    L += ["## 4. 跨文档模板重复（影响检索区分度）", "",
-          f"- 出现在 ≥50% 文档中的行：**{len(template_lines)}** 条",
-          f"- 这些行占全库字符：**{template_chars / total_chars:.1%}**", "",
-          "高频模板行（Top 12）：", ""]
+    L += [
+        "## 4. 跨文档模板重复（影响检索区分度）",
+        "",
+        f"- 出现在 ≥50% 文档中的行：**{len(template_lines)}** 条",
+        f"- 这些行占全库字符：**{template_chars / total_chars:.1%}**",
+        "",
+        "高频模板行（Top 12）：",
+        "",
+    ]
     for ln, c in sorted(template_lines.items(), key=lambda x: -x[1])[:12]:
         L.append(f"- `{ln[:56]}` — 出现在 {c} 份")
 
@@ -153,10 +178,16 @@ def main() -> int:
         L.append(f"| {name} | {c} |")
 
     L += ["", "## 6. 逐份明细（异常项）", ""]
-    odd = [r for r in rows if any(r[k] for k in ("page_left", "banner_left", "meta_left", "id_left"))]
+    odd = [
+        r for r in rows if any(r[k] for k in ("page_left", "banner_left", "meta_left", "id_left"))
+    ]
     if odd:
         L += ["| 文件 | 页码 | 页眉 | 元数据 | doc_id |", "|---|---|---|---|---|"]
-        L += [f"| {r['doc_id']} | {r['page_left']} | {r['banner_left']} | {r['meta_left']} | {r['id_left']} |" for r in odd]
+        L += [
+            f"| {r['doc_id']} | {r['page_left']} | {r['banner_left']} "
+            f"| {r['meta_left']} | {r['id_left']} |"
+            for r in odd
+        ]
     else:
         L.append("无异常。")
 
@@ -194,9 +225,9 @@ def main() -> int:
         pages = extract_pages(pdf)
         clean, _ = strip_noise(pages)
         title = parse_metadata(clean[0], doc_id)["doc_title"]
-        tagged = [(i, l.strip()) for i, pg in enumerate(clean, 1) for l in pg.splitlines()]
+        tagged = [(i, line.strip()) for i, pg in enumerate(clean, 1) for line in pg.splitlines()]
         kept = strip_metadata_block(tagged, title)
-        raw_flat = re.sub(r"\s+", "", "".join(l for _, l in kept))
+        raw_flat = re.sub(r"\s+", "", "".join(line for _, line in kept))
 
         if out_flat == raw_flat:
             identical += 1
@@ -205,14 +236,27 @@ def main() -> int:
         k = 0
         while k < min(len(out_flat), len(raw_flat)) and out_flat[k] == raw_flat[k]:
             k += 1
-        diffs.append((doc_id, len(out_flat), len(raw_flat),
-                      raw_flat[max(0, k - 16):k + 20], out_flat[max(0, k - 16):k + 20]))
+        diffs.append(
+            (
+                doc_id,
+                len(out_flat),
+                len(raw_flat),
+                raw_flat[max(0, k - 16) : k + 20],
+                out_flat[max(0, k - 16) : k + 20],
+            )
+        )
 
-    L += ["", "## 7. 内容保真（输出与原文清洗结果逐字相等）", "",
-          f"- 逐字相等：**{identical}/{len(files)}** 份",
-          f"- 有差异：**{len(diffs)}** 份", "",
-          "判定方式：把 md 正文去掉标题与页标记、去掉所有空白，与「原文按同样规则清洗后去空白」比较。"
-          "相等说明合并只删了换行和页眉，**一个字都没改写**。", ""]
+    L += [
+        "",
+        "## 7. 内容保真（输出与原文清洗结果逐字相等）",
+        "",
+        f"- 逐字相等：**{identical}/{len(files)}** 份",
+        f"- 有差异：**{len(diffs)}** 份",
+        "",
+        "判定方式：把 md 正文去掉标题与页标记、去掉所有空白，与「原文按同样规则清洗后去空白」比较。"
+        "相等说明合并只删了换行和页眉，**一个字都没改写**。",
+        "",
+    ]
     if diffs:
         L += ["| 文档 | 输出字数 | 原文字数 | 原文分歧处 | 输出分歧处 |", "|---|---|---|---|---|"]
         L += [f"| {d} | {lo} | {lr} | `…{r}…` | `…{o}…` |" for d, lo, lr, r, o in diffs[:8]]

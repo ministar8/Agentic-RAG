@@ -1,7 +1,7 @@
 """对照实验：query 前缀、向量维度截断、分数分布、组内去重。
 
 用法：python -m evals.vectorization_experiments
-产出：data/eval/vectorization_experiments.md / .json
+产出：data/eval/reports/vectorization_experiments.md / .json
 """
 
 from __future__ import annotations
@@ -13,11 +13,12 @@ from collections import defaultdict
 
 import numpy as np
 
-from src.core import config as C
-from src.core.embedder import embed_texts
-from src.retrieval import vector_store as vs
+from evals.metrics import EVAL_K as K
+from evals.metrics import aggregate, score_case
+from src.infra import settings as C
+from src.infra import vectorstore as vs
+from src.infra.embeddings import embed_texts
 from src.ingestion.chunks import load_chunks
-from evals.metrics import EVAL_K as K, aggregate, score_case
 
 
 def evaluate(
@@ -63,6 +64,7 @@ def evaluate(
 
 # ------------------------------------------------------------------ 主流程
 def main() -> int:
+    """命令行入口。"""
     _, chunks = load_chunks()
     client = vs.get_client()
     vectors = vs.dump_vectors(client)
@@ -120,16 +122,31 @@ def main() -> int:
         return float(np.percentile(xs, p)) if xs else float("nan")
 
     dist = {
-        "pos": {"n": len(pos_scores), "p25": pct(pos_scores, 25), "p50": pct(pos_scores, 50), "p75": pct(pos_scores, 75)},
-        "distractor": {"n": len(distractor_scores), "p25": pct(distractor_scores, 25), "p50": pct(distractor_scores, 50), "p75": pct(distractor_scores, 75)},
-        "neg": {"n": len(neg_scores), "p25": pct(neg_scores, 25), "p50": pct(neg_scores, 50), "p75": pct(neg_scores, 75)},
+        "pos": {
+            "n": len(pos_scores),
+            "p25": pct(pos_scores, 25),
+            "p50": pct(pos_scores, 50),
+            "p75": pct(pos_scores, 75),
+        },
+        "distractor": {
+            "n": len(distractor_scores),
+            "p25": pct(distractor_scores, 25),
+            "p50": pct(distractor_scores, 50),
+            "p75": pct(distractor_scores, 75),
+        },
+        "neg": {
+            "n": len(neg_scores),
+            "p25": pct(neg_scores, 25),
+            "p50": pct(neg_scores, 50),
+            "p75": pct(neg_scores, 75),
+        },
     }
 
     # ---- 附赠：组内去重的影响（排序阶段设计点的前置证据）----
     dedup_result = evaluate(base_qv, vectors, chunks, cases, dedup=True)
 
     # ---- 落盘 ----
-    C.EVAL_DIR.mkdir(parents=True, exist_ok=True)
+    C.REPORT_DIR.mkdir(parents=True, exist_ok=True)
     out = {
         "k": K,
         "n_cases": len(cases),
@@ -139,7 +156,7 @@ def main() -> int:
         "score_dist": dist,
         "dedup": dedup_result,
     }
-    path = C.EVAL_DIR / "vectorization_experiments.json"
+    path = C.REPORT_DIR / "vectorization_experiments.json"
     path.write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
 
     # ---- 报告 ----
@@ -156,9 +173,17 @@ def main() -> int:
         "|---|---|---|---|---|",
     ]
     for label, r in prefix_results.items():
-        L.append(f"| {label} | **{r['recall']:.4f}** | {r['strict']:.4f} | {r['mrr']:.4f} | {r['latency_p50']:.2f} ms |")
+        L.append(
+            f"| {label} | **{r['recall']:.4f}** | {r['strict']:.4f} | {r['mrr']:.4f} "
+            f"| {r['latency_p50']:.2f} ms |"
+        )
 
-    L += ["", "### 分问题类型", "", "| 方案 | " + " | ".join(next(iter(prefix_results.values()))["by_type"].keys()) + " |"]
+    L += [
+        "",
+        "### 分问题类型",
+        "",
+        "| 方案 | " + " | ".join(next(iter(prefix_results.values()))["by_type"].keys()) + " |",
+    ]
     L.append("|---" * (len(next(iter(prefix_results.values()))["by_type"])) + "|---|")
     for label, r in prefix_results.items():
         cells = " | ".join(f"{t['recall']:.3f}" for t in r["by_type"].values())
@@ -178,14 +203,17 @@ def main() -> int:
         "",
         "| 方案 | recall@5 | strict@5 | MRR |",
         "|---|---|---|---|",
-        f"| 不去重（基线） | {prefix_results['A 裸查询']['recall']:.4f} | {prefix_results['A 裸查询']['strict']:.4f} | {prefix_results['A 裸查询']['mrr']:.4f} |",
-        f"| 同 dup_group 去重 | **{dedup_result['recall']:.4f}** | {dedup_result['strict']:.4f} | {dedup_result['mrr']:.4f} |",
+        f"| 不去重（基线） | {prefix_results['A 裸查询']['recall']:.4f} "
+        f"| {prefix_results['A 裸查询']['strict']:.4f} "
+        f"| {prefix_results['A 裸查询']['mrr']:.4f} |",
+        f"| 同 dup_group 去重 | **{dedup_result['recall']:.4f}** | {dedup_result['strict']:.4f} "
+        f"| {dedup_result['mrr']:.4f} |",
         "",
     ]
-    (C.EVAL_DIR / "vectorization_experiments.md").write_text("\n".join(L), encoding="utf-8")
+    (C.REPORT_DIR / "vectorization_experiments.md").write_text("\n".join(L), encoding="utf-8")
 
     print()
-    print(f"报告 → {C.EVAL_DIR / 'vectorization_experiments.md'}")
+    print(f"报告 → {C.REPORT_DIR / 'vectorization_experiments.md'}")
     print(f"数据 → {path}")
     return 0
 

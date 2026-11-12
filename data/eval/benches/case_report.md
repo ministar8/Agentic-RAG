@@ -1,7 +1,7 @@
 # 评测集转换报告
 
 - 来源：`bank-rag-benchmark-test-cases.xlsx`（L1，不进仓库）
-- 产出：`data\eval\bench_450.jsonl`（进仓库，评测唯一真源）
+- 产出：`data\eval\benches\bench_450.jsonl`（进仓库，评测唯一真源）
 - 案例数：**450**
 
 ## 断言（6/6 通过）

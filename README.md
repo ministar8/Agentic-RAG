@@ -24,7 +24,7 @@
 | 会话记忆 | `src/memory/sessions.py`：checkpoint 读投影 + 3 轮滑窗（`long_term/` 留空占位） | ✅ 短期完成 |
 | 评测数据 | `benches/bench_450.jsonl`（450）+ `benches/bench_hard.jsonl`（100，规则扰动） | ✅ 已生成，可复现 |
 | 服务 / 前端 | `src/service/`（app / routes / health）+ `static/`：5 个路由、SSE、会话侧栏、模型选择 | ✅ 完成（stub 下验通） |
-| 单元测试 | `tests/` 12 文件 | ✅ **173 项全过**（约 1 秒，不联网） |
+| 单元测试 | `tests/` 13 文件 | ✅ **181 项全过**（约 1 秒，不联网） |
 | 生成（真模型） | `LLM_PROVIDER=openai` 或渠道白名单 + `.env.local` 填 key | ⛔ 未接入 |
 | 生成侧评测 | 答案质量 / 引用合法率 / 改写挽回率 | ⛔ 缺失（`evals/graph_eval.py` 被引用但不存在） |
 
@@ -82,7 +82,7 @@ Agentic-RAG/
 ├── data/eval/               benches/（题库）+ reports/（实验报告）
 ├── scripts/                 check_deps.py（架构闸门）+ 2 个数据运维脚本
 ├── static/                  index.html · app.js · style.css（纯 HTML 前端）
-└── tests/                   12 个 unittest 文件，173 项
+└── tests/                   13 个 unittest 文件，181 项
 ```
 
 **依赖方向**（由 `scripts/check_deps.py` 静态检查，41 文件）：
@@ -177,7 +177,19 @@ evals/ ──→ infra + retrieval + ingestion（开发期，单向）
 > **M6** `embeddings` 重试不分类：HTTP 400 也重试 3 次（与 `llm.py` 的「4xx 不重试」相反），
 > 读阶段超时抛裸 `TimeoutError` 绕过错误契约，非 JSON/行长不齐抛裸 `JSONDecodeError`/`ValueError`。
 > 现沿用 `llm.py` 的 `_Transient` 惯例：429/5xx/网络与读超时可重试，4xx 与结构异常立即失败，
-> 对外一律 `EmbeddingError`。两项各补测试并验证区分度，新增 20 项，全套 **173 测试**。
+> 对外一律 `EmbeddingError`。两项各补测试并验证区分度，新增 20 项。
+>
+> ✅ **链路一致性整理（答辩前审查）**：修正「六步」名实不符（原列的「增强」是 tier5
+> 死路径、实际执行的「降权」反而不在六步内）、`rag_search` 声称「由图的配置固定」
+> 但无该配置路径、`decision` 的死值 `end`、`meta.retrieval_tier` 声明未写、
+> 10 处指向不可信 `docs/` 的设计真源引用，以及若干陈旧文字与两处冗余代码。
+>
+> ✅ **溯源与过滤可见性已补齐**：evidence 现在恒定带 `chunk_id` 与 `page_start`
+> （原先只有评测模式才有 chunk_id，产品路径的引用无法定位到块），
+> 出口新增 `query`（含 `clues` / `filters_applied`），`meta.retrieval_tier` 已接线。
+> **可溯源由此从文档级升到段落级，条件化版本过滤在产品面可直接观察**：
+> 现行类查询显示「仅 现行有效」，历史类显示「未施加（问历史时点）」。
+> 新增 8 项测试，全套 **181 测试**。⚠️ 前端渲染未实测（浏览器工具不可用）。
 >
 > 🔬 **C2 已评估，刻意保留原实现**（不是待修 bug）：`mark_duplicates` 的 gram 频次上限
 > 确实让 86 对真实 ≥90% 相似块未被判为近重复，但**删掉上限会让召回变差**——
@@ -253,7 +265,7 @@ python -m src.service.app --host 127.0.0.1 --port 8000
 # 浏览器打开 http://127.0.0.1:8000
 
 # 测试与静态检查（不联网、不需外部服务）
-python -m unittest discover -s tests          # 173 项，约 1 秒
+python -m unittest discover -s tests          # 181 项，约 1 秒
 ruff check . && ruff format --check .         # 存量已清零
 python scripts/check_deps.py                  # 架构边界，exit 0 通过
 mypy src                                      # 存量 115 项未清，不在提交闸门内

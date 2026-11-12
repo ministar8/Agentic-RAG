@@ -250,13 +250,17 @@ _ORIG_RE = re.compile(r"原始问题：(.+)")
 
 
 class StubChat(BaseChatModel):
-    """确定性假模型：按提示词里的任务标记返回固定文本，并记录每次调用。
+    """确定性假模型：按提示词里的任务标记返回固定文本。
 
     只用于验证状态流转与 trace，**不验证改写与答案质量**——那是真模型的事。
+
+    **刻意无状态**：`get_chat_model` 带 `@cache`，同一实例会被所有请求与线程
+    复用，任何累积型字段都会无界增长（曾有个只写不读的 calls 列表，每次
+    invoke +1，stub 又是默认 provider，长跑服务必然泄漏）。调用序列的断言
+    请改用图产出的 trace，那里本来就按轮记录了每个节点。
     """
 
     model: str = "stub"
-    calls: list[str] = Field(default_factory=list)
 
     @property
     def _llm_type(self) -> str:
@@ -270,7 +274,6 @@ class StubChat(BaseChatModel):
         **kwargs: object,
     ) -> ChatResult:
         text = "\n".join(str(m.content) for m in messages)
-        self.calls.append("rewrite" if "任务：改写查询" in text else "answer")
         content = self._rewrite(text) if "任务：改写查询" in text else self._answer(text)
         return ChatResult(generations=[ChatGeneration(message=AIMessage(content=content))])
 
@@ -283,7 +286,6 @@ class StubChat(BaseChatModel):
     ) -> Iterator[ChatGenerationChunk]:
         """假模型也支持流式：按标点切几段吐出去，让 SSE 链路能端到端验证。"""
         text = "\n".join(str(m.content) for m in messages)
-        self.calls.append("rewrite" if "任务：改写查询" in text else "answer")
         content = self._rewrite(text) if "任务：改写查询" in text else self._answer(text)
         for piece in re.split(r"(?<=[，。])", content):
             if not piece:

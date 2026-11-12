@@ -16,7 +16,7 @@
 | 架构 / 依赖自检 | `python scripts/check_deps.py`（exit 0 通过） |
 | lint / 格式化 | `ruff check .` / `ruff format .` |
 | 类型 | `mypy src`（从仓库根跑） |
-| 测试（147 项，约 1 秒） | `python -m unittest discover -s tests` |
+| 测试（153 项，约 1 秒） | `python -m unittest discover -s tests` |
 | 启动自检 | `python -m src.service.health`（`--probe-llm` 才发真实请求，可能计费） |
 | 检索链验证 | `python -m src.retrieval.pipeline "<query>" --tier 4 --measure` |
 | 编排验证（stub） | `python -m src.workflow.graph "<query>" --stream`；`--graph` 只看 Mermaid 拓扑 |
@@ -33,7 +33,9 @@
 - `status` 只由 `generate` 在终态写一次；过程状态用 `pack` / `verdict` / `decision` 表达。
 - 派生值不进 state：`sources` / `evidence` 都是 `pack` 的投影，由 `response.to_response()` 出口现取。
 - 评测与 CLI **不挂 checkpointer**（state 会按 thread_id 累积，指标失真）；只有服务层注入。
-- 同一 `thread_id` 必须串行：`routes._lock_for()` 用**非阻塞** acquire，抢不到回 `ThreadBusy`。改成阻塞排队会死锁（等锁请求占满线程池，持锁请求的下一帧排不上队）。
+- 同一 `thread_id` 必须串行：`routes._lock_for()` 用**非阻塞** acquire，抢不到回 `ThreadBusy`。改成阻塞排队会死锁（等锁请求占满线程池，持锁请求的下一帧排不上队）。锁必须持有到 **worker 线程结束**，不能交给异步生成器的 finally——客户端断连会提前关闭生成器，而图仍在写 checkpoint。
+- `get_chat_model` 带 `@cache`，实例跨请求跨线程复用：**模型类必须无状态**，任何累积型字段都会无界增长（stub 是默认 provider，泄漏必然发生）。调用序列的断言看图的 trace，不要在模型里记日志。
+- 提示词契约校验 `prompts.validate()` 已接进 `service/app.py` 的 lifespan（在网络自检之前）。改提示词后启动即校验，不要把它退回「只有测试调」。
 
 ## 可机械检查的禁令
 括号内为执行者；提交前 `check_deps.py` 必须 exit 0。
@@ -77,7 +79,7 @@ def retrieve(query: str, *, top_k: int = 5, exact: bool = True) -> dict:
 
 ## 测试与架构检查
 - 测试用 unittest（`unittest.TestCase`）：`python -m unittest discover -s tests`。
-- 现有 11 个文件 / **147 项**：`test_llm`（渠道白名单、脱敏、重试分类、流式）、`test_prompts`（占位符契约、INCLUDE 展开、prompt_sha）、`test_state`（history reducer）、`test_generate`（三出口写 history）、`test_sessions`（checkpoint 读投影）、`test_checkpointer`（memory/sqlite）、`test_service`（SSE 帧与头、同 thread 并发、**断连持锁**、边界 400）、`test_normalize`（受保护词、空查询护栏、事件动词一致性）、`test_vectorstore`（同分并列按 chunk_id 打破）、`test_indexer`（**断言失败不盖新鲜指纹**、残缺集合检出）、`test_chunking`（**页标记剔除后的绝对行号**）。后四者均用假客户端/临时目录/合成 md，离线可跑。
+- 现有 11 个文件 / **153 项**：`test_llm`（渠道白名单、脱敏、重试分类、流式、**stub 无状态**）、`test_prompts`（占位符契约、INCLUDE 展开、prompt_sha）、`test_state`（history reducer）、`test_generate`（三出口写 history）、`test_sessions`（checkpoint 读投影）、`test_checkpointer`（memory/sqlite）、`test_service`（SSE 帧与头、同 thread 并发、**断连持锁**、**提示词闸门接入 lifespan**、边界 400）、`test_normalize`（受保护词、空查询护栏、事件动词一致性）、`test_vectorstore`（同分并列按 chunk_id 打破）、`test_indexer`（**断言失败不盖新鲜指纹**、残缺集合检出）、`test_chunking`（**页标记剔除后的绝对行号**）。后四者均用假客户端/临时目录/合成 md，离线可跑。
 - **改并发或资源释放路径时，必须先证明新测试在旧代码下会失败**（临时改回旧行为跑一次再还原）。C3、H3、H4 都这样验过：原有测试全绿却照不出缺陷，因为它们没覆盖断连/失败构建/页标记剔除路径。
 - 全部用 stub 与假检索，不联网、不产生 API 费用；新增测试不要依赖 Qdrant/TEI 起没起。
 - 不引 pytest / pytest-archon：pytest-archon 靠 pytest fixture 定义架构规则，`unittest.TestCase` 用不了 fixture。

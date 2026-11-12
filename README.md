@@ -24,7 +24,7 @@
 | 会话记忆 | `src/memory/sessions.py`：checkpoint 读投影 + 3 轮滑窗（`long_term/` 留空占位） | ✅ 短期完成 |
 | 评测数据 | `benches/bench_450.jsonl`（450）+ `benches/bench_hard.jsonl`（100，规则扰动） | ✅ 已生成，可复现 |
 | 服务 / 前端 | `src/service/`（app / routes / health）+ `static/`：5 个路由、SSE、会话侧栏、模型选择 | ✅ 完成（stub 下验通） |
-| 单元测试 | `tests/` 11 文件 | ✅ **147 项全过**（约 1 秒，不联网） |
+| 单元测试 | `tests/` 11 文件 | ✅ **153 项全过**（约 1 秒，不联网） |
 | 生成（真模型） | `LLM_PROVIDER=openai` 或渠道白名单 + `.env.local` 填 key | ⛔ 未接入 |
 | 生成侧评测 | 答案质量 / 引用合法率 / 改写挽回率 | ⛔ 缺失（`evals/graph_eval.py` 被引用但不存在） |
 
@@ -82,7 +82,7 @@ Agentic-RAG/
 ├── data/eval/               benches/（题库）+ reports/（实验报告）
 ├── scripts/                 check_deps.py（架构闸门）+ 2 个数据运维脚本
 ├── static/                  index.html · app.js · style.css（纯 HTML 前端）
-└── tests/                   11 个 unittest 文件，147 项
+└── tests/                   11 个 unittest 文件，153 项
 ```
 
 **依赖方向**（由 `scripts/check_deps.py` 静态检查，41 文件）：
@@ -151,7 +151,7 @@ evals/ ──→ infra + retrieval + ingestion（开发期，单向）
 > ✅ **H4 已修 + 索引已重建**（2026-11-12）：`read_md` 改为逐行记录绝对行号（与 `body`/`pages` 平行的数组），
 > `make_chunks` 用 `line_nums[s]` / `line_nums[e-1]`，不再用「首行行号 + 下标」推算——页标记行被剔除后该推算会错位。
 > 重跑切分 12/12 断言全过，**491 块数与块文本 0 变化**，只有 `line_start`(391 块) 与 `line_end`(491 块) 修正；
-> 重建索引 13/13 断言全过（491 点 / 1024 维 / HNSW 491/491）。新增 4 项测试并验证区分度，全套 **147 测试**。
+> 重建索引 13/13 断言全过（491 点 / 1024 维 / HNSW 491/491）。该批新增 4 项测试并验证区分度。
 >
 > **重建后基线：recall@5 = 0.8335**（档1–4：0.7653 / 0.7911 / 0.8003 / 0.8197）。
 > 行号不在 `PAYLOAD_FIELDS` 里，已逐字段核对**全部 13 个 payload 字段与重建前逐字相同**，
@@ -161,6 +161,14 @@ evals/ ──→ infra + retrieval + ingestion（开发期，单向）
 > （分组用了 `parent[i]` 而非 `find(i)`，路径压缩后非根节点被错分）。用生产函数复核：
 > `dup_group` 非空性、`is_template`、同组关系全部 0 不一致，分组数 78 双方相同——**产物本来就同源，无漂移**。
 > C2 扫描结论不受影响（只依赖 `dup_group` 非空性，且报告由生产函数独立复现）。
+>
+> ✅ **M1 / M2 已修**（评审 Medium 级）：
+> **M1** `StubChat.calls` 是只写不读的累积列表，而 `get_chat_model` 带 `@cache`、
+> 实例跨请求跨线程复用，stub 又是默认 provider → 长跑服务必然内存泄漏。
+> 该字段全仓库无消费方，直接删除，StubChat 变为无状态（同时消除共享可变状态）。
+> **M2** `prompts.validate()` 的 docstring 声称「service lifespan 调用」，实际只有测试调，
+> 启动期提示词契约闸门形同不存在。已接进 lifespan，放在网络自检之前（本地校验先失败）。
+> 两项各补测试并验证区分度，全套 **153 测试**。
 >
 > 🔬 **C2 已评估，刻意保留原实现**（不是待修 bug）：`mark_duplicates` 的 gram 频次上限
 > 确实让 86 对真实 ≥90% 相似块未被判为近重复，但**删掉上限会让召回变差**——
@@ -236,7 +244,7 @@ python -m src.service.app --host 127.0.0.1 --port 8000
 # 浏览器打开 http://127.0.0.1:8000
 
 # 测试与静态检查（不联网、不需外部服务）
-python -m unittest discover -s tests          # 147 项，约 1 秒
+python -m unittest discover -s tests          # 153 项，约 1 秒
 ruff check . && ruff format --check .         # 存量已清零
 python scripts/check_deps.py                  # 架构边界，exit 0 通过
 mypy src                                      # 存量 115 项未清，不在提交闸门内

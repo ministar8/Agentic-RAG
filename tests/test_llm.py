@@ -676,5 +676,40 @@ class WorkflowModelTests(_ModelTestCase):
         self.assertEqual(self.factory_calls, [(("xiaomi", "mimo-test"), {})])
 
 
+class StubStatelessTests(unittest.TestCase):
+    """M1 回归：stub 被 @cache 复用，任何累积型字段都会无界增长。"""
+
+    def test_cached_instance_does_not_accumulate_state(self):
+        m = llm.get_chat_model("stub")
+        self.assertIs(m, llm.get_chat_model("stub"), "应命中缓存复用同一实例")
+        before = m.model_dump()
+        for _ in range(40):
+            m.invoke("任务：改写查询\n原始问题：基本户怎么办")
+            list(m.stream("企业开立基本存款账户需要什么材料"))
+        self.assertEqual(m.model_dump(), before, "复用实例的状态随调用增长（内存泄漏）")
+
+    def test_no_write_only_call_log(self):
+        # 曾有个只写不读的 calls 列表，每次 invoke +1；调用序列应看图的 trace
+        self.assertFalse(hasattr(llm.StubChat(), "calls"))
+
+    def test_concurrent_invocations_do_not_cross_talk(self):
+        m = llm.get_chat_model("stub")
+        rewrite = "任务：改写查询\n原始问题：基本户怎么办"
+        answer = "企业开立基本存款账户需要什么材料"
+        with ThreadPoolExecutor(max_workers=8) as ex:
+            outs = list(ex.map(lambda q: m.invoke(q).content, [rewrite, answer] * 20))
+        for q, out in zip([rewrite, answer] * 20, outs):
+            expected = m.invoke(q).content
+            self.assertEqual(out, expected)
+
+    def test_stub_still_distinguishes_rewrite_from_answer(self):
+        m = llm.StubChat()
+        r = m.invoke("任务：改写查询\n原始问题：基本户怎么办").content
+        a = m.invoke("企业开立基本存款账户需要什么材料").content
+        self.assertIn("基本户怎么办", r)
+        self.assertNotEqual(r, a)
+        self.assertIn("[1]", a)
+
+
 if __name__ == "__main__":
     unittest.main()

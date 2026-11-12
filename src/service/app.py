@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from src.infra import settings as C
 from src.infra.checkpointer import build_checkpointer
 from src.infra.logging import setup_logging
+from src.prompts import validate as validate_prompts
 from src.service.health import preflight
 from src.service.routes import register
 from src.workflow.graph import build_graph
@@ -22,8 +23,11 @@ from src.workflow.graph import build_graph
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """启动：日志 → 严格自检 → 建图挂 checkpointer；关闭时释放 SQLite 连接。"""
+    """启动：日志 → 提示词契约 → 严格自检 → 建图挂 checkpointer；关闭时释放 SQLite 连接。"""
     setup_logging()  # 内部 force=True，替换 uvicorn 已装的 handler
+    # 提示词契约是本地校验，放在网络自检之前：占位符/片段错了就没必要等 Qdrant 超时。
+    # 不接这一步的话，改坏提示词要等到第一个用户请求才炸。
+    validate_prompts()
     preflight(strict=True)  # 阻断级失败不起服务
     cp = build_checkpointer()
     app.state.checkpointer = cp

@@ -228,6 +228,21 @@ class ServiceTests(unittest.TestCase):
         r = self.client.post("/api/chat", json=req(thread_id=tid, question="重试"))
         self.assertEqual(parse_sse(r.text)[-1]["event"], "done")
 
+    def test_lifespan_validates_prompts(self):
+        """M2 回归：提示词契约闸门必须真的接进 lifespan，不能只在测试里调。"""
+        with patch("src.service.app.validate_prompts") as v:
+            with TestClient(create_app()):
+                pass
+        v.assert_called_once()
+
+    def test_lifespan_blocks_on_broken_prompt(self):
+        with patch(
+            "src.service.app.validate_prompts", side_effect=ValueError("占位符与契约不一致")
+        ):
+            with self.assertRaises(ValueError):
+                with TestClient(create_app()):
+                    pass
+
     def test_models_no_secrets(self):
         r = self.client.get("/api/models")
         self.assertEqual(r.status_code, 200)

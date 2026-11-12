@@ -287,15 +287,17 @@ def _strip_edge_fillers(text: str) -> str:
     另外必须**先剥最长前缀、再剥最长后缀**，不能逐词同时试两侧：
     「请问一下」会被「问一下」从尾部命中而剥成「请」。
 
+    受保护判定必须**每轮基于当前文本重算**：剥掉「请问」后，
+    「请问介绍信怎么开立」已变成受保护词开头，沿用剥离前的判定会继续
+    剥成「信怎么开立」（同理「麻烦解释一下解释权」→「权」）。
+
     中间残留的填充词对检索几乎无害（BM25 侧另有停用词表），安全优先。
     """
-    strip_head = not any(text.startswith(p) for p in _PROTECTED)
-    strip_tail = not any(text.endswith(p) for p in _PROTECTED)
     fillers = sorted(_FILLERS, key=len, reverse=True)
     changed = True
     while changed and text:
         changed = False
-        if strip_head:
+        if not any(text.startswith(p) for p in _PROTECTED):
             for f in fillers:
                 if text.startswith(f) and text[len(f) :].strip():
                     text = text[len(f) :].lstrip()
@@ -303,7 +305,7 @@ def _strip_edge_fillers(text: str) -> str:
                     break
         if changed:
             continue
-        if strip_tail:
+        if not any(text.endswith(p) for p in _PROTECTED):
             for f in fillers:
                 if text.endswith(f) and text[: -len(f)].strip():
                     text = text[: -len(f)].rstrip()

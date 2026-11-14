@@ -120,6 +120,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--bench", choices=["hard", "450"], default="hard")
     ap.add_argument("--offset", type=int, default=0)
     ap.add_argument(
+        "--group-docs",
+        type=int,
+        default=None,
+        help="文档分组数；默认跟随产品，传 0 复现旧口径。两种口径指标不可直接比较。",
+    )
+    ap.add_argument(
         "--per-type",
         type=int,
         default=0,
@@ -165,7 +171,7 @@ def main(argv: list[str] | None = None) -> int:
     rows = []
     t0 = time.perf_counter()
     for i, case in enumerate(cases, 1):
-        pack = retrieve(case["question"], top_k=EVAL_K)
+        pack = retrieve(case["question"], top_k=EVAL_K, group_docs=args.group_docs)
         ev = pack["evidence"]
         # 用与生产 generate 节点完全一致的渲染与提示词
         msgs = template.format_messages(

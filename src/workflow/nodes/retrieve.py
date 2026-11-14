@@ -20,14 +20,24 @@ from src.workflow.state import GraphState
 
 
 def retrieve(state: GraphState) -> dict:
-    """显式调用 rag_search 取证据包；检索次数只在这里自增，故障不重试。"""
+    """显式调用 rag_search 取证据包；检索次数只在这里自增，故障不重试。
+
+    `group_docs` 由 assess 在扩覆盖时抬升（`decision="expand"`），本节点只透传：
+    None 表示跟随产品默认，其余值原样交给 `rag_search`。这一条让「判据发现证据
+    不足 → 同一份候选多取几份文档」成为一次真实检索，仍满足
+    「一次工具调用 = 一次 attempt」的计数契约。
+    """
     t0 = time.perf_counter()
     q = state.get("query", "")
     attempts = int(state.get("attempts") or 0) + 1
     turn = int(state.get("turn") or 0)
+    group_docs = state.get("group_docs")
+    args: dict = {"query": q}
+    if group_docs is not None:
+        args["group_docs"] = int(group_docs)
 
     try:
-        pack = rag_search.invoke({"query": q})
+        pack = rag_search.invoke(args)
     except Exception as e:  # noqa: BLE001 - 检索层异常统一收口成状态，供上层路由
         return {
             "attempts": attempts,
@@ -49,6 +59,7 @@ def retrieve(state: GraphState) -> dict:
                     f"检索失败：{type(e).__name__}（不重试、不生成）",
                     t0,
                     query=q,
+                    group_docs=group_docs,
                     error=str(e)[:300],
                 )
             ],
@@ -67,6 +78,7 @@ def retrieve(state: GraphState) -> dict:
                 f"第 {attempts} 次检索：{len(evidence)} 块 / {len(sources)} 份文档",
                 t0,
                 query=q,
+                group_docs=group_docs,
                 query_status=pack.get("query_status"),
                 top_score=(pack.get("stats") or {}).get("top_score"),
             )

@@ -1,0 +1,3866 @@
+{
+  "overall": {
+    "n": 100,
+    "n_solo": 75,
+    "n_merge": 25,
+    "base_any@1": 0.78,
+    "alt_any@1": 0.69,
+    "delta_any@1": -9.000000000000007,
+    "base_any@2": 0.91,
+    "alt_any@2": 0.86,
+    "delta_any@2": -5.000000000000004,
+    "base_any@3": 0.96,
+    "alt_any@3": 0.92,
+    "delta_any@3": -3.9999999999999925,
+    "base_any@4": 0.98,
+    "alt_any@4": 0.98,
+    "delta_any@4": 0.0,
+    "solo_base_any@1": 0.7733333333333333,
+    "solo_alt_any@1": 0.7066666666666667,
+    "solo_base_any@2": 0.8933333333333333,
+    "solo_alt_any@2": 0.84,
+    "solo_base_any@3": 0.9466666666666667,
+    "solo_alt_any@3": 0.92,
+    "solo_base_any@4": 0.9733333333333334,
+    "solo_alt_any@4": 0.9733333333333334,
+    "merge_base_any@1": 0.8,
+    "merge_alt_any@1": 0.64,
+    "merge_base_any@2": 0.96,
+    "merge_alt_any@2": 0.92,
+    "merge_base_any@3": 1.0,
+    "merge_alt_any@3": 0.92,
+    "merge_base_any@4": 1.0,
+    "merge_alt_any@4": 1.0,
+    "rescue@1": 0,
+    "break@1": 9,
+    "rescue@2": 2,
+    "break@2": 7,
+    "rescue@3": 1,
+    "break@3": 5,
+    "rescue@4": 1,
+    "break@4": 1,
+    "fails@2": 9,
+    "expand4_saved": 7,
+    "expand4_pp": 7.000000000000001,
+    "solo_fails@2": 8,
+    "solo_expand4_saved": 6,
+    "solo_expand4_pp": 8.0
+  },
+  "by_perturbation": [
+    {
+      "perturbation": "口语化",
+      "n": 25,
+      "base_any@2": 0.96,
+      "alt_any@2": 0.88,
+      "base_cov@2": 0.6133333333333333,
+      "alt_cov@2": 0.5933333333333333
+    },
+    {
+      "perturbation": "同音错别字",
+      "n": 25,
+      "base_any@2": 0.92,
+      "alt_any@2": 0.92,
+      "base_cov@2": 0.6533333333333333,
+      "alt_cov@2": 0.64
+    },
+    {
+      "perturbation": "省略限定",
+      "n": 25,
+      "base_any@2": 0.8,
+      "alt_any@2": 0.72,
+      "base_cov@2": 0.4833333333333333,
+      "alt_cov@2": 0.4333333333333333
+    },
+    {
+      "perturbation": "跨文档合并",
+      "n": 25,
+      "base_any@2": 0.96,
+      "alt_any@2": 0.92,
+      "base_cov@2": 0.3506666666666667,
+      "alt_cov@2": 0.33333333333333326
+    }
+  ],
+  "rows": [
+    {
+      "case_id": "HC001",
+      "perturbation": "口语化",
+      "layer": "单母题",
+      "expected": [
+        "A15"
+      ],
+      "base_order": [
+        "A15",
+        "A30",
+        "A14"
+      ],
+      "alt_order": [
+        "A15",
+        "A30",
+        "A14"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 1.0,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 1.0,
+      "base_any@2": 1.0,
+      "base_cov@2": 1.0,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 1.0,
+      "base_any@3": 1.0,
+      "base_cov@3": 1.0,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 1.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HC002",
+      "perturbation": "口语化",
+      "layer": "单母题",
+      "expected": [
+        "A07"
+      ],
+      "base_order": [
+        "A07",
+        "A25",
+        "A19"
+      ],
+      "alt_order": [
+        "A07",
+        "A19",
+        "A25"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 1.0,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 1.0,
+      "base_any@2": 1.0,
+      "base_cov@2": 1.0,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 1.0,
+      "base_any@3": 1.0,
+      "base_cov@3": 1.0,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 1.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HC003",
+      "perturbation": "口语化",
+      "layer": "单母题",
+      "expected": [
+        "A01"
+      ],
+      "base_order": [
+        "A01",
+        "A07",
+        "A03",
+        "A02",
+        "A19"
+      ],
+      "alt_order": [
+        "A03",
+        "A04",
+        "A01",
+        "A02",
+        "A32"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 1.0,
+      "alt_any@1": 0.0,
+      "alt_cov@1": 0.0,
+      "base_any@2": 1.0,
+      "base_cov@2": 1.0,
+      "alt_any@2": 0.0,
+      "alt_cov@2": 0.0,
+      "base_any@3": 1.0,
+      "base_cov@3": 1.0,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 1.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HC004",
+      "perturbation": "口语化",
+      "layer": "单母题",
+      "expected": [
+        "A11"
+      ],
+      "base_order": [
+        "A11",
+        "A10",
+        "A29",
+        "A23"
+      ],
+      "alt_order": [
+        "A11",
+        "A10",
+        "A29",
+        "A23"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 1.0,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 1.0,
+      "base_any@2": 1.0,
+      "base_cov@2": 1.0,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 1.0,
+      "base_any@3": 1.0,
+      "base_cov@3": 1.0,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 1.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HC005",
+      "perturbation": "口语化",
+      "layer": "单母题",
+      "expected": [
+        "A15"
+      ],
+      "base_order": [
+        "A15",
+        "A16",
+        "A23",
+        "A29",
+        "A14"
+      ],
+      "alt_order": [
+        "A15",
+        "A16",
+        "A23",
+        "A29",
+        "A14"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 1.0,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 1.0,
+      "base_any@2": 1.0,
+      "base_cov@2": 1.0,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 1.0,
+      "base_any@3": 1.0,
+      "base_cov@3": 1.0,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 1.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HC006",
+      "perturbation": "口语化",
+      "layer": "单母题",
+      "expected": [
+        "A02",
+        "A03",
+        "A04"
+      ],
+      "base_order": [
+        "A22",
+        "A04",
+        "A02",
+        "A28",
+        "A25"
+      ],
+      "alt_order": [
+        "A22",
+        "A24",
+        "A04",
+        "A02",
+        "A03"
+      ],
+      "base_any@1": 0.0,
+      "base_cov@1": 0.0,
+      "alt_any@1": 0.0,
+      "alt_cov@1": 0.0,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.3333333333333333,
+      "alt_any@2": 0.0,
+      "alt_cov@2": 0.0,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.6666666666666666,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.3333333333333333,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.6666666666666666,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.6666666666666666
+    },
+    {
+      "case_id": "HC007",
+      "perturbation": "口语化",
+      "layer": "单母题",
+      "expected": [
+        "A85",
+        "A86"
+      ],
+      "base_order": [
+        "A86",
+        "A88",
+        "A85",
+        "A31"
+      ],
+      "alt_order": [
+        "A86",
+        "A88",
+        "A85",
+        "A31"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.5,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.5,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.5,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.5,
+      "base_any@3": 1.0,
+      "base_cov@3": 1.0,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 1.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HC008",
+      "perturbation": "口语化",
+      "layer": "单母题",
+      "expected": [
+        "A09",
+        "A14"
+      ],
+      "base_order": [
+        "A30",
+        "A14",
+        "A16",
+        "A29"
+      ],
+      "alt_order": [
+        "A30",
+        "A14",
+        "A29",
+        "A16"
+      ],
+      "base_any@1": 0.0,
+      "base_cov@1": 0.0,
+      "alt_any@1": 0.0,
+      "alt_cov@1": 0.0,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.5,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.5,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.5,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.5,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.5,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.5
+    },
+    {
+      "case_id": "HC009",
+      "perturbation": "口语化",
+      "layer": "单母题",
+      "expected": [
+        "A49",
+        "A50"
+      ],
+      "base_order": [
+        "A49",
+        "A52",
+        "A50"
+      ],
+      "alt_order": [
+        "A52",
+        "A49",
+        "A50"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.5,
+      "alt_any@1": 0.0,
+      "alt_cov@1": 0.0,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.5,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.5,
+      "base_any@3": 1.0,
+      "base_cov@3": 1.0,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 1.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HC010",
+      "perturbation": "口语化",
+      "layer": "单母题",
+      "expected": [
+        "A01",
+        "A16"
+      ],
+      "base_order": [
+        "A16",
+        "A01",
+        "A03",
+        "A04"
+      ],
+      "alt_order": [
+        "A16",
+        "A01",
+        "A03",
+        "A04"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.5,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.5,
+      "base_any@2": 1.0,
+      "base_cov@2": 1.0,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 1.0,
+      "base_any@3": 1.0,
+      "base_cov@3": 1.0,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 1.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HC011",
+      "perturbation": "口语化",
+      "layer": "单母题",
+      "expected": [
+        "A10",
+        "A21",
+        "A23",
+        "A29"
+      ],
+      "base_order": [
+        "A23",
+        "A29",
+        "A10",
+        "A11"
+      ],
+      "alt_order": [
+        "A23",
+        "A29",
+        "A10",
+        "A11"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.25,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.25,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.5,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.5,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.75,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.75,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.75,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.75
+    },
+    {
+      "case_id": "HC012",
+      "perturbation": "口语化",
+      "layer": "单母题",
+      "expected": [
+        "A02",
+        "A24"
+      ],
+      "base_order": [
+        "A24",
+        "A22",
+        "A28",
+        "A02"
+      ],
+      "alt_order": [
+        "A24",
+        "A22",
+        "A02",
+        "A28"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.5,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.5,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.5,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.5,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.5,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 1.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HC013",
+      "perturbation": "口语化",
+      "layer": "单母题",
+      "expected": [
+        "A77",
+        "A80",
+        "A21"
+      ],
+      "base_order": [
+        "A80",
+        "A79",
+        "A77"
+      ],
+      "alt_order": [
+        "A80",
+        "A79",
+        "A77"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.3333333333333333,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.3333333333333333,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.3333333333333333,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.3333333333333333,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.6666666666666666,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.6666666666666666,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.6666666666666666,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.6666666666666666
+    },
+    {
+      "case_id": "HC014",
+      "perturbation": "口语化",
+      "layer": "单母题",
+      "expected": [
+        "A41",
+        "A44",
+        "A21"
+      ],
+      "base_order": [
+        "A44",
+        "A41",
+        "A42"
+      ],
+      "alt_order": [
+        "A44",
+        "A41",
+        "A64",
+        "A40"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.3333333333333333,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.3333333333333333,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.6666666666666666,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.6666666666666666,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.6666666666666666,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.6666666666666666,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.6666666666666666,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.6666666666666666
+    },
+    {
+      "case_id": "HC015",
+      "perturbation": "口语化",
+      "layer": "单母题",
+      "expected": [
+        "A21",
+        "A28",
+        "A02"
+      ],
+      "base_order": [
+        "A28",
+        "A05",
+        "A02",
+        "A06"
+      ],
+      "alt_order": [
+        "A28",
+        "A05",
+        "A02",
+        "A06"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.3333333333333333,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.3333333333333333,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.3333333333333333,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.3333333333333333,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.6666666666666666,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.6666666666666666,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.6666666666666666,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.6666666666666666
+    },
+    {
+      "case_id": "HC016",
+      "perturbation": "口语化",
+      "layer": "单母题",
+      "expected": [
+        "A18",
+        "A26",
+        "A27"
+      ],
+      "base_order": [
+        "A26",
+        "A25",
+        "A18"
+      ],
+      "alt_order": [
+        "A26",
+        "A25",
+        "A18"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.3333333333333333,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.3333333333333333,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.3333333333333333,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.3333333333333333,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.6666666666666666,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.6666666666666666,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.6666666666666666,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.6666666666666666
+    },
+    {
+      "case_id": "HC017",
+      "perturbation": "口语化",
+      "layer": "单母题",
+      "expected": [
+        "A93",
+        "A96"
+      ],
+      "base_order": [
+        "A96",
+        "A94",
+        "A93"
+      ],
+      "alt_order": [
+        "A94",
+        "A96",
+        "A93"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.5,
+      "alt_any@1": 0.0,
+      "alt_cov@1": 0.0,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.5,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.5,
+      "base_any@3": 1.0,
+      "base_cov@3": 1.0,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 1.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HC018",
+      "perturbation": "口语化",
+      "layer": "单母题",
+      "expected": [
+        "A02",
+        "A22",
+        "A24",
+        "A27"
+      ],
+      "base_order": [
+        "A24",
+        "A22",
+        "A02"
+      ],
+      "alt_order": [
+        "A24",
+        "A22",
+        "A02"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.25,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.25,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.5,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.5,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.75,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.75,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.75,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.75
+    },
+    {
+      "case_id": "HC019",
+      "perturbation": "口语化",
+      "layer": "单母题",
+      "expected": [
+        "A53",
+        "A56"
+      ],
+      "base_order": [
+        "A56",
+        "A54",
+        "A53"
+      ],
+      "alt_order": [
+        "A56",
+        "A54",
+        "A34",
+        "A53"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.5,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.5,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.5,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.5,
+      "base_any@3": 1.0,
+      "base_cov@3": 1.0,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.5,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HC020",
+      "perturbation": "口语化",
+      "layer": "单母题",
+      "expected": [
+        "A73",
+        "A76"
+      ],
+      "base_order": [
+        "A76",
+        "A74",
+        "A73"
+      ],
+      "alt_order": [
+        "A76",
+        "A74",
+        "A73"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.5,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.5,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.5,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.5,
+      "base_any@3": 1.0,
+      "base_cov@3": 1.0,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 1.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HC021",
+      "perturbation": "口语化",
+      "layer": "单母题",
+      "expected": [
+        "A93",
+        "A96"
+      ],
+      "base_order": [
+        "A96",
+        "A93"
+      ],
+      "alt_order": [
+        "A96",
+        "A93",
+        "A94"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.5,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.5,
+      "base_any@2": 1.0,
+      "base_cov@2": 1.0,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 1.0,
+      "base_any@3": 1.0,
+      "base_cov@3": 1.0,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 1.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HC022",
+      "perturbation": "口语化",
+      "layer": "单母题",
+      "expected": [
+        "A04",
+        "A26"
+      ],
+      "base_order": [
+        "A26",
+        "A08",
+        "A04",
+        "A07",
+        "A16"
+      ],
+      "alt_order": [
+        "A26",
+        "A04",
+        "A11",
+        "A07",
+        "A03"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.5,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.5,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.5,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 1.0,
+      "base_any@3": 1.0,
+      "base_cov@3": 1.0,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 1.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HC023",
+      "perturbation": "口语化",
+      "layer": "单母题",
+      "expected": [
+        "A33",
+        "A34",
+        "A30"
+      ],
+      "base_order": [
+        "A34",
+        "A36",
+        "A30",
+        "A33"
+      ],
+      "alt_order": [
+        "A34",
+        "A30",
+        "A36",
+        "A33"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.3333333333333333,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.3333333333333333,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.3333333333333333,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.6666666666666666,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.6666666666666666,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.6666666666666666,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HC024",
+      "perturbation": "口语化",
+      "layer": "单母题",
+      "expected": [
+        "A53",
+        "A56"
+      ],
+      "base_order": [
+        "A56",
+        "A53",
+        "A54",
+        "A96"
+      ],
+      "alt_order": [
+        "A56",
+        "A53",
+        "A54",
+        "A96"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.5,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.5,
+      "base_any@2": 1.0,
+      "base_cov@2": 1.0,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 1.0,
+      "base_any@3": 1.0,
+      "base_cov@3": 1.0,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 1.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HC025",
+      "perturbation": "口语化",
+      "layer": "单母题",
+      "expected": [
+        "A20",
+        "A30"
+      ],
+      "base_order": [
+        "A31",
+        "A36",
+        "A23",
+        "A20",
+        "A88"
+      ],
+      "alt_order": [
+        "A31",
+        "A23",
+        "A36",
+        "A20",
+        "A88"
+      ],
+      "base_any@1": 0.0,
+      "base_cov@1": 0.0,
+      "alt_any@1": 0.0,
+      "alt_cov@1": 0.0,
+      "base_any@2": 0.0,
+      "base_cov@2": 0.0,
+      "alt_any@2": 0.0,
+      "alt_cov@2": 0.0,
+      "base_any@3": 0.0,
+      "base_cov@3": 0.0,
+      "alt_any@3": 0.0,
+      "alt_cov@3": 0.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.5,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.5
+    },
+    {
+      "case_id": "HE001",
+      "perturbation": "省略限定",
+      "layer": "单母题",
+      "expected": [
+        "A18"
+      ],
+      "base_order": [
+        "A26",
+        "A25",
+        "A18",
+        "A07"
+      ],
+      "alt_order": [
+        "A26",
+        "A25",
+        "A18",
+        "A23"
+      ],
+      "base_any@1": 0.0,
+      "base_cov@1": 0.0,
+      "alt_any@1": 0.0,
+      "alt_cov@1": 0.0,
+      "base_any@2": 0.0,
+      "base_cov@2": 0.0,
+      "alt_any@2": 0.0,
+      "alt_cov@2": 0.0,
+      "base_any@3": 1.0,
+      "base_cov@3": 1.0,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 1.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HE002",
+      "perturbation": "省略限定",
+      "layer": "单母题",
+      "expected": [
+        "A01"
+      ],
+      "base_order": [
+        "A30",
+        "A26",
+        "A23",
+        "A31"
+      ],
+      "alt_order": [
+        "A03",
+        "A04",
+        "A01",
+        "A02",
+        "A32"
+      ],
+      "base_any@1": 0.0,
+      "base_cov@1": 0.0,
+      "alt_any@1": 0.0,
+      "alt_cov@1": 0.0,
+      "base_any@2": 0.0,
+      "base_cov@2": 0.0,
+      "alt_any@2": 0.0,
+      "alt_cov@2": 0.0,
+      "base_any@3": 0.0,
+      "base_cov@3": 0.0,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 1.0,
+      "base_any@4": 0.0,
+      "base_cov@4": 0.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HE003",
+      "perturbation": "省略限定",
+      "layer": "单母题",
+      "expected": [
+        "A14"
+      ],
+      "base_order": [
+        "A26",
+        "A14",
+        "A16"
+      ],
+      "alt_order": [
+        "A23",
+        "A26",
+        "A14",
+        "A16"
+      ],
+      "base_any@1": 0.0,
+      "base_cov@1": 0.0,
+      "alt_any@1": 0.0,
+      "alt_cov@1": 0.0,
+      "base_any@2": 1.0,
+      "base_cov@2": 1.0,
+      "alt_any@2": 0.0,
+      "alt_cov@2": 0.0,
+      "base_any@3": 1.0,
+      "base_cov@3": 1.0,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 1.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HE004",
+      "perturbation": "省略限定",
+      "layer": "单母题",
+      "expected": [
+        "A09"
+      ],
+      "base_order": [
+        "A10",
+        "A29",
+        "A23",
+        "A09",
+        "A14"
+      ],
+      "alt_order": [
+        "A30",
+        "A10",
+        "A29",
+        "A09",
+        "A17"
+      ],
+      "base_any@1": 0.0,
+      "base_cov@1": 0.0,
+      "alt_any@1": 0.0,
+      "alt_cov@1": 0.0,
+      "base_any@2": 0.0,
+      "base_cov@2": 0.0,
+      "alt_any@2": 0.0,
+      "alt_cov@2": 0.0,
+      "base_any@3": 0.0,
+      "base_cov@3": 0.0,
+      "alt_any@3": 0.0,
+      "alt_cov@3": 0.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HE005",
+      "perturbation": "省略限定",
+      "layer": "单母题",
+      "expected": [
+        "A17"
+      ],
+      "base_order": [
+        "A25",
+        "A18",
+        "A17"
+      ],
+      "alt_order": [
+        "A25",
+        "A17",
+        "A18"
+      ],
+      "base_any@1": 0.0,
+      "base_cov@1": 0.0,
+      "alt_any@1": 0.0,
+      "alt_cov@1": 0.0,
+      "base_any@2": 0.0,
+      "base_cov@2": 0.0,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 1.0,
+      "base_any@3": 1.0,
+      "base_cov@3": 1.0,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 1.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HE006",
+      "perturbation": "省略限定",
+      "layer": "单母题",
+      "expected": [
+        "A20",
+        "A31",
+        "A30"
+      ],
+      "base_order": [
+        "A30",
+        "A20",
+        "A85",
+        "A31",
+        "A50"
+      ],
+      "alt_order": [
+        "A30",
+        "A20",
+        "A31",
+        "A85",
+        "A50"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.3333333333333333,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.3333333333333333,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.6666666666666666,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.6666666666666666,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.6666666666666666,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 1.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HE007",
+      "perturbation": "省略限定",
+      "layer": "单母题",
+      "expected": [
+        "A89",
+        "A90"
+      ],
+      "base_order": [
+        "A90",
+        "A92",
+        "A89"
+      ],
+      "alt_order": [
+        "A89",
+        "A90",
+        "A92",
+        "A20"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.5,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.5,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.5,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 1.0,
+      "base_any@3": 1.0,
+      "base_cov@3": 1.0,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 1.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HE008",
+      "perturbation": "省略限定",
+      "layer": "单母题",
+      "expected": [
+        "A09",
+        "A14"
+      ],
+      "base_order": [
+        "A30",
+        "A09",
+        "A14",
+        "A10",
+        "A12"
+      ],
+      "alt_order": [
+        "A30",
+        "A14",
+        "A29",
+        "A16"
+      ],
+      "base_any@1": 0.0,
+      "base_cov@1": 0.0,
+      "alt_any@1": 0.0,
+      "alt_cov@1": 0.0,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.5,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.5,
+      "base_any@3": 1.0,
+      "base_cov@3": 1.0,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.5,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.5
+    },
+    {
+      "case_id": "HE009",
+      "perturbation": "省略限定",
+      "layer": "单母题",
+      "expected": [
+        "A02",
+        "A03",
+        "A04"
+      ],
+      "base_order": [
+        "A22",
+        "A04",
+        "A25",
+        "A29",
+        "A28"
+      ],
+      "alt_order": [
+        "A22",
+        "A24",
+        "A04",
+        "A02",
+        "A03"
+      ],
+      "base_any@1": 0.0,
+      "base_cov@1": 0.0,
+      "alt_any@1": 0.0,
+      "alt_cov@1": 0.0,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.3333333333333333,
+      "alt_any@2": 0.0,
+      "alt_cov@2": 0.0,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.3333333333333333,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.3333333333333333,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.3333333333333333,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.6666666666666666
+    },
+    {
+      "case_id": "HE010",
+      "perturbation": "省略限定",
+      "layer": "单母题",
+      "expected": [
+        "A69",
+        "A70"
+      ],
+      "base_order": [
+        "A70",
+        "A76",
+        "A69",
+        "A72"
+      ],
+      "alt_order": [
+        "A72",
+        "A70",
+        "A69"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.5,
+      "alt_any@1": 0.0,
+      "alt_cov@1": 0.0,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.5,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.5,
+      "base_any@3": 1.0,
+      "base_cov@3": 1.0,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 1.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HE011",
+      "perturbation": "省略限定",
+      "layer": "单母题",
+      "expected": [
+        "A10",
+        "A21",
+        "A23",
+        "A29"
+      ],
+      "base_order": [
+        "A23",
+        "A29",
+        "A10",
+        "A11",
+        "A12"
+      ],
+      "alt_order": [
+        "A23",
+        "A29",
+        "A10",
+        "A11",
+        "A14"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.25,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.25,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.5,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.5,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.75,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.75,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.75,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.75
+    },
+    {
+      "case_id": "HE012",
+      "perturbation": "省略限定",
+      "layer": "单母题",
+      "expected": [
+        "A69",
+        "A72",
+        "A21"
+      ],
+      "base_order": [
+        "A72",
+        "A76",
+        "A69",
+        "A70"
+      ],
+      "alt_order": [
+        "A72",
+        "A76",
+        "A71",
+        "A69"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.3333333333333333,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.3333333333333333,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.3333333333333333,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.3333333333333333,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.6666666666666666,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.3333333333333333,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.6666666666666666,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.6666666666666666
+    },
+    {
+      "case_id": "HE013",
+      "perturbation": "省略限定",
+      "layer": "单母题",
+      "expected": [
+        "A61",
+        "A63",
+        "A21"
+      ],
+      "base_order": [
+        "A63",
+        "A61",
+        "A64",
+        "A67"
+      ],
+      "alt_order": [
+        "A63",
+        "A64",
+        "A61",
+        "A67"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.3333333333333333,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.3333333333333333,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.6666666666666666,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.3333333333333333,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.6666666666666666,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.6666666666666666,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.6666666666666666,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.6666666666666666
+    },
+    {
+      "case_id": "HE014",
+      "perturbation": "省略限定",
+      "layer": "单母题",
+      "expected": [
+        "A10",
+        "A23",
+        "A29"
+      ],
+      "base_order": [
+        "A23",
+        "A29",
+        "A13",
+        "A10",
+        "A11"
+      ],
+      "alt_order": [
+        "A23",
+        "A29",
+        "A13",
+        "A10",
+        "A11"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.3333333333333333,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.3333333333333333,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.6666666666666666,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.6666666666666666,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.6666666666666666,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.6666666666666666,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HE015",
+      "perturbation": "省略限定",
+      "layer": "单母题",
+      "expected": [
+        "A02",
+        "A06",
+        "A28"
+      ],
+      "base_order": [
+        "A36",
+        "A21",
+        "A06",
+        "A76",
+        "A08"
+      ],
+      "alt_order": [
+        "A21",
+        "A30",
+        "A36",
+        "A28",
+        "A06"
+      ],
+      "base_any@1": 0.0,
+      "base_cov@1": 0.0,
+      "alt_any@1": 0.0,
+      "alt_cov@1": 0.0,
+      "base_any@2": 0.0,
+      "base_cov@2": 0.0,
+      "alt_any@2": 0.0,
+      "alt_cov@2": 0.0,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.3333333333333333,
+      "alt_any@3": 0.0,
+      "alt_cov@3": 0.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.3333333333333333,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.3333333333333333
+    },
+    {
+      "case_id": "HE016",
+      "perturbation": "省略限定",
+      "layer": "单母题",
+      "expected": [
+        "A08",
+        "A26"
+      ],
+      "base_order": [
+        "A08",
+        "A26",
+        "A22",
+        "A28"
+      ],
+      "alt_order": [
+        "A08",
+        "A22"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.5,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.5,
+      "base_any@2": 1.0,
+      "base_cov@2": 1.0,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.5,
+      "base_any@3": 1.0,
+      "base_cov@3": 1.0,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.5,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.5
+    },
+    {
+      "case_id": "HE017",
+      "perturbation": "省略限定",
+      "layer": "单母题",
+      "expected": [
+        "A32",
+        "A27",
+        "A30"
+      ],
+      "base_order": [
+        "A32",
+        "A94",
+        "A93"
+      ],
+      "alt_order": [
+        "A32",
+        "A94",
+        "A27"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.3333333333333333,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.3333333333333333,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.3333333333333333,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.3333333333333333,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.3333333333333333,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.6666666666666666,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.3333333333333333,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.6666666666666666
+    },
+    {
+      "case_id": "HE018",
+      "perturbation": "省略限定",
+      "layer": "单母题",
+      "expected": [
+        "A02",
+        "A21",
+        "A22",
+        "A24"
+      ],
+      "base_order": [
+        "A22",
+        "A28",
+        "A24",
+        "A21"
+      ],
+      "alt_order": [
+        "A22",
+        "A21",
+        "A28",
+        "A24"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.25,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.25,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.25,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.5,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.5,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.5,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.75,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.75
+    },
+    {
+      "case_id": "HE019",
+      "perturbation": "省略限定",
+      "layer": "单母题",
+      "expected": [
+        "A10",
+        "A23",
+        "A27"
+      ],
+      "base_order": [
+        "A27",
+        "A23",
+        "A29",
+        "A10",
+        "A11"
+      ],
+      "alt_order": [
+        "A27",
+        "A29",
+        "A23",
+        "A10",
+        "A11"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.3333333333333333,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.3333333333333333,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.6666666666666666,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.3333333333333333,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.6666666666666666,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.6666666666666666,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HE020",
+      "perturbation": "省略限定",
+      "layer": "单母题",
+      "expected": [
+        "A02",
+        "A22",
+        "A24",
+        "A27"
+      ],
+      "base_order": [
+        "A24",
+        "A22",
+        "A02",
+        "A28"
+      ],
+      "alt_order": [
+        "A24",
+        "A22",
+        "A02"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.25,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.25,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.5,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.5,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.75,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.75,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.75,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.75
+    },
+    {
+      "case_id": "HE021",
+      "perturbation": "省略限定",
+      "layer": "单母题",
+      "expected": [
+        "A02",
+        "A26"
+      ],
+      "base_order": [
+        "A26",
+        "A25",
+        "A28",
+        "A22"
+      ],
+      "alt_order": [
+        "A26",
+        "A02",
+        "A28",
+        "A24"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.5,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.5,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.5,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 1.0,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.5,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 1.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.5,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HE022",
+      "perturbation": "省略限定",
+      "layer": "单母题",
+      "expected": [
+        "A27",
+        "A30"
+      ],
+      "base_order": [
+        "A27",
+        "A30",
+        "A98",
+        "A02",
+        "A25"
+      ],
+      "alt_order": [
+        "A27",
+        "A30",
+        "A98",
+        "A19",
+        "A25"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.5,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.5,
+      "base_any@2": 1.0,
+      "base_cov@2": 1.0,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 1.0,
+      "base_any@3": 1.0,
+      "base_cov@3": 1.0,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 1.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HE023",
+      "perturbation": "省略限定",
+      "layer": "单母题",
+      "expected": [
+        "A30"
+      ],
+      "base_order": [
+        "A30",
+        "A09",
+        "A14",
+        "A27"
+      ],
+      "alt_order": [
+        "A09",
+        "A17",
+        "A08",
+        "A20",
+        "A29"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 1.0,
+      "alt_any@1": 0.0,
+      "alt_cov@1": 0.0,
+      "base_any@2": 1.0,
+      "base_cov@2": 1.0,
+      "alt_any@2": 0.0,
+      "alt_cov@2": 0.0,
+      "base_any@3": 1.0,
+      "base_cov@3": 1.0,
+      "alt_any@3": 0.0,
+      "alt_cov@3": 0.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 0.0,
+      "alt_cov@4": 0.0
+    },
+    {
+      "case_id": "HE024",
+      "perturbation": "省略限定",
+      "layer": "单母题",
+      "expected": [
+        "A22",
+        "A24",
+        "A27"
+      ],
+      "base_order": [
+        "A22",
+        "A24",
+        "A02",
+        "A30",
+        "A08"
+      ],
+      "alt_order": [
+        "A22",
+        "A24",
+        "A02",
+        "A01"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.3333333333333333,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.3333333333333333,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.6666666666666666,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.6666666666666666,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.6666666666666666,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.6666666666666666,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.6666666666666666,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.6666666666666666
+    },
+    {
+      "case_id": "HE025",
+      "perturbation": "省略限定",
+      "layer": "单母题",
+      "expected": [
+        "A02",
+        "A26"
+      ],
+      "base_order": [
+        "A26",
+        "A36",
+        "A07",
+        "A92",
+        "A68"
+      ],
+      "alt_order": [
+        "A26",
+        "A36",
+        "A02",
+        "A22",
+        "A28"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.5,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.5,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.5,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.5,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.5,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 1.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.5,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HT001",
+      "perturbation": "同音错别字",
+      "layer": "单母题",
+      "expected": [
+        "A01"
+      ],
+      "base_order": [
+        "A01",
+        "A03",
+        "A02",
+        "A04",
+        "A07"
+      ],
+      "alt_order": [
+        "A01",
+        "A03",
+        "A02",
+        "A04",
+        "A07"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 1.0,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 1.0,
+      "base_any@2": 1.0,
+      "base_cov@2": 1.0,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 1.0,
+      "base_any@3": 1.0,
+      "base_cov@3": 1.0,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 1.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HT002",
+      "perturbation": "同音错别字",
+      "layer": "单母题",
+      "expected": [
+        "A14"
+      ],
+      "base_order": [
+        "A14",
+        "A16",
+        "A15",
+        "A29",
+        "A30"
+      ],
+      "alt_order": [
+        "A14",
+        "A30",
+        "A29",
+        "A15",
+        "A16"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 1.0,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 1.0,
+      "base_any@2": 1.0,
+      "base_cov@2": 1.0,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 1.0,
+      "base_any@3": 1.0,
+      "base_cov@3": 1.0,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 1.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HT003",
+      "perturbation": "同音错别字",
+      "layer": "单母题",
+      "expected": [
+        "A03"
+      ],
+      "base_order": [
+        "A26",
+        "A03",
+        "A23",
+        "A29"
+      ],
+      "alt_order": [
+        "A26",
+        "A03",
+        "A01",
+        "A23",
+        "A04"
+      ],
+      "base_any@1": 0.0,
+      "base_cov@1": 0.0,
+      "alt_any@1": 0.0,
+      "alt_cov@1": 0.0,
+      "base_any@2": 1.0,
+      "base_cov@2": 1.0,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 1.0,
+      "base_any@3": 1.0,
+      "base_cov@3": 1.0,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 1.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HT004",
+      "perturbation": "同音错别字",
+      "layer": "单母题",
+      "expected": [
+        "A20"
+      ],
+      "base_order": [
+        "A20",
+        "A31",
+        "A85"
+      ],
+      "alt_order": [
+        "A20",
+        "A31",
+        "A88",
+        "A85"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 1.0,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 1.0,
+      "base_any@2": 1.0,
+      "base_cov@2": 1.0,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 1.0,
+      "base_any@3": 1.0,
+      "base_cov@3": 1.0,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 1.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HT005",
+      "perturbation": "同音错别字",
+      "layer": "单母题",
+      "expected": [
+        "A11",
+        "A12"
+      ],
+      "base_order": [
+        "A10",
+        "A11",
+        "A29",
+        "A12",
+        "A23"
+      ],
+      "alt_order": [
+        "A10",
+        "A11",
+        "A12",
+        "A29",
+        "A23"
+      ],
+      "base_any@1": 0.0,
+      "base_cov@1": 0.0,
+      "alt_any@1": 0.0,
+      "alt_cov@1": 0.0,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.5,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.5,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.5,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 1.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HT006",
+      "perturbation": "同音错别字",
+      "layer": "单母题",
+      "expected": [
+        "A20",
+        "A31"
+      ],
+      "base_order": [
+        "A31",
+        "A88",
+        "A20",
+        "A85"
+      ],
+      "alt_order": [
+        "A31",
+        "A88",
+        "A20",
+        "A85"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.5,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.5,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.5,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.5,
+      "base_any@3": 1.0,
+      "base_cov@3": 1.0,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 1.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HT007",
+      "perturbation": "同音错别字",
+      "layer": "单母题",
+      "expected": [
+        "A53",
+        "A54"
+      ],
+      "base_order": [
+        "A54",
+        "A56",
+        "A53"
+      ],
+      "alt_order": [
+        "A54",
+        "A56",
+        "A53"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.5,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.5,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.5,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.5,
+      "base_any@3": 1.0,
+      "base_cov@3": 1.0,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 1.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HT008",
+      "perturbation": "同音错别字",
+      "layer": "单母题",
+      "expected": [
+        "A41",
+        "A42"
+      ],
+      "base_order": [
+        "A44",
+        "A41",
+        "A42"
+      ],
+      "alt_order": [
+        "A44",
+        "A41",
+        "A42"
+      ],
+      "base_any@1": 0.0,
+      "base_cov@1": 0.0,
+      "alt_any@1": 0.0,
+      "alt_cov@1": 0.0,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.5,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.5,
+      "base_any@3": 1.0,
+      "base_cov@3": 1.0,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 1.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HT009",
+      "perturbation": "同音错别字",
+      "layer": "单母题",
+      "expected": [
+        "A20",
+        "A32"
+      ],
+      "base_order": [
+        "A50",
+        "A78",
+        "A32",
+        "A20",
+        "A88"
+      ],
+      "alt_order": [
+        "A50",
+        "A88",
+        "A78",
+        "A32",
+        "A20"
+      ],
+      "base_any@1": 0.0,
+      "base_cov@1": 0.0,
+      "alt_any@1": 0.0,
+      "alt_cov@1": 0.0,
+      "base_any@2": 0.0,
+      "base_cov@2": 0.0,
+      "alt_any@2": 0.0,
+      "alt_cov@2": 0.0,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.5,
+      "alt_any@3": 0.0,
+      "alt_cov@3": 0.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.5
+    },
+    {
+      "case_id": "HT010",
+      "perturbation": "同音错别字",
+      "layer": "单母题",
+      "expected": [
+        "A03",
+        "A04"
+      ],
+      "base_order": [
+        "A04",
+        "A03",
+        "A15",
+        "A34"
+      ],
+      "alt_order": [
+        "A04",
+        "A03",
+        "A01",
+        "A02"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.5,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.5,
+      "base_any@2": 1.0,
+      "base_cov@2": 1.0,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 1.0,
+      "base_any@3": 1.0,
+      "base_cov@3": 1.0,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 1.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HT011",
+      "perturbation": "同音错别字",
+      "layer": "单母题",
+      "expected": [
+        "A10",
+        "A23"
+      ],
+      "base_order": [
+        "A10",
+        "A23",
+        "A29",
+        "A11"
+      ],
+      "alt_order": [
+        "A10",
+        "A23",
+        "A29",
+        "A11"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.5,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.5,
+      "base_any@2": 1.0,
+      "base_cov@2": 1.0,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 1.0,
+      "base_any@3": 1.0,
+      "base_cov@3": 1.0,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 1.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HT012",
+      "perturbation": "同音错别字",
+      "layer": "单母题",
+      "expected": [
+        "A02",
+        "A22",
+        "A24"
+      ],
+      "base_order": [
+        "A22",
+        "A24",
+        "A02",
+        "A28"
+      ],
+      "alt_order": [
+        "A22",
+        "A24",
+        "A02",
+        "A28"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.3333333333333333,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.3333333333333333,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.6666666666666666,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.6666666666666666,
+      "base_any@3": 1.0,
+      "base_cov@3": 1.0,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 1.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HT013",
+      "perturbation": "同音错别字",
+      "layer": "单母题",
+      "expected": [
+        "A45",
+        "A48",
+        "A21"
+      ],
+      "base_order": [
+        "A48",
+        "A45",
+        "A76",
+        "A100"
+      ],
+      "alt_order": [
+        "A48",
+        "A45",
+        "A27"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.3333333333333333,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.3333333333333333,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.6666666666666666,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.6666666666666666,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.6666666666666666,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.6666666666666666,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.6666666666666666,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.6666666666666666
+    },
+    {
+      "case_id": "HT014",
+      "perturbation": "同音错别字",
+      "layer": "单母题",
+      "expected": [
+        "A37",
+        "A40",
+        "A21"
+      ],
+      "base_order": [
+        "A40",
+        "A28",
+        "A64"
+      ],
+      "alt_order": [
+        "A40",
+        "A28",
+        "A64"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.3333333333333333,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.3333333333333333,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.3333333333333333,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.3333333333333333,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.3333333333333333,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.3333333333333333,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.3333333333333333,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.3333333333333333
+    },
+    {
+      "case_id": "HT015",
+      "perturbation": "同音错别字",
+      "layer": "单母题",
+      "expected": [
+        "A10",
+        "A21",
+        "A23",
+        "A29"
+      ],
+      "base_order": [
+        "A23",
+        "A29",
+        "A13",
+        "A10",
+        "A84"
+      ],
+      "alt_order": [
+        "A23",
+        "A29",
+        "A13",
+        "A10",
+        "A12"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.25,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.25,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.5,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.5,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.5,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.5,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.75,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.75
+    },
+    {
+      "case_id": "HT016",
+      "perturbation": "同音错别字",
+      "layer": "单母题",
+      "expected": [
+        "A02",
+        "A21",
+        "A22",
+        "A24"
+      ],
+      "base_order": [
+        "A22",
+        "A21",
+        "A28",
+        "A24"
+      ],
+      "alt_order": [
+        "A22",
+        "A21",
+        "A28",
+        "A24"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.25,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.25,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.5,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.5,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.5,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.5,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.75,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.75
+    },
+    {
+      "case_id": "HT017",
+      "perturbation": "同音错别字",
+      "layer": "单母题",
+      "expected": [
+        "A14",
+        "A16",
+        "A21"
+      ],
+      "base_order": [
+        "A16",
+        "A14",
+        "A29"
+      ],
+      "alt_order": [
+        "A16",
+        "A14",
+        "A15"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.3333333333333333,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.3333333333333333,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.6666666666666666,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.6666666666666666,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.6666666666666666,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.6666666666666666,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.6666666666666666,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.6666666666666666
+    },
+    {
+      "case_id": "HT018",
+      "perturbation": "同音错别字",
+      "layer": "单母题",
+      "expected": [
+        "A20",
+        "A31",
+        "A30"
+      ],
+      "base_order": [
+        "A31",
+        "A20",
+        "A88"
+      ],
+      "alt_order": [
+        "A31",
+        "A88",
+        "A20",
+        "A85"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.3333333333333333,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.3333333333333333,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.6666666666666666,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.3333333333333333,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.6666666666666666,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.6666666666666666,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.6666666666666666,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.6666666666666666
+    },
+    {
+      "case_id": "HT019",
+      "perturbation": "同音错别字",
+      "layer": "单母题",
+      "expected": [
+        "A02",
+        "A22",
+        "A24",
+        "A30"
+      ],
+      "base_order": [
+        "A22",
+        "A24",
+        "A02",
+        "A28"
+      ],
+      "alt_order": [
+        "A22",
+        "A24",
+        "A02",
+        "A28"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.25,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.25,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.5,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.5,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.75,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.75,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.75,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.75
+    },
+    {
+      "case_id": "HT020",
+      "perturbation": "同音错别字",
+      "layer": "单母题",
+      "expected": [
+        "A33",
+        "A36"
+      ],
+      "base_order": [
+        "A36",
+        "A33",
+        "A22"
+      ],
+      "alt_order": [
+        "A36",
+        "A33",
+        "A22",
+        "A26"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.5,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.5,
+      "base_any@2": 1.0,
+      "base_cov@2": 1.0,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 1.0,
+      "base_any@3": 1.0,
+      "base_cov@3": 1.0,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 1.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HT021",
+      "perturbation": "同音错别字",
+      "layer": "单母题",
+      "expected": [
+        "A18",
+        "A26"
+      ],
+      "base_order": [
+        "A26",
+        "A18",
+        "A07",
+        "A19",
+        "A25"
+      ],
+      "alt_order": [
+        "A26",
+        "A18",
+        "A19",
+        "A08",
+        "A17"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.5,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.5,
+      "base_any@2": 1.0,
+      "base_cov@2": 1.0,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 1.0,
+      "base_any@3": 1.0,
+      "base_cov@3": 1.0,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 1.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HT022",
+      "perturbation": "同音错别字",
+      "layer": "单母题",
+      "expected": [
+        "A45",
+        "A46",
+        "A30"
+      ],
+      "base_order": [
+        "A30",
+        "A48",
+        "A45",
+        "A81"
+      ],
+      "alt_order": [
+        "A30",
+        "A48",
+        "A45",
+        "A46"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.3333333333333333,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.3333333333333333,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.3333333333333333,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.3333333333333333,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.6666666666666666,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.6666666666666666,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.6666666666666666,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HT023",
+      "perturbation": "同音错别字",
+      "layer": "单母题",
+      "expected": [
+        "A85",
+        "A86"
+      ],
+      "base_order": [
+        "A88",
+        "A86",
+        "A85"
+      ],
+      "alt_order": [
+        "A88",
+        "A86",
+        "A85",
+        "A31"
+      ],
+      "base_any@1": 0.0,
+      "base_cov@1": 0.0,
+      "alt_any@1": 0.0,
+      "alt_cov@1": 0.0,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.5,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.5,
+      "base_any@3": 1.0,
+      "base_cov@3": 1.0,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 1.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HT024",
+      "perturbation": "同音错别字",
+      "layer": "单母题",
+      "expected": [
+        "A30"
+      ],
+      "base_order": [
+        "A30",
+        "A27",
+        "A17",
+        "A14",
+        "A22"
+      ],
+      "alt_order": [
+        "A30",
+        "A17",
+        "A24",
+        "A08",
+        "A27"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 1.0,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 1.0,
+      "base_any@2": 1.0,
+      "base_cov@2": 1.0,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 1.0,
+      "base_any@3": 1.0,
+      "base_cov@3": 1.0,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 1.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 1.0
+    },
+    {
+      "case_id": "HT025",
+      "perturbation": "同音错别字",
+      "layer": "单母题",
+      "expected": [
+        "A21",
+        "A27"
+      ],
+      "base_order": [
+        "A11",
+        "A09",
+        "A14",
+        "A18",
+        "A15"
+      ],
+      "alt_order": [
+        "A09",
+        "A14",
+        "A11",
+        "A18",
+        "A13"
+      ],
+      "base_any@1": 0.0,
+      "base_cov@1": 0.0,
+      "alt_any@1": 0.0,
+      "alt_cov@1": 0.0,
+      "base_any@2": 0.0,
+      "base_cov@2": 0.0,
+      "alt_any@2": 0.0,
+      "alt_cov@2": 0.0,
+      "base_any@3": 0.0,
+      "base_cov@3": 0.0,
+      "alt_any@3": 0.0,
+      "alt_cov@3": 0.0,
+      "base_any@4": 0.0,
+      "base_cov@4": 0.0,
+      "alt_any@4": 0.0,
+      "alt_cov@4": 0.0
+    },
+    {
+      "case_id": "HM001",
+      "perturbation": "跨文档合并",
+      "layer": "跨文档合并",
+      "expected": [
+        "A20",
+        "A10",
+        "A23"
+      ],
+      "base_order": [
+        "A23",
+        "A31",
+        "A29",
+        "A88",
+        "A10"
+      ],
+      "alt_order": [
+        "A31",
+        "A20",
+        "A88",
+        "A50"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.3333333333333333,
+      "alt_any@1": 0.0,
+      "alt_cov@1": 0.0,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.3333333333333333,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.3333333333333333,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.3333333333333333,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.3333333333333333,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.3333333333333333,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.3333333333333333
+    },
+    {
+      "case_id": "HM002",
+      "perturbation": "跨文档合并",
+      "layer": "跨文档合并",
+      "expected": [
+        "A19",
+        "A08"
+      ],
+      "base_order": [
+        "A19",
+        "A25",
+        "A07",
+        "A18"
+      ],
+      "alt_order": [
+        "A19",
+        "A25",
+        "A07",
+        "A18"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.5,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.5,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.5,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.5,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.5,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.5,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.5,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.5
+    },
+    {
+      "case_id": "HM003",
+      "perturbation": "跨文档合并",
+      "layer": "跨文档合并",
+      "expected": [
+        "A02",
+        "A14"
+      ],
+      "base_order": [
+        "A22",
+        "A24",
+        "A02",
+        "A28",
+        "A03"
+      ],
+      "alt_order": [
+        "A22",
+        "A02",
+        "A24",
+        "A28"
+      ],
+      "base_any@1": 0.0,
+      "base_cov@1": 0.0,
+      "alt_any@1": 0.0,
+      "alt_cov@1": 0.0,
+      "base_any@2": 0.0,
+      "base_cov@2": 0.0,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.5,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.5,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.5,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.5,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.5
+    },
+    {
+      "case_id": "HM004",
+      "perturbation": "跨文档合并",
+      "layer": "跨文档合并",
+      "expected": [
+        "A09",
+        "A20"
+      ],
+      "base_order": [
+        "A31",
+        "A20",
+        "A30",
+        "A09",
+        "A88"
+      ],
+      "alt_order": [
+        "A30",
+        "A09",
+        "A14",
+        "A29"
+      ],
+      "base_any@1": 0.0,
+      "base_cov@1": 0.0,
+      "alt_any@1": 0.0,
+      "alt_cov@1": 0.0,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.5,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.5,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.5,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.5,
+      "base_any@4": 1.0,
+      "base_cov@4": 1.0,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.5
+    },
+    {
+      "case_id": "HM005",
+      "perturbation": "跨文档合并",
+      "layer": "跨文档合并",
+      "expected": [
+        "A15",
+        "A02"
+      ],
+      "base_order": [
+        "A02",
+        "A30",
+        "A28",
+        "A22",
+        "A08"
+      ],
+      "alt_order": [
+        "A15",
+        "A30",
+        "A14"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.5,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.5,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.5,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.5,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.5,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.5,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.5,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.5
+    },
+    {
+      "case_id": "HM006",
+      "perturbation": "跨文档合并",
+      "layer": "跨文档合并",
+      "expected": [
+        "A65",
+        "A66",
+        "A57",
+        "A58"
+      ],
+      "base_order": [
+        "A65",
+        "A60",
+        "A57",
+        "A66",
+        "A68"
+      ],
+      "alt_order": [
+        "A65",
+        "A68",
+        "A66",
+        "A62"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.25,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.25,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.25,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.25,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.5,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.5,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.75,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.5
+    },
+    {
+      "case_id": "HM007",
+      "perturbation": "跨文档合并",
+      "layer": "跨文档合并",
+      "expected": [
+        "A77",
+        "A78",
+        "A57",
+        "A58"
+      ],
+      "base_order": [
+        "A80",
+        "A78",
+        "A79",
+        "A77"
+      ],
+      "alt_order": [
+        "A80",
+        "A78",
+        "A77"
+      ],
+      "base_any@1": 0.0,
+      "base_cov@1": 0.0,
+      "alt_any@1": 0.0,
+      "alt_cov@1": 0.0,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.25,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.25,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.25,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.5,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.5,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.5
+    },
+    {
+      "case_id": "HM008",
+      "perturbation": "跨文档合并",
+      "layer": "跨文档合并",
+      "expected": [
+        "A61",
+        "A62",
+        "A45",
+        "A46"
+      ],
+      "base_order": [
+        "A64",
+        "A62",
+        "A61",
+        "A65"
+      ],
+      "alt_order": [
+        "A64",
+        "A61",
+        "A62",
+        "A65"
+      ],
+      "base_any@1": 0.0,
+      "base_cov@1": 0.0,
+      "alt_any@1": 0.0,
+      "alt_cov@1": 0.0,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.25,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.25,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.5,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.5,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.5,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.5
+    },
+    {
+      "case_id": "HM009",
+      "perturbation": "跨文档合并",
+      "layer": "跨文档合并",
+      "expected": [
+        "A77",
+        "A78",
+        "A73",
+        "A74"
+      ],
+      "base_order": [
+        "A77",
+        "A80",
+        "A73",
+        "A76"
+      ],
+      "alt_order": [
+        "A77",
+        "A80",
+        "A70",
+        "A86"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.25,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.25,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.25,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.25,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.5,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.25,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.5,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.25
+    },
+    {
+      "case_id": "HM010",
+      "perturbation": "跨文档合并",
+      "layer": "跨文档合并",
+      "expected": [
+        "A20",
+        "A32",
+        "A09",
+        "A10",
+        "A23"
+      ],
+      "base_order": [
+        "A10",
+        "A23",
+        "A29",
+        "A09",
+        "A11"
+      ],
+      "alt_order": [
+        "A50",
+        "A88",
+        "A78",
+        "A32",
+        "A20"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.2,
+      "alt_any@1": 0.0,
+      "alt_cov@1": 0.0,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.4,
+      "alt_any@2": 0.0,
+      "alt_cov@2": 0.0,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.4,
+      "alt_any@3": 0.0,
+      "alt_cov@3": 0.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.6,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.2
+    },
+    {
+      "case_id": "HM011",
+      "perturbation": "跨文档合并",
+      "layer": "跨文档合并",
+      "expected": [
+        "A21",
+        "A23",
+        "A29",
+        "A11",
+        "A12"
+      ],
+      "base_order": [
+        "A29",
+        "A23",
+        "A10",
+        "A11"
+      ],
+      "alt_order": [
+        "A23",
+        "A29",
+        "A13",
+        "A10",
+        "A14"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.2,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.2,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.4,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.4,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.4,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.4,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.6,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.4
+    },
+    {
+      "case_id": "HM012",
+      "perturbation": "跨文档合并",
+      "layer": "跨文档合并",
+      "expected": [
+        "A53",
+        "A55",
+        "A21",
+        "A73",
+        "A76"
+      ],
+      "base_order": [
+        "A55",
+        "A76",
+        "A53",
+        "A56"
+      ],
+      "alt_order": [
+        "A55",
+        "A53",
+        "A56",
+        "A54"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.2,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.2,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.4,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.4,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.6,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.4,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.6,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.4
+    },
+    {
+      "case_id": "HM013",
+      "perturbation": "跨文档合并",
+      "layer": "跨文档合并",
+      "expected": [
+        "A10",
+        "A23",
+        "A29",
+        "A21"
+      ],
+      "base_order": [
+        "A23",
+        "A29",
+        "A26",
+        "A10",
+        "A14"
+      ],
+      "alt_order": [
+        "A23",
+        "A29",
+        "A26",
+        "A10",
+        "A14"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.25,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.25,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.5,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.5,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.5,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.5,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.75,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.75
+    },
+    {
+      "case_id": "HM014",
+      "perturbation": "跨文档合并",
+      "layer": "跨文档合并",
+      "expected": [
+        "A02",
+        "A22",
+        "A24",
+        "A05",
+        "A28"
+      ],
+      "base_order": [
+        "A28",
+        "A22",
+        "A24",
+        "A05"
+      ],
+      "alt_order": [
+        "A22",
+        "A28",
+        "A24",
+        "A02"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.2,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.2,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.4,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.4,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.6,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.6,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.8,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.8
+    },
+    {
+      "case_id": "HM015",
+      "perturbation": "跨文档合并",
+      "layer": "跨文档合并",
+      "expected": [
+        "A53",
+        "A56",
+        "A21",
+        "A49",
+        "A51"
+      ],
+      "base_order": [
+        "A56",
+        "A51",
+        "A52",
+        "A49"
+      ],
+      "alt_order": [
+        "A56",
+        "A76",
+        "A52"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.2,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.2,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.4,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.2,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.4,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.2,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.6,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.2
+    },
+    {
+      "case_id": "HM016",
+      "perturbation": "跨文档合并",
+      "layer": "跨文档合并",
+      "expected": [
+        "A73",
+        "A76",
+        "A97",
+        "A100"
+      ],
+      "base_order": [
+        "A76",
+        "A74",
+        "A97",
+        "A98"
+      ],
+      "alt_order": [
+        "A76",
+        "A74",
+        "A73"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.25,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.25,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.25,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.25,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.5,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.5,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.5,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.5
+    },
+    {
+      "case_id": "HM017",
+      "perturbation": "跨文档合并",
+      "layer": "跨文档合并",
+      "expected": [
+        "A69",
+        "A72",
+        "A04",
+        "A27",
+        "A30"
+      ],
+      "base_order": [
+        "A04",
+        "A72"
+      ],
+      "alt_order": [
+        "A72",
+        "A70",
+        "A76",
+        "A69"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.2,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.2,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.4,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.2,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.4,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.2,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.4,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.4
+    },
+    {
+      "case_id": "HM018",
+      "perturbation": "跨文档合并",
+      "layer": "跨文档合并",
+      "expected": [
+        "A01",
+        "A02",
+        "A21",
+        "A28",
+        "A22"
+      ],
+      "base_order": [
+        "A22",
+        "A28",
+        "A02",
+        "A05"
+      ],
+      "alt_order": [
+        "A05",
+        "A02",
+        "A07",
+        "A06",
+        "A25"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.2,
+      "alt_any@1": 0.0,
+      "alt_cov@1": 0.0,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.4,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.2,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.6,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.2,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.6,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.2
+    },
+    {
+      "case_id": "HM019",
+      "perturbation": "跨文档合并",
+      "layer": "跨文档合并",
+      "expected": [
+        "A02",
+        "A22",
+        "A24",
+        "A27",
+        "A21"
+      ],
+      "base_order": [
+        "A22",
+        "A28",
+        "A02",
+        "A05",
+        "A24"
+      ],
+      "alt_order": [
+        "A22",
+        "A24",
+        "A02",
+        "A28"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.2,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.2,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.2,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.4,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.4,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.6,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.4,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.6
+    },
+    {
+      "case_id": "HM020",
+      "perturbation": "跨文档合并",
+      "layer": "跨文档合并",
+      "expected": [
+        "A17",
+        "A25",
+        "A30",
+        "A89",
+        "A92"
+      ],
+      "base_order": [
+        "A92",
+        "A90",
+        "A25",
+        "A89"
+      ],
+      "alt_order": [
+        "A17",
+        "A25",
+        "A34",
+        "A27"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.2,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.2,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.2,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.4,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.4,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.4,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.6,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.4
+    },
+    {
+      "case_id": "HM021",
+      "perturbation": "跨文档合并",
+      "layer": "跨文档合并",
+      "expected": [
+        "A45",
+        "A48",
+        "A41",
+        "A44"
+      ],
+      "base_order": [
+        "A48",
+        "A44",
+        "A45",
+        "A96"
+      ],
+      "alt_order": [
+        "A48",
+        "A45",
+        "A46"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.25,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.25,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.5,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.5,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.75,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.5,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.75,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.5
+    },
+    {
+      "case_id": "HM022",
+      "perturbation": "跨文档合并",
+      "layer": "跨文档合并",
+      "expected": [
+        "A08",
+        "A26",
+        "A89",
+        "A90"
+      ],
+      "base_order": [
+        "A92",
+        "A89",
+        "A90"
+      ],
+      "alt_order": [
+        "A30",
+        "A08",
+        "A68"
+      ],
+      "base_any@1": 0.0,
+      "base_cov@1": 0.0,
+      "alt_any@1": 0.0,
+      "alt_cov@1": 0.0,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.25,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.25,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.5,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.25,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.5,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.25
+    },
+    {
+      "case_id": "HM023",
+      "perturbation": "跨文档合并",
+      "layer": "跨文档合并",
+      "expected": [
+        "A18",
+        "A26",
+        "A27",
+        "A01"
+      ],
+      "base_order": [
+        "A26",
+        "A27",
+        "A18",
+        "A19"
+      ],
+      "alt_order": [
+        "A26",
+        "A18",
+        "A19",
+        "A08",
+        "A17"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.25,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.25,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.5,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.5,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.75,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.5,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.75,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.5
+    },
+    {
+      "case_id": "HM024",
+      "perturbation": "跨文档合并",
+      "layer": "跨文档合并",
+      "expected": [
+        "A10",
+        "A23",
+        "A26",
+        "A29",
+        "A18"
+      ],
+      "base_order": [
+        "A26",
+        "A23",
+        "A29",
+        "A10"
+      ],
+      "alt_order": [
+        "A26",
+        "A23",
+        "A29",
+        "A10",
+        "A11"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.2,
+      "alt_any@1": 1.0,
+      "alt_cov@1": 0.2,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.4,
+      "alt_any@2": 1.0,
+      "alt_cov@2": 0.4,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.6,
+      "alt_any@3": 1.0,
+      "alt_cov@3": 0.6,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.8,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.8
+    },
+    {
+      "case_id": "HM025",
+      "perturbation": "跨文档合并",
+      "layer": "跨文档合并",
+      "expected": [
+        "A30",
+        "A20",
+        "A31"
+      ],
+      "base_order": [
+        "A30",
+        "A11",
+        "A23",
+        "A26"
+      ],
+      "alt_order": [
+        "A11",
+        "A23",
+        "A29",
+        "A30"
+      ],
+      "base_any@1": 1.0,
+      "base_cov@1": 0.3333333333333333,
+      "alt_any@1": 0.0,
+      "alt_cov@1": 0.0,
+      "base_any@2": 1.0,
+      "base_cov@2": 0.3333333333333333,
+      "alt_any@2": 0.0,
+      "alt_cov@2": 0.0,
+      "base_any@3": 1.0,
+      "base_cov@3": 0.3333333333333333,
+      "alt_any@3": 0.0,
+      "alt_cov@3": 0.0,
+      "base_any@4": 1.0,
+      "base_cov@4": 0.3333333333333333,
+      "alt_any@4": 1.0,
+      "alt_cov@4": 0.3333333333333333
+    }
+  ]
+}

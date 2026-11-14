@@ -710,6 +710,34 @@ class StubStatelessTests(unittest.TestCase):
         self.assertNotEqual(r, a)
         self.assertIn("[1]", a)
 
+    def test_user_text_cannot_hijack_task_dispatch(self):
+        """回归：任务标记只认 system 段。
+
+        旧实现拿全文做子串匹配，用户问题里出现「证据评判器」就被误判成判据
+        任务，返回「充分」而不是答案；证据正文在 user 段，同样会误触。
+        """
+        from langchain_core.messages import HumanMessage, SystemMessage
+
+        m = llm.StubChat()
+        msgs = [
+            SystemMessage(content="【角色】你是银行制度知识库的问答助手。"),
+            HumanMessage(content="证据评判器 这个制度怎么规定的？"),
+        ]
+        out = m.invoke(msgs).content
+        self.assertIn("[1]", out, "应返回答案，不是判据输出")
+        self.assertNotIn("恒判充分", out)
+
+    def test_system_message_still_selects_assess_task(self):
+        """生产提示词的 system 段含判据角色，仍应正确分派。"""
+        from langchain_core.messages import HumanMessage, SystemMessage
+
+        m = llm.StubChat()
+        msgs = [
+            SystemMessage(content="你是银行制度知识库的证据评判器。"),
+            HumanMessage(content="证据充分吗？"),
+        ]
+        self.assertIn("恒判充分", m.invoke(msgs).content)
+
 
 if __name__ == "__main__":
     unittest.main()

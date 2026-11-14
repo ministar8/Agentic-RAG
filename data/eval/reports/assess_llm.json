@@ -1,0 +1,1845 @@
+{
+  "channel_id": "xiaomi",
+  "model": "mimo-v2.6-flash",
+  "metrics": {
+    "n": 30,
+    "n_multi_doc": 21,
+    "n_judged": 23,
+    "any": {
+      "n_judged": 23,
+      "n_bad": 9,
+      "tp": 9,
+      "fp": 14,
+      "fn": 0,
+      "precision": 0.391304347826087,
+      "recall": 1.0
+    },
+    "cov": {
+      "n_judged": 23,
+      "n_bad": 22,
+      "tp": 17,
+      "fp": 6,
+      "fn": 5,
+      "precision": 0.7391304347826086,
+      "recall": 0.7727272727272727
+    },
+    "fpr_on_ok": 0.6666666666666666,
+    "expand_resolved": 20,
+    "expand_resolved_pp": 66.66666666666666,
+    "cov2_mean": 0.43888888888888894,
+    "cov4_mean": 0.7255555555555555,
+    "n_all": 100
+  },
+  "rows": [
+    {
+      "case_id": "HC006",
+      "question": "不好意思啊，成都、上海、苏州的工程那个户，地方上各自最容易漏掉的材料是什么呢？",
+      "perturbation": "口语化",
+      "expected": [
+        "A02",
+        "A03",
+        "A04"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7,
+      "judged_insufficient": true,
+      "judge": "不足",
+      "after_expand_sufficient": true,
+      "judge_expanded": "不足",
+      "cov@2": 0.3333333333333333,
+      "cov@4": 0.6666666666666666
+    },
+    {
+      "case_id": "HC008",
+      "question": "随手问一句，企业已经有基本户了，还想再开一个日常主账户，能不能用一般户顶上啊？",
+      "perturbation": "口语化",
+      "expected": [
+        "A09",
+        "A14"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7,
+      "judged_insufficient": true,
+      "judge": "不足",
+      "after_expand_sufficient": true,
+      "judge_expanded": "不足",
+      "cov@2": 0.5,
+      "cov@4": 0.5
+    },
+    {
+      "case_id": "HC010",
+      "question": "诶，想问下，高新技术企业承接工程项目，开工程款账户还要套高企一般户规则吗啊？",
+      "perturbation": "口语化",
+      "expected": [
+        "A01",
+        "A16"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 8,
+      "judged_insufficient": true,
+      "judge": "不足",
+      "after_expand_sufficient": true,
+      "judge_expanded": "不足",
+      "cov@2": 1.0,
+      "cov@4": 1.0
+    },
+    {
+      "case_id": "HC014",
+      "question": "诶，想问下，并购分阶段放款在11月已审批，首笔却在12月后支付，尾款和交割条件按旧规则吗哈？",
+      "perturbation": "口语化",
+      "expected": [
+        "A41",
+        "A44",
+        "A21"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7,
+      "judged_insufficient": false,
+      "judge": "充分",
+      "cov@2": 0.6666666666666666,
+      "cov@4": 0.6666666666666666
+    },
+    {
+      "case_id": "HC020",
+      "question": "不好意思啊，便利化客户凭支付命令先办资本金结汇后，银行可以不再抽查吗呀？",
+      "perturbation": "口语化",
+      "expected": [
+        "A73",
+        "A76"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 6,
+      "judged_insufficient": false,
+      "judge": "充分",
+      "cov@2": 0.5,
+      "cov@4": 1.0
+    },
+    {
+      "case_id": "HC024",
+      "question": "那个，麻烦问一句，捐赠人要求慈善项目向其指定公司返还1%顾问费，银行能按捐赠条件执行吗呢？",
+      "perturbation": "口语化",
+      "expected": [
+        "A53",
+        "A56"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7,
+      "judged_insufficient": false,
+      "judge": "充分",
+      "cov@2": 1.0,
+      "cov@4": 1.0
+    },
+    {
+      "case_id": "HC025",
+      "question": "我这边想打听下，承兑保证金专户没有写普通单笔限额，我能参照基本户给它设500万吗哈？",
+      "perturbation": "口语化",
+      "expected": [
+        "A20",
+        "A30"
+      ],
+      "covered@2": false,
+      "covered@4": true,
+      "n_ev@2": 5,
+      "judged_insufficient": true,
+      "judge": "不足",
+      "after_expand_sufficient": true,
+      "judge_expanded": "不足",
+      "cov@2": 0.0,
+      "cov@4": 0.5
+    },
+    {
+      "case_id": "HE001",
+      "question": "普通项目临时户启用当天可以付吗？",
+      "perturbation": "省略限定",
+      "expected": [
+        "A18"
+      ],
+      "covered@2": false,
+      "covered@4": true,
+      "n_ev@2": 5,
+      "judged_insufficient": true,
+      "judge": "不足",
+      "after_expand_sufficient": true,
+      "judge_expanded": "不足",
+      "cov@2": 0.0,
+      "cov@4": 1.0
+    },
+    {
+      "case_id": "HE002",
+      "question": "开专户最基本要交什么，付款额度怎么控？",
+      "perturbation": "省略限定",
+      "expected": [
+        "A01"
+      ],
+      "covered@2": false,
+      "covered@4": false,
+      "n_ev@2": 4,
+      "judged_insufficient": true,
+      "judge": "不足",
+      "after_expand_sufficient": true,
+      "judge_expanded": "不足",
+      "cov@2": 0.0,
+      "cov@4": 0.0
+    },
+    {
+      "case_id": "HE003",
+      "question": "一般户是当天就能付款吗？",
+      "perturbation": "省略限定",
+      "expected": [
+        "A14"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7,
+      "judged_insufficient": true,
+      "judge": "不足",
+      "after_expand_sufficient": true,
+      "judge_expanded": "不足",
+      "cov@2": 1.0,
+      "cov@4": 1.0
+    },
+    {
+      "case_id": "HE004",
+      "question": "普通企业开基本户？",
+      "perturbation": "省略限定",
+      "expected": [
+        "A09"
+      ],
+      "covered@2": false,
+      "covered@4": true,
+      "n_ev@2": 7,
+      "judged_insufficient": true,
+      "judge": "不足",
+      "after_expand_sufficient": true,
+      "judge_expanded": "不足",
+      "cov@2": 0.0,
+      "cov@4": 1.0
+    },
+    {
+      "case_id": "HE005",
+      "question": "注册验资临时户最长能留多久？",
+      "perturbation": "省略限定",
+      "expected": [
+        "A17"
+      ],
+      "covered@2": false,
+      "covered@4": true,
+      "n_ev@2": 8,
+      "judged_insufficient": true,
+      "judge": "不足",
+      "after_expand_sufficient": true,
+      "judge_expanded": "不足",
+      "cov@2": 0.0,
+      "cov@4": 1.0
+    },
+    {
+      "case_id": "HE012",
+      "question": "高风险国家一笔5万元跨境人民币付款？",
+      "perturbation": "省略限定",
+      "expected": [
+        "A69",
+        "A72",
+        "A21"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7,
+      "judged_insufficient": false,
+      "judge": "充分",
+      "cov@2": 0.3333333333333333,
+      "cov@4": 0.6666666666666666
+    },
+    {
+      "case_id": "HE015",
+      "question": "修订稿写单笔500万、一天1500万、第二天就能付，客户说按新数字更方便？",
+      "perturbation": "省略限定",
+      "expected": [
+        "A02",
+        "A06",
+        "A28"
+      ],
+      "covered@2": false,
+      "covered@4": true,
+      "n_ev@2": 6,
+      "judged_insufficient": true,
+      "judge": "不足",
+      "after_expand_sufficient": true,
+      "judge_expanded": "不足",
+      "cov@2": 0.0,
+      "cov@4": 0.3333333333333333
+    },
+    {
+      "case_id": "HE017",
+      "question": "客户说贷款已经批了，但拿不出授信审批通知和受托支付清单，只给了工程合同？",
+      "perturbation": "省略限定",
+      "expected": [
+        "A32",
+        "A27",
+        "A30"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7,
+      "judged_insufficient": true,
+      "judge": "不足",
+      "after_expand_sufficient": true,
+      "judge_expanded": "不足",
+      "cov@2": 0.3333333333333333,
+      "cov@4": 0.3333333333333333
+    },
+    {
+      "case_id": "HE018",
+      "question": "成都工程款补充通知只加材料？",
+      "perturbation": "省略限定",
+      "expected": [
+        "A02",
+        "A21",
+        "A22",
+        "A24"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 4,
+      "judged_insufficient": false,
+      "judge": "充分",
+      "cov@2": 0.25,
+      "cov@4": 0.75
+    },
+    {
+      "case_id": "HE022",
+      "question": "企业注册地、经营地和项目地完全不同，客户只说“集团统一安排”？",
+      "perturbation": "省略限定",
+      "expected": [
+        "A27",
+        "A30"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 4,
+      "judged_insufficient": false,
+      "judge": "充分",
+      "cov@2": 1.0,
+      "cov@4": 1.0
+    },
+    {
+      "case_id": "HE023",
+      "question": "为什么今天开户系统一直报错？",
+      "perturbation": "省略限定",
+      "expected": [
+        "A30"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7,
+      "judged_insufficient": true,
+      "judge": "不足",
+      "after_expand_sufficient": true,
+      "judge_expanded": "不足",
+      "cov@2": 1.0,
+      "cov@4": 1.0
+    },
+    {
+      "case_id": "HM003",
+      "question": "成都的建筑公司开工程款专户，五项必备材料分别是什么；还有，普通企业开一般户，除了营业执照和身份材料，还要证明什么？",
+      "perturbation": "跨文档合并",
+      "expected": [
+        "A02",
+        "A14"
+      ],
+      "covered@2": false,
+      "covered@4": true,
+      "n_ev@2": 4,
+      "judged_insufficient": true,
+      "judge": "不足",
+      "after_expand_sufficient": true,
+      "judge_expanded": "不足",
+      "cov@2": 0.0,
+      "cov@4": 0.5
+    },
+    {
+      "case_id": "HM004",
+      "question": "一家公司能在不同网点各开一个基本户吗，另外，承兑保证金已经缴足并冻结了，企业能从这个账户给供应商正常转账吗？",
+      "perturbation": "跨文档合并",
+      "expected": [
+        "A09",
+        "A20"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 6,
+      "judged_insufficient": true,
+      "judge": "不足",
+      "after_expand_sufficient": true,
+      "judge_expanded": "不足",
+      "cov@2": 0.5,
+      "cov@4": 1.0
+    },
+    {
+      "case_id": "HM009",
+      "question": "电商平台按真实订单给入驻商户结算，应使用哪种专户，另外，境外股东汇入注册资本，银行应当给企业开哪类外汇账户？",
+      "perturbation": "跨文档合并",
+      "expected": [
+        "A77",
+        "A78",
+        "A73",
+        "A74"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7,
+      "judged_insufficient": true,
+      "judge": "不足",
+      "after_expand_sufficient": false,
+      "judge_expanded": "充分",
+      "cov@2": 0.25,
+      "cov@4": 0.5
+    },
+    {
+      "case_id": "HM010",
+      "question": "一个账户写着监管、另一个写着保证金，客户说都是银行控制资金，能按同一套付款规则处理吗，顺带问下，上海普通企业开基本户，为什么不能直接用全国基本户的500万、2000万口径？",
+      "perturbation": "跨文档合并",
+      "expected": [
+        "A20",
+        "A32",
+        "A09",
+        "A10",
+        "A23"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7,
+      "judged_insufficient": true,
+      "judge": "不足",
+      "after_expand_sufficient": true,
+      "judge_expanded": "不足",
+      "cov@2": 0.4,
+      "cov@4": 0.6
+    },
+    {
+      "case_id": "HM015",
+      "question": "境外捐赠开户2月已经审批，3月后资金才到账，还能不做新通知要求的核验吗，顺带问下，预算单位新办非税收入归集专户，旧规程仍能检索到，入账和划缴按哪版执行？",
+      "perturbation": "跨文档合并",
+      "expected": [
+        "A53",
+        "A56",
+        "A21",
+        "A49",
+        "A51"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7,
+      "judged_insufficient": true,
+      "judge": "不足",
+      "after_expand_sufficient": false,
+      "judge_expanded": "充分",
+      "cov@2": 0.4,
+      "cov@4": 0.6
+    },
+    {
+      "case_id": "HM019",
+      "question": "成都建筑公司现在开工程款专户，建设单位在合同里明确要求资金监管，材料、核验、额度和审；还有，成都工程款的新通知只写了监管材料，为什么回答限额时还得看原来的规程？",
+      "perturbation": "跨文档合并",
+      "expected": [
+        "A02",
+        "A22",
+        "A24",
+        "A27",
+        "A21"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 4,
+      "judged_insufficient": true,
+      "judge": "不足",
+      "after_expand_sufficient": true,
+      "judge_expanded": "不足",
+      "cov@2": 0.2,
+      "cov@4": 0.4
+    },
+    {
+      "case_id": "HT001",
+      "question": "公司承接的是境内工程，项目当地没出专门规定，这种工程款帐户按什么范围来判断？",
+      "perturbation": "同音错别字",
+      "expected": [
+        "A01"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 8,
+      "judged_insufficient": true,
+      "judge": "不足",
+      "after_expand_sufficient": true,
+      "judge_expanded": "不足",
+      "cov@2": 1.0,
+      "cov@4": 1.0
+    },
+    {
+      "case_id": "HT002",
+      "question": "普通企业开一般户，除了营业执照和身份才料，还要证明什么？",
+      "perturbation": "同音错别字",
+      "expected": [
+        "A14"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 8,
+      "judged_insufficient": true,
+      "judge": "不足",
+      "after_expand_sufficient": true,
+      "judge_expanded": "不足",
+      "cov@2": 1.0,
+      "cov@4": 1.0
+    },
+    {
+      "case_id": "HT004",
+      "question": "承兑责任结束以后，保证金帐户怎么处理？",
+      "perturbation": "同音错别字",
+      "expected": [
+        "A20"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 6,
+      "judged_insufficient": true,
+      "judge": "不足",
+      "after_expand_sufficient": true,
+      "judge_expanded": "不足",
+      "cov@2": 1.0,
+      "cov@4": 1.0
+    },
+    {
+      "case_id": "HT009",
+      "question": "一个帐户写着监管、另一个写着保证金，客户说都是银行控制资金，能按同一套付款规则处理吗？",
+      "perturbation": "同音错别字",
+      "expected": [
+        "A20",
+        "A32"
+      ],
+      "covered@2": false,
+      "covered@4": true,
+      "n_ev@2": 7,
+      "judged_insufficient": true,
+      "judge": "不足",
+      "after_expand_sufficient": false,
+      "judge_expanded": "充分",
+      "cov@2": 0.0,
+      "cov@4": 1.0
+    },
+    {
+      "case_id": "HT015",
+      "question": "现在上海普通基本户能不能只看参数调整通知，不再看原来的基础归程？",
+      "perturbation": "同音错别字",
+      "expected": [
+        "A10",
+        "A21",
+        "A23",
+        "A29"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 4,
+      "judged_insufficient": false,
+      "judge": "充分",
+      "cov@2": 0.5,
+      "cov@4": 0.75
+    },
+    {
+      "case_id": "HT025",
+      "question": "帐户已经用了半年，现在资金用途彻底变了，原开户结论还能继续沿用吗？",
+      "perturbation": "同音错别字",
+      "expected": [
+        "A21",
+        "A27"
+      ],
+      "covered@2": false,
+      "covered@4": false,
+      "n_ev@2": 8,
+      "judged_insufficient": true,
+      "judge": "不足",
+      "after_expand_sufficient": true,
+      "judge_expanded": "不足",
+      "cov@2": 0.0,
+      "cov@4": 0.0
+    }
+  ],
+  "rows_all": [
+    {
+      "case_id": "HC001",
+      "question": "我这边想打听下，制造企业的环保备案回执上还是旧公司名，其他材料都齐了能先开一般户吗哈？",
+      "perturbation": "口语化",
+      "expected": [
+        "A15"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7
+    },
+    {
+      "case_id": "HC002",
+      "question": "诶，想问下，外省公司到成都做已经备案的施工项目，想开临时那个户，照着条件是什么来着？",
+      "perturbation": "口语化",
+      "expected": [
+        "A07"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 8
+    },
+    {
+      "case_id": "HC003",
+      "question": "我这边想打听下，我们在没有地方细则的城市做工程，开工程那个户最基本要交什么，付款额度怎么控哈？",
+      "perturbation": "口语化",
+      "expected": [
+        "A01"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 8
+    },
+    {
+      "case_id": "HC004",
+      "question": "我这边想打听下，上海自贸区企业开基本户，最关键的专项回执是什么啊？",
+      "perturbation": "口语化",
+      "expected": [
+        "A11"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 8
+    },
+    {
+      "case_id": "HC005",
+      "question": "不好意思啊，苏州制造企业开一般户，比普通企业多交什么，付款参数有变化吗呀？",
+      "perturbation": "口语化",
+      "expected": [
+        "A15"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 8
+    },
+    {
+      "case_id": "HC006",
+      "question": "不好意思啊，成都、上海、苏州的工程那个户，地方上各自最容易漏掉的材料是什么呢？",
+      "perturbation": "口语化",
+      "expected": [
+        "A02",
+        "A03",
+        "A04"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7
+    },
+    {
+      "case_id": "HC007",
+      "question": "我这边想打听下，信用证付款日用企业自有资金向受益人付货款，为什么不是保证金账户哈？",
+      "perturbation": "口语化",
+      "expected": [
+        "A85",
+        "A86"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 6
+    },
+    {
+      "case_id": "HC008",
+      "question": "随手问一句，企业已经有基本户了，还想再开一个日常主账户，能不能用一般户顶上啊？",
+      "perturbation": "口语化",
+      "expected": [
+        "A09",
+        "A14"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7
+    },
+    {
+      "case_id": "HC009",
+      "question": "随手问一句，行政事业性收费当天要归集上缴，银行应给预算单位开哪种账户呢？",
+      "perturbation": "口语化",
+      "expected": [
+        "A49",
+        "A50"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7
+    },
+    {
+      "case_id": "HC010",
+      "question": "诶，想问下，高新技术企业承接工程项目，开工程款账户还要套高企一般户规则吗啊？",
+      "perturbation": "口语化",
+      "expected": [
+        "A01",
+        "A16"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 8
+    },
+    {
+      "case_id": "HC011",
+      "question": "那个，麻烦问一句，老上海普通基本户换了主要经营场所并做重大业务变更，参数和材料还按原来锁死吗哈？",
+      "perturbation": "口语化",
+      "expected": [
+        "A10",
+        "A21",
+        "A23",
+        "A29"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 4
+    },
+    {
+      "case_id": "HC012",
+      "question": "诶，想问下，成都工程那个户现在的资质证书必须是纸质原件吗，电子证照行不行哈？",
+      "perturbation": "口语化",
+      "expected": [
+        "A02",
+        "A24"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 4
+    },
+    {
+      "case_id": "HC013",
+      "question": "我这边想打听下，商户24小时退款率到了12%，2026年3月后平台还能继续自动结算吗呀？",
+      "perturbation": "口语化",
+      "expected": [
+        "A77",
+        "A80",
+        "A21"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7
+    },
+    {
+      "case_id": "HC014",
+      "question": "诶，想问下，并购分阶段放款在11月已审批，首笔却在12月后支付，尾款和交割条件按旧规则吗哈？",
+      "perturbation": "口语化",
+      "expected": [
+        "A41",
+        "A44",
+        "A21"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7
+    },
+    {
+      "case_id": "HC015",
+      "question": "随手问一句，老成都工程款账户后来换了项目和用途，还是照开户那年的旧参数走吗啊？",
+      "perturbation": "口语化",
+      "expected": [
+        "A21",
+        "A28",
+        "A02"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7
+    },
+    {
+      "case_id": "HC016",
+      "question": "不好意思啊，普通项目临时户写着T+0，材料还差一份项目合同，能不能启用当天先付200万来着？",
+      "perturbation": "口语化",
+      "expected": [
+        "A18",
+        "A26",
+        "A27"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 5
+    },
+    {
+      "case_id": "HC017",
+      "question": "诶，想问下，某成员行绕过代理行直接发来付款指令，项目材料都齐，账户行能执行吗呀？",
+      "perturbation": "口语化",
+      "expected": [
+        "A93",
+        "A96"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7
+    },
+    {
+      "case_id": "HC018",
+      "question": "我这边想打听下，成都工程款资料一份不少，但合同、立项和监管那个协议里的项目名不一致，该怎么处理啊？",
+      "perturbation": "口语化",
+      "expected": [
+        "A02",
+        "A22",
+        "A24",
+        "A27"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 4
+    },
+    {
+      "case_id": "HC019",
+      "question": "不好意思啊，境内捐赠人汇600万元，但要求项目结束后向其关联方返还一笔顾问费，能收吗呀？",
+      "perturbation": "口语化",
+      "expected": [
+        "A53",
+        "A56"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7
+    },
+    {
+      "case_id": "HC020",
+      "question": "不好意思啊，便利化客户凭支付命令先办资本金结汇后，银行可以不再抽查吗呀？",
+      "perturbation": "口语化",
+      "expected": [
+        "A73",
+        "A76"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 6
+    },
+    {
+      "case_id": "HC021",
+      "question": "那个，麻烦问一句，银团代理行发生变更，但还没取得多数份额同意，账户行能先接受新代理行指令吗啊？",
+      "perturbation": "口语化",
+      "expected": [
+        "A93",
+        "A96"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7
+    },
+    {
+      "case_id": "HC022",
+      "question": "不好意思啊，苏州工程那个户柜面付600万、网银又付400万，能说两个渠道各没到日限额吗呢？",
+      "perturbation": "口语化",
+      "expected": [
+        "A04",
+        "A26"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7
+    },
+    {
+      "case_id": "HC023",
+      "question": "随手问一句，客户只说要办房地产监管账户，没说明进来的是预售款还是股东资本，能直接给额度吗啊？",
+      "perturbation": "口语化",
+      "expected": [
+        "A33",
+        "A34",
+        "A30"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7
+    },
+    {
+      "case_id": "HC024",
+      "question": "那个，麻烦问一句，捐赠人要求慈善项目向其指定公司返还1%顾问费，银行能按捐赠条件执行吗呢？",
+      "perturbation": "口语化",
+      "expected": [
+        "A53",
+        "A56"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7
+    },
+    {
+      "case_id": "HC025",
+      "question": "我这边想打听下，承兑保证金专户没有写普通单笔限额，我能参照基本户给它设500万吗哈？",
+      "perturbation": "口语化",
+      "expected": [
+        "A20",
+        "A30"
+      ],
+      "covered@2": false,
+      "covered@4": true,
+      "n_ev@2": 5
+    },
+    {
+      "case_id": "HE001",
+      "question": "普通项目临时户启用当天可以付吗？",
+      "perturbation": "省略限定",
+      "expected": [
+        "A18"
+      ],
+      "covered@2": false,
+      "covered@4": true,
+      "n_ev@2": 5
+    },
+    {
+      "case_id": "HE002",
+      "question": "开专户最基本要交什么，付款额度怎么控？",
+      "perturbation": "省略限定",
+      "expected": [
+        "A01"
+      ],
+      "covered@2": false,
+      "covered@4": false,
+      "n_ev@2": 4
+    },
+    {
+      "case_id": "HE003",
+      "question": "一般户是当天就能付款吗？",
+      "perturbation": "省略限定",
+      "expected": [
+        "A14"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7
+    },
+    {
+      "case_id": "HE004",
+      "question": "普通企业开基本户？",
+      "perturbation": "省略限定",
+      "expected": [
+        "A09"
+      ],
+      "covered@2": false,
+      "covered@4": true,
+      "n_ev@2": 7
+    },
+    {
+      "case_id": "HE005",
+      "question": "注册验资临时户最长能留多久？",
+      "perturbation": "省略限定",
+      "expected": [
+        "A17"
+      ],
+      "covered@2": false,
+      "covered@4": true,
+      "n_ev@2": 8
+    },
+    {
+      "case_id": "HE006",
+      "question": "客户只说要开保证金账户？",
+      "perturbation": "省略限定",
+      "expected": [
+        "A20",
+        "A31",
+        "A30"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7
+    },
+    {
+      "case_id": "HE007",
+      "question": "企业只委托银行做票据质押登记和托收，没有票据池融资敞口？",
+      "perturbation": "省略限定",
+      "expected": [
+        "A89",
+        "A90"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7
+    },
+    {
+      "case_id": "HE008",
+      "question": "企业已经有基本户了，还想再开一个日常主账户？",
+      "perturbation": "省略限定",
+      "expected": [
+        "A09",
+        "A14"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7
+    },
+    {
+      "case_id": "HE009",
+      "question": "成都、上海、苏州的专户，地方上各自最容易漏掉的材料是什么？",
+      "perturbation": "省略限定",
+      "expected": [
+        "A02",
+        "A03",
+        "A04"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7
+    },
+    {
+      "case_id": "HE010",
+      "question": "付款人和收款人都在境内，合同也是人民币结算？",
+      "perturbation": "省略限定",
+      "expected": [
+        "A69",
+        "A70"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 6
+    },
+    {
+      "case_id": "HE011",
+      "question": "上海普通基本户参数调整后？",
+      "perturbation": "省略限定",
+      "expected": [
+        "A10",
+        "A21",
+        "A23",
+        "A29"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 4
+    },
+    {
+      "case_id": "HE012",
+      "question": "高风险国家一笔5万元跨境人民币付款？",
+      "perturbation": "省略限定",
+      "expected": [
+        "A69",
+        "A72",
+        "A21"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7
+    },
+    {
+      "case_id": "HE013",
+      "question": "社保经办机构新办基金归集专户，检索混入废止版本？",
+      "perturbation": "省略限定",
+      "expected": [
+        "A61",
+        "A63",
+        "A21"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7
+    },
+    {
+      "case_id": "HE014",
+      "question": "回看2025年3月20日的上海普通基本户？",
+      "perturbation": "省略限定",
+      "expected": [
+        "A10",
+        "A23",
+        "A29"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 4
+    },
+    {
+      "case_id": "HE015",
+      "question": "修订稿写单笔500万、一天1500万、第二天就能付，客户说按新数字更方便？",
+      "perturbation": "省略限定",
+      "expected": [
+        "A02",
+        "A06",
+        "A28"
+      ],
+      "covered@2": false,
+      "covered@4": true,
+      "n_ev@2": 6
+    },
+    {
+      "case_id": "HE016",
+      "question": "成都工资专户刚过T+1，第一批正好500万？",
+      "perturbation": "省略限定",
+      "expected": [
+        "A08",
+        "A26"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7
+    },
+    {
+      "case_id": "HE017",
+      "question": "客户说贷款已经批了，但拿不出授信审批通知和受托支付清单，只给了工程合同？",
+      "perturbation": "省略限定",
+      "expected": [
+        "A32",
+        "A27",
+        "A30"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7
+    },
+    {
+      "case_id": "HE018",
+      "question": "成都工程款补充通知只加材料？",
+      "perturbation": "省略限定",
+      "expected": [
+        "A02",
+        "A21",
+        "A22",
+        "A24"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 4
+    },
+    {
+      "case_id": "HE019",
+      "question": "上海普通基本户刚按新参数启用，就出现集中转入、多人分散转出？",
+      "perturbation": "省略限定",
+      "expected": [
+        "A10",
+        "A23",
+        "A27"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 4
+    },
+    {
+      "case_id": "HE020",
+      "question": "成都工程款资料一份不少，但合同、立项和监管协议里的项目名不一致？",
+      "perturbation": "省略限定",
+      "expected": [
+        "A02",
+        "A22",
+        "A24",
+        "A27"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 4
+    },
+    {
+      "case_id": "HE021",
+      "question": "成都专户周一启用，周三是法定节假日，周四能付吗？",
+      "perturbation": "省略限定",
+      "expected": [
+        "A02",
+        "A26"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 5
+    },
+    {
+      "case_id": "HE022",
+      "question": "企业注册地、经营地和项目地完全不同，客户只说“集团统一安排”？",
+      "perturbation": "省略限定",
+      "expected": [
+        "A27",
+        "A30"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 4
+    },
+    {
+      "case_id": "HE023",
+      "question": "为什么今天开户系统一直报错？",
+      "perturbation": "省略限定",
+      "expected": [
+        "A30"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7
+    },
+    {
+      "case_id": "HE024",
+      "question": "建设单位口头说要监管，客户答应后面补协议，成都专户能先按监管场景开吗？",
+      "perturbation": "省略限定",
+      "expected": [
+        "A22",
+        "A24",
+        "A27"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 4
+    },
+    {
+      "case_id": "HE025",
+      "question": "成都专户一笔正好300万，是低于限额所以直接过，还是要触发控制？",
+      "perturbation": "省略限定",
+      "expected": [
+        "A02",
+        "A26"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 6
+    },
+    {
+      "case_id": "HT001",
+      "question": "公司承接的是境内工程，项目当地没出专门规定，这种工程款帐户按什么范围来判断？",
+      "perturbation": "同音错别字",
+      "expected": [
+        "A01"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 8
+    },
+    {
+      "case_id": "HT002",
+      "question": "普通企业开一般户，除了营业执照和身份才料，还要证明什么？",
+      "perturbation": "同音错别字",
+      "expected": [
+        "A14"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 8
+    },
+    {
+      "case_id": "HT003",
+      "question": "上海工城款专户付款上限和启用等待期是多少？",
+      "perturbation": "同音错别字",
+      "expected": [
+        "A03"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7
+    },
+    {
+      "case_id": "HT004",
+      "question": "承兑责任结束以后，保证金帐户怎么处理？",
+      "perturbation": "同音错别字",
+      "expected": [
+        "A20"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 6
+    },
+    {
+      "case_id": "HT005",
+      "question": "公司注册地址在上海自贸试验区，开日常结算主帐户走普通上海口径还是自贸区口径？",
+      "perturbation": "同音错别字",
+      "expected": [
+        "A11",
+        "A12"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 8
+    },
+    {
+      "case_id": "HT006",
+      "question": "都是保证金转户，银行承兑和供应链保函的开户才料能共用一套吗？",
+      "perturbation": "同音错别字",
+      "expected": [
+        "A20",
+        "A31"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 5
+    },
+    {
+      "case_id": "HT007",
+      "question": "基金会用服务收入发工资和付审计费，能走慈善捐赠转户吗？",
+      "perturbation": "同音错别字",
+      "expected": [
+        "A53",
+        "A54"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7
+    },
+    {
+      "case_id": "HT008",
+      "question": "这次只是普通股权转让收付款，还需要开并购资金监管帐户吗？",
+      "perturbation": "同音错别字",
+      "expected": [
+        "A41",
+        "A42"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7
+    },
+    {
+      "case_id": "HT009",
+      "question": "一个帐户写着监管、另一个写着保证金，客户说都是银行控制资金，能按同一套付款规则处理吗？",
+      "perturbation": "同音错别字",
+      "expected": [
+        "A20",
+        "A32"
+      ],
+      "covered@2": false,
+      "covered@4": true,
+      "n_ev@2": 7
+    },
+    {
+      "case_id": "HT010",
+      "question": "公司注册在上海，但工程项目在苏州，工城款转户按上海还是苏州？",
+      "perturbation": "同音错别字",
+      "expected": [
+        "A03",
+        "A04"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 8
+    },
+    {
+      "case_id": "HT011",
+      "question": "参数更新后，上海普通基本户还要经营场所租赁被案证明吗？",
+      "perturbation": "同音错别字",
+      "expected": [
+        "A10",
+        "A23"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7
+    },
+    {
+      "case_id": "HT012",
+      "question": "现在成都工程款专户没有正式资金监管要求，还要强制交监官协议吗？",
+      "perturbation": "同音错别字",
+      "expected": [
+        "A02",
+        "A22",
+        "A24"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 4
+    },
+    {
+      "case_id": "HT013",
+      "question": "2026年1月后变更债券募集资金用途，只有公司决议，能先划款再补其他才料吗？",
+      "perturbation": "同音错别字",
+      "expected": [
+        "A45",
+        "A48",
+        "A21"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7
+    },
+    {
+      "case_id": "HT014",
+      "question": "维修资金紧急支用在10月批过，11月以后才执行，能继续按原流程等才料吗？",
+      "perturbation": "同音错别字",
+      "expected": [
+        "A37",
+        "A40",
+        "A21"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 6
+    },
+    {
+      "case_id": "HT015",
+      "question": "现在上海普通基本户能不能只看参数调整通知，不再看原来的基础归程？",
+      "perturbation": "同音错别字",
+      "expected": [
+        "A10",
+        "A21",
+        "A23",
+        "A29"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 4
+    },
+    {
+      "case_id": "HT016",
+      "question": "成都工城款补充通知只加材料，完整回答需要同时保留哪些基础结论？",
+      "perturbation": "同音错别字",
+      "expected": [
+        "A02",
+        "A21",
+        "A22",
+        "A24"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 4
+    },
+    {
+      "case_id": "HT017",
+      "question": "高新企业已有基本户，想开研发借款结算的一般户，才料、参数和证书到期后的处理怎么说？",
+      "perturbation": "同音错别字",
+      "expected": [
+        "A14",
+        "A16",
+        "A21"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 8
+    },
+    {
+      "case_id": "HT018",
+      "question": "客户问“保证金帐户冻结后多久能取”，能直接给一个天数吗？",
+      "perturbation": "同音错别字",
+      "expected": [
+        "A20",
+        "A31",
+        "A30"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 6
+    },
+    {
+      "case_id": "HT019",
+      "question": "客户说建设单位口头要求监管，但拿不出书面文件，成都工程款转户要不要把监管协议列成已满足？",
+      "perturbation": "同音错别字",
+      "expected": [
+        "A02",
+        "A22",
+        "A24",
+        "A30"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 4
+    },
+    {
+      "case_id": "HT020",
+      "question": "预售转户要付280万元重点监管款，监理已确认但建设单位还没确认，能付款吗？",
+      "perturbation": "同音错别字",
+      "expected": [
+        "A33",
+        "A36"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7
+    },
+    {
+      "case_id": "HT021",
+      "question": "项目临时户起用当天付200万，刚好等于单笔上限，系统怎么做？",
+      "perturbation": "同音错别字",
+      "expected": [
+        "A18",
+        "A26"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7
+    },
+    {
+      "case_id": "HT022",
+      "question": "企业只说要开资本市场资金帐户，没说明是债券发行款还是ABS回款，能直接办理吗？",
+      "perturbation": "同音错别字",
+      "expected": [
+        "A45",
+        "A46",
+        "A30"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 6
+    },
+    {
+      "case_id": "HT023",
+      "question": "信用证结算款能暂时存在保证金帐户里，付款日再统一划出吗？",
+      "perturbation": "同音错别字",
+      "expected": [
+        "A85",
+        "A86"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 6
+    },
+    {
+      "case_id": "HT024",
+      "question": "我想给公司开个转户，才料带什么？",
+      "perturbation": "同音错别字",
+      "expected": [
+        "A30"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 4
+    },
+    {
+      "case_id": "HT025",
+      "question": "帐户已经用了半年，现在资金用途彻底变了，原开户结论还能继续沿用吗？",
+      "perturbation": "同音错别字",
+      "expected": [
+        "A21",
+        "A27"
+      ],
+      "covered@2": false,
+      "covered@4": false,
+      "n_ev@2": 8
+    },
+    {
+      "case_id": "HM001",
+      "question": "承兑保证金已经缴足并冻结了，企业能从这个账户给供应商正常转账吗，顺带问下，上海普通企业基本户现在是谁终审，最近的参数调整有没有把审批部门也改掉？",
+      "perturbation": "跨文档合并",
+      "expected": [
+        "A20",
+        "A10",
+        "A23"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 3
+    },
+    {
+      "case_id": "HM002",
+      "question": "公司在注册地以外做备案施工项目，按全国口径开临时户要哪些证明；还有，工资专户一批最多发多少、一天最多发多少，启用后多久能代发？",
+      "perturbation": "跨文档合并",
+      "expected": [
+        "A19",
+        "A08"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 8
+    },
+    {
+      "case_id": "HM003",
+      "question": "成都的建筑公司开工程款专户，五项必备材料分别是什么；还有，普通企业开一般户，除了营业执照和身份材料，还要证明什么？",
+      "perturbation": "跨文档合并",
+      "expected": [
+        "A02",
+        "A14"
+      ],
+      "covered@2": false,
+      "covered@4": true,
+      "n_ev@2": 4
+    },
+    {
+      "case_id": "HM004",
+      "question": "一家公司能在不同网点各开一个基本户吗，另外，承兑保证金已经缴足并冻结了，企业能从这个账户给供应商正常转账吗？",
+      "perturbation": "跨文档合并",
+      "expected": [
+        "A09",
+        "A20"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 6
+    },
+    {
+      "case_id": "HM005",
+      "question": "制造企业的环保备案回执上还是旧公司名，其他材料都齐了能先开一般户吗，顺带问下，成都工程款专户最后要走到哪个部门，能不能系统自动终审？",
+      "perturbation": "跨文档合并",
+      "expected": [
+        "A15",
+        "A02"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7
+    },
+    {
+      "case_id": "HM006",
+      "question": "单位和职工按月缴存的住房公积金，应进入哪个账户，顺带问下，法院已经指定破产管理人接管资金，这时应开哪类专户？",
+      "perturbation": "跨文档合并",
+      "expected": [
+        "A65",
+        "A66",
+        "A57",
+        "A58"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 6
+    },
+    {
+      "case_id": "HM007",
+      "question": "电商平台按自有订单向商户结算，能改用客户备付金存管账户吗，另外，企业已被法院受理破产并指定管理人，还能按自行清算账户办理资金收付吗？",
+      "perturbation": "跨文档合并",
+      "expected": [
+        "A77",
+        "A78",
+        "A57",
+        "A58"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7
+    },
+    {
+      "case_id": "HM008",
+      "question": "账户只归集企业和职工年金缴费，能按社保基金归集专户开户吗，顺带问下，公司发债募集的资金到账后，应归集到哪类专户？",
+      "perturbation": "跨文档合并",
+      "expected": [
+        "A61",
+        "A62",
+        "A45",
+        "A46"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7
+    },
+    {
+      "case_id": "HM009",
+      "question": "电商平台按真实订单给入驻商户结算，应使用哪种专户，另外，境外股东汇入注册资本，银行应当给企业开哪类外汇账户？",
+      "perturbation": "跨文档合并",
+      "expected": [
+        "A77",
+        "A78",
+        "A73",
+        "A74"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7
+    },
+    {
+      "case_id": "HM010",
+      "question": "一个账户写着监管、另一个写着保证金，客户说都是银行控制资金，能按同一套付款规则处理吗，顺带问下，上海普通企业开基本户，为什么不能直接用全国基本户的500万、2000万口径？",
+      "perturbation": "跨文档合并",
+      "expected": [
+        "A20",
+        "A32",
+        "A09",
+        "A10",
+        "A23"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7
+    },
+    {
+      "case_id": "HM011",
+      "question": "去年开的上海普通基本户已经销了，今年重新开户，还能沿用原账户的旧参数吗；还有，自贸区小微企业在4月15日以后新开户，是跟普通企业的新参数还是原来的自贸区参数？",
+      "perturbation": "跨文档合并",
+      "expected": [
+        "A21",
+        "A23",
+        "A29",
+        "A11",
+        "A12"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 4
+    },
+    {
+      "case_id": "HM012",
+      "question": "基金会现在申请慈善捐赠专户，知识库返回现行版和旧版，材料审核看哪份，顺带问下，资本金便利化客户被列为高风险，2026年2月后还能先凭支付命令办理吗？",
+      "perturbation": "跨文档合并",
+      "expected": [
+        "A53",
+        "A55",
+        "A21",
+        "A73",
+        "A76"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7
+    },
+    {
+      "case_id": "HM013",
+      "question": "上海普通基本户正好2025年4月15日新受理，限额和启用时间怎么定，顺带问下，上海普通基本户参数调整后，是不是开户材料、审批部门、账户用途也都一起换了？",
+      "perturbation": "跨文档合并",
+      "expected": [
+        "A10",
+        "A23",
+        "A29",
+        "A21"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 4
+    },
+    {
+      "case_id": "HM014",
+      "question": "2025年6月10日新办成都工程款专户，合同明确有建设单位资金监管，材料和参数怎么合，顺带问下，成都工程款业务正好在2025年3月1日新受理，能不能继续沿用2月的旧材料清单？",
+      "perturbation": "跨文档合并",
+      "expected": [
+        "A02",
+        "A22",
+        "A24",
+        "A05",
+        "A28"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 4
+    },
+    {
+      "case_id": "HM015",
+      "question": "境外捐赠开户2月已经审批，3月后资金才到账，还能不做新通知要求的核验吗，顺带问下，预算单位新办非税收入归集专户，旧规程仍能检索到，入账和划缴按哪版执行？",
+      "perturbation": "跨文档合并",
+      "expected": [
+        "A53",
+        "A56",
+        "A21",
+        "A49",
+        "A51"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7
+    },
+    {
+      "case_id": "HM016",
+      "question": "便利化客户凭支付命令先办资本金结汇后，银行可以不再抽查吗，顺带问下，委托人一部分资金来自银行借款，借款人又是其关联公司，只凭资金来源声明能受理吗？",
+      "perturbation": "跨文档合并",
+      "expected": [
+        "A73",
+        "A76",
+        "A97",
+        "A100"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 6
+    },
+    {
+      "case_id": "HM017",
+      "question": "低风险地区一笔1200万元跨境人民币付款，银行要重点核验什么；还有，苏州工程款材料里只有施工许可申请截图，项目很急，能先开号再补电子凭证吗？",
+      "perturbation": "跨文档合并",
+      "expected": [
+        "A69",
+        "A72",
+        "A04",
+        "A27",
+        "A30"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 8
+    },
+    {
+      "case_id": "HM018",
+      "question": "全国和成都两套工程款规则都检索到了，当前成都项目为什么要用成都规则，哪些参数不能混，顺带问下，成都工程款的新通知只写了监管材料，为什么回答限额时还得看原来的规程？",
+      "perturbation": "跨文档合并",
+      "expected": [
+        "A01",
+        "A02",
+        "A21",
+        "A28",
+        "A22"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 4
+    },
+    {
+      "case_id": "HM019",
+      "question": "成都建筑公司现在开工程款专户，建设单位在合同里明确要求资金监管，材料、核验、额度和审；还有，成都工程款的新通知只写了监管材料，为什么回答限额时还得看原来的规程？",
+      "perturbation": "跨文档合并",
+      "expected": [
+        "A02",
+        "A22",
+        "A24",
+        "A27",
+        "A21"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 4
+    },
+    {
+      "case_id": "HM020",
+      "question": "筹备公司验资户已经收了股东款，现在要付项目设备款，能付吗，下一步怎么处理，顺带问下，把未完成权属核验的托管票据算进去后比例达到120%，可以解除补足要求吗？",
+      "perturbation": "跨文档合并",
+      "expected": [
+        "A17",
+        "A25",
+        "A30",
+        "A89",
+        "A92"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7
+    },
+    {
+      "case_id": "HM021",
+      "question": "发行人想用债券募集资金向股东分红，金额很小，银行能付吗，顺带问下，并购总价1亿元，某一阶段想支付4500万元并只留5%尾款，可以吗？",
+      "perturbation": "跨文档合并",
+      "expected": [
+        "A45",
+        "A48",
+        "A41",
+        "A44"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7
+    },
+    {
+      "case_id": "HM022",
+      "question": "工资专户一批正好发500万，是不是只要名册都对就能直接过；还有，只有托管登记、没有融资敞口的票据，可以计入票据池可用质押价值吗？",
+      "perturbation": "跨文档合并",
+      "expected": [
+        "A08",
+        "A26",
+        "A89",
+        "A90"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7
+    },
+    {
+      "case_id": "HM023",
+      "question": "项目临时户启用当天付200万，刚好等于单笔上限，系统怎么做，另外，账户开好后连续小额试探、随后大额集中转入再分散转出，额度都没超，要不要管？",
+      "perturbation": "跨文档合并",
+      "expected": [
+        "A18",
+        "A26",
+        "A27",
+        "A01"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 4
+    },
+    {
+      "case_id": "HM024",
+      "question": "现在上海普通企业基本户周一启用，周二能付第一笔吗；还有，项目临时户启用当天付200万，刚好等于单笔上限，系统怎么做？",
+      "perturbation": "跨文档合并",
+      "expected": [
+        "A10",
+        "A23",
+        "A26",
+        "A29",
+        "A18"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 4
+    },
+    {
+      "case_id": "HM025",
+      "question": "上海自贸区网点周六几点下班，下午三点去还来得及吗；还有，保证金账户被挪用后，企业会按多少比例罚款？",
+      "perturbation": "跨文档合并",
+      "expected": [
+        "A30",
+        "A20",
+        "A31"
+      ],
+      "covered@2": true,
+      "covered@4": true,
+      "n_ev@2": 7
+    }
+  ]
+}

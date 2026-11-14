@@ -163,7 +163,10 @@ def generate(state: GraphState, config: RunnableConfig) -> dict:
             evidence=_render_evidence(evidence),
             degraded_note=degraded_note,
         )
-        answer = get_chat_model(channel_id, model).invoke(msgs).content.strip()
+        content = get_chat_model(channel_id, model).invoke(msgs).content
+        # 厂商 SDK 偶尔返回非 str content（list / None）；直接 .strip() 会抛
+        # AttributeError，而 `except LLMError` 抓不到，整轮问答就没了
+        answer = (content if isinstance(content, str) else str(content or "")).strip()
     except LLMError as e:
         failed = {
             "answer": f"生成失败：{e}",

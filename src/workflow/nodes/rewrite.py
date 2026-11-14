@@ -28,9 +28,14 @@ from src.workflow.nodes._common import entry, render_history
 from src.workflow.state import GraphState
 
 
-def _clean_query(text: str) -> str:
-    """把模型输出收敛成一行查询：去引号、去「查询：」前缀、只取首行。"""
-    t = (text or "").strip().strip("\"'“”‘’").strip()
+def _clean_query(text: object) -> str:
+    """把模型输出收敛成一行查询：去引号、去「查询：」前缀、只取首行。
+
+    参数按 object 收：厂商 SDK 可能返回非 str content（list / None），
+    直接 `.strip()` 会抛 AttributeError，`except LLMError` 抓不到。
+    """
+    s = text if isinstance(text, str) else str(text or "")
+    t = s.strip().strip("\"'“”‘’").strip()
     t = re.sub(r"^(改写后|新查询|查询)[：:]\s*", "", t)
     return t.splitlines()[0].strip() if t else ""
 

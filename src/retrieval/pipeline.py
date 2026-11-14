@@ -37,9 +37,10 @@ from src.retrieval.bm25 import BM25Index
 from src.retrieval.decompose import merge_evidence, split_intents
 from src.retrieval.normalize import has_content, normalize
 
-RECALL_K = 20  # 每路召回条数
+RECALL_K = 20  # 每路召回条数；放宽实测为负，见 recall_pool_scan.md
 RRF_K = 60  # RRF 常数
-RERANK_POOL = 20  # 进入重排的候选数
+# 不要放大：50/50 实测产品 −1.77pp，见 recall_pool_scan.md。
+RERANK_POOL = 20
 PACK_BUDGET_TOKENS = 3000  # 证据包 token 预算
 
 # U05 模板/近重复降权：dup_group 非空的块 score × (1−λ)。
@@ -57,6 +58,9 @@ RERANK_BLEND_ALPHA = 0.6
 # 产品入口使用的档位。提为常量供编排层写进 meta.retrieval_tier，
 # 使「这个答案用的哪档检索」可追溯，避免两处各写一个 4 而漂移。
 PRODUCT_TIER = 4
+
+# 全局块排序会被 63% 模板段挤占；M=2 由 100 题离线标定，见 grouped_evidence_design.md。
+GROUP_DOC_LIMIT = 2
 
 TIER_FEATURES = {
     1: {"use_keyword": False, "use_rerank": False, "use_version_filter": False},
@@ -123,6 +127,28 @@ def est_tokens(text: str) -> int:
     cjk = sum(1 for ch in text if ord(ch) > 0x2E80)
     ascii_chars = len(text) - cjk
     return cjk + math.ceil(ascii_chars / 4) if text else 0
+
+
+def _evidence_row(item: dict, rank: int, meta: dict | None = None) -> dict:
+    """把候选条目投影成对外 evidence 行。
+
+    chunk_id 与 page_start 不可省：引用 [n] 只映射到数组下标，缺了就无法定位块。
+    """
+    rows = meta if meta is not None else _by_id()
+    row = rows[item["chunk_id"]]
+    return {
+        "content": row["text"],
+        "chunk_id": item["chunk_id"],
+        "doc_id": row["doc_id"],
+        "doc_title": row["doc_title"],
+        "version": row["version"],
+        "status": row["status"],
+        "section": row["section"],
+        "page_start": row.get("page_start"),
+        "score": item["score"],
+        "rank": rank,
+        "hit_by": item.get("hit_by", [item.get("route", "semantic")]),
+    }
 
 
 def _det_sort(items: list[dict], score_key: str = "score") -> list[dict]:
@@ -208,7 +234,7 @@ def rerank_stage(
     query: str,
     fused: list[dict],
     *,
-    pool: int = RERANK_POOL,
+    pool: int | None = None,
     rel_threshold: float = 0.0,
     blend_alpha: float = RERANK_BLEND_ALPHA,
 ) -> list[dict]:
@@ -221,7 +247,7 @@ def rerank_stage(
     query 用**原文**而非归一文本：A/B 实测归一后 −0.11pp（噪声内），故保持现状。
     不改入参（fused 元素可能是缓存共享的）。
     """
-    pool_items = [dict(x) for x in fused[:pool]]
+    pool_items = [dict(x) for x in fused[: RERANK_POOL if pool is None else pool]]
     if not pool_items:
         return []
     meta = _by_id()
@@ -428,26 +454,8 @@ def run_chain(
 
     meta = _by_id()
 
-    def evi(item: dict, rank: int) -> dict:
-        row = meta[item["chunk_id"]]
-        return {
-            "content": row["text"],
-            # chunk_id 与 page_start 是段落级溯源的锚点，**产品路径也必须带**：
-            # 只给 doc_id/section 的话，引用 [n] 仅映射到数组下标，无法定位到块。
-            "chunk_id": item["chunk_id"],
-            "doc_id": row["doc_id"],
-            "doc_title": row["doc_title"],
-            "version": row["version"],
-            "status": row["status"],
-            "section": row["section"],
-            "page_start": row.get("page_start"),
-            "score": item["score"],
-            "rank": rank,
-            "hit_by": item.get("hit_by", [item.get("route", "semantic")]),
-        }
-
     pack_sorted = _det_sort(packed, "score") if packed else []
-    evidence = [evi(it, i) for i, it in enumerate(pack_sorted, start=1)]
+    evidence = [_evidence_row(it, i, meta) for i, it in enumerate(pack_sorted, start=1)]
     result = _skeleton(norm, tier=tier, filters_applied=filters_applied)
     result["evidence"] = evidence
     result["sources"] = list(dict.fromkeys(e["doc_id"] for e in evidence))
@@ -478,24 +486,107 @@ def run_chain(
     return result
 
 
-def retrieve(query: str, *, top_k: int = 5, exact: bool = True) -> dict:
-    """产品入口：默认当前实测最优配置（tier 4 全链 + U05 降权 + 多意图分解）。
+def _budget_for(limit: int) -> int:
+    """分组证据包的 token 预算，随文档份数线性缩放。
 
-    top_k 为证据包条数上限，与评测截断位置 EVAL_K 同义（evidence 条数 ≤ top_k）。
-    归一后无检索价值（空 / 纯标点 / 只剩「请问一下」这类填充词）时返回空证据包，
-    `query_status == "empty_query"`，由上层转「请补充问题」。
+    M=2 → 3000（与 `PACK_BUDGET_TOKENS` 一致，产品现状不变）；M=4 → 6000。
 
-    **多意图分解**：查询含子句边界的多意图标记时，拆成子查询分别检索再轮转合并，
-    总预算仍为 top_k。对上层透明——一次调用仍是一个 EvidencePack、一次 attempt，
-    图与 state 契约不变。分解详情记在 `query.sub_queries`，未分解时该键不存在。
+    **为什么不固定 3000**：`_group_by_docs` 对每份文档的首块无条件保留、
+    其余块按预算裁剪。预算不放大时，第 3、4 份文档往往只剩首块，答案若在文档
+    中部就被挡掉——扩覆盖会**自我抵消**，判据判了「不足」、图也扩了，证据却没有
+    实质变化（实测某题 M=4 只拿到 3664 tokens，而离线标定的 M=4 平均 5569）。
+    预算与份数绑定后，干预才名副其实；代价只落在被判不足的那部分查询上。
 
-    450 题实测链路（data/eval/reports/retrieval_eval.md，2026-11-12）：语义 0.765 →
-    +关键词RRF 0.791 → +混合重排 0.800 → +条件化版本过滤 0.820 → +模板降权 0.834。
-    分解在难集合并题上另 +6.4pp（全难集 +1.6pp），见 reports/decomposition_eval.md。
+    Args:
+        limit: 证据展开的文档份数。
+
+    Returns:
+        该份数对应的 token 预算。
     """
+    return int(round(PACK_BUDGET_TOKENS * max(limit, GROUP_DOC_LIMIT) / GROUP_DOC_LIMIT))
+
+
+def _group_by_docs(pack: dict, limit: int, *, budget: int | None = None) -> dict:
+    """把 Stage 1 的 top-k 证据展开成「文档分组证据包」。
+
+    跨文档块排序必被模板段挤占，故此处不做；未参与打分的块记 0.0 而不编造
+    相关度，每份文档首块无条件保留（与 `pack()` 同一语义）。
+
+    **`hit_by` 必须区分两种来源**：Stage 1 命中的块保留原召回路由（`semantic` /
+    `keyword`），只有为补齐文档而展开的块才标 `grouped`。早期实现把全部块统一标成
+    `grouped`，导致 `assess._signals` 的 `semantic_hit` 恒为 0——产品链路上
+    「零参数判据」从「永不触发」翻转成「每题都触发」，改写被无条件执行。
+    「命中路由」与「块从哪来」是两个维度，不能合并成一个字段。
+
+    Args:
+        pack: Stage 1 的 EvidencePack。
+        limit: 取前几份文档；≤0 时原样返回。
+        budget: 证据包 token 预算；None 时按 `_budget_for(limit)` 随份数缩放。
+
+    Returns:
+        字段契约与原 pack 一致，额外带 `query.group_docs` 与 `stats.grouped_docs`。
+    """
+    if limit <= 0 or pack.get("query_status") != "ok" or not pack.get("evidence"):
+        return pack
+    if budget is None:
+        budget = _budget_for(limit)
+
+    docs = list(dict.fromkeys(e["doc_id"] for e in pack["evidence"]))[:limit]
+    meta = _by_id()
+    by_doc: dict[str, list[str]] = {}
+    for cid, row in meta.items():
+        by_doc.setdefault(row["doc_id"], []).append(cid)
+    for v in by_doc.values():
+        v.sort()
+
+    stage_scores = {e["chunk_id"]: e["score"] for e in pack["evidence"]}
+    stage_routes = {e["chunk_id"]: list(e.get("hit_by") or []) for e in pack["evidence"]}
+    items: list[dict] = []
+    used = 0
+    for d in docs:
+        for j, cid in enumerate(by_doc.get(d, [])):
+            cost = est_tokens(meta[cid]["text"])
+            if j > 0 and items and used + cost > budget:
+                continue
+            items.append(
+                {
+                    "chunk_id": cid,
+                    "score": stage_scores.get(cid, 0.0),
+                    "hit_by": stage_routes.get(cid) or ["grouped"],
+                }
+            )
+            used += cost
+
+    evidence = [_evidence_row(it, i, meta) for i, it in enumerate(items, start=1)]
+    out = dict(pack)
+    out["query"] = {**pack["query"], "group_docs": limit}
+    out["evidence"] = evidence
+    out["sources"] = list(dict.fromkeys(e["doc_id"] for e in evidence))
+    out["stats"] = {
+        **pack["stats"],
+        "n_evidence": len(evidence),
+        "grouped_docs": docs,
+        "pack_tokens": used,
+        "top_score": max((e["score"] for e in evidence), default=None),
+    }
+    return out
+
+
+def retrieve(
+    query: str, *, top_k: int = 5, exact: bool = True, group_docs: int | None = None
+) -> dict:
+    """产品入口：tier 4 全链 + U05 降权 + 多意图分解 + 文档分组证据包。
+
+    分组模式下 `top_k` 只约束 Stage 1 候选块数，最终 evidence 条数由 `group_docs`
+    与 token 预算决定；`group_docs=0` 回到旧口径。450 题分档评测走 `run_chain`，
+    不受本函数影响，基线仍可比。
+
+    单/多意图两条路径都经过分组展开；一次调用仍是一个 EvidencePack、一次 attempt。
+    """
+    limit = GROUP_DOC_LIMIT if group_docs is None else group_docs
     subs = split_intents(query)
     if len(subs) == 1:
-        return run_chain(
+        out = run_chain(
             query,
             tier=PRODUCT_TIER,
             top_k=top_k,
@@ -503,6 +594,7 @@ def retrieve(query: str, *, top_k: int = 5, exact: bool = True) -> dict:
             measure=False,
             downweight_lam=DOWNWEIGHT_LAM,
         )
+        return _group_by_docs(out, limit)
     packs = [
         run_chain(
             s,
@@ -514,18 +606,24 @@ def retrieve(query: str, *, top_k: int = 5, exact: bool = True) -> dict:
         )
         for s in subs
     ]
-    return _merge_packs(query, subs, packs, top_k)
+    return _merge_packs(query, subs, packs, top_k, limit)
 
 
-def _merge_packs(query: str, subs: list[str], packs: list[dict], top_k: int) -> dict:
-    """把子查询的证据包合并成一个，字段契约与单查询路径完全一致。"""
+def _merge_packs(
+    query: str, subs: list[str], packs: list[dict], top_k: int, group_limit: int
+) -> dict:
+    """把子查询的证据包合并成一个。
+
+    两条路径都走 `_group_by_docs`，否则 `query` / `stats` 字段集合会不一致
+    （`test_contract_fields_match_single_path` 守这条契约）。
+    """
     norm = normalize(query)
     live = [p for p in packs if p.get("query_status") == "ok"]
     if not live:
         empty = _skeleton(norm, tier=PRODUCT_TIER, filters_applied={})
         empty["query_status"] = "empty_query"
         empty["query"]["sub_queries"] = subs
-        return empty
+        return _group_by_docs(empty, group_limit)
 
     evidence = merge_evidence(live, top_k)
     filters: dict = {}
@@ -543,7 +641,7 @@ def _merge_packs(query: str, subs: list[str], packs: list[dict], top_k: int) -> 
             "elapsed_ms": round(sum(p["stats"]["elapsed_ms"] for p in live), 1),
         }
     )
-    return result
+    return _group_by_docs(result, group_limit)
 
 
 # ───────────────────────── CLI（闸门 1：不经图、不经模型）─────────────────────────

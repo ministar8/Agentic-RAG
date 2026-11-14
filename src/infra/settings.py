@@ -243,6 +243,12 @@ CHANNEL_CONFIGS: dict[str, ChannelConfig] = {
 # 会话状态的存储后端（U04：先只做短期）。见 infra/checkpointer.py
 CHECKPOINTER_KIND = _str("CHECKPOINTER_KIND", "memory")
 
+# ---------------------------------------------------------------- 编排
+# 自纠正判据模式。heuristic = 零参数判据、不调模型；llm = ISSUP 式模型评判、
+# 每题多一次调用（约 2K token）。默认仍取 heuristic：llm 判据的判别力尚未
+# 用留出集验证，未验证的判据不进默认链路（见 data/eval/reports/assess_llm.md）。
+ASSESS_MODE = _str("ASSESS_MODE", "heuristic")
+
 # ---------------------------------------------------------------- 实验定稿参数
 # 以下**不读 .env**：改动即改变 450 题指标，必须重跑评测并更新报告。
 # query 前缀方案。对照实验见 data/eval/reports/vectorization_experiments.md、
@@ -297,6 +303,7 @@ if __name__ == "__main__":
         ("LLM_TIMEOUT", LLM_TIMEOUT),
         ("LLM_RETRIES", LLM_RETRIES),
         ("CHECKPOINTER_KIND", CHECKPOINTER_KIND),
+        ("ASSESS_MODE", ASSESS_MODE),
     ]
     print(f"ROOT = {ROOT}")
     print(f"{'键':<32}{'生效值':<28}来源")

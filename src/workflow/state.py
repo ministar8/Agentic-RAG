@@ -12,6 +12,7 @@
    | `query` / `tried` | prepare、rewrite | prepare 置首轮，rewrite 每轮替换 |
    | `attempts` | prepare、retrieve | prepare 归零，retrieve 自增 |
    | `decision` | assess、rewrite | "当前做决定的那个节点"写 |
+   | `group_docs` | prepare、assess | prepare 置 None（产品默认），assess 扩覆盖时抬升 |
    | `trace` / `errors` | 全部 / 三个 | append reducer，只增不减 |
 2. **历史类字段用 append，状态类字段用覆盖**。append 表达"只增不减的记录"
    （`trace` / `errors` / `history` 的窗口），覆盖表达"当前值"（`tried` /
@@ -26,7 +27,10 @@
 
 1. 终态 `answer` 非空——所有路径都经 `generate`，空查询与检索故障走确定性兜底
 2. `attempts ≤ configurable.max_attempts`，且等于**本轮**检索次数
-3. `tried` 本轮内无重复，且 `len(tried) == attempts`（每轮检索对应一个查询）
+3. `len(tried) ≤ attempts`，且 `attempts − len(tried)` 等于**同查询重检**（expand）次数；
+   `tried` 本轮内无重复查询。（原不变量为 `len(tried) == attempts`，扩覆盖干预
+   引入「不改查询、只扩大证据」的第二次检索后不再成立——两者是不同维度：
+   `attempts` 数检索次数，`tried` 数不同查询数。）
 4. `pack` 只保留最近一次，两轮证据不混用
 5. `errors` 只增不减，成功不清理——"检索失败→改写→成功"是自纠正成功的证据
 6. `status` 只在终态写一次；`decision` 终态后不再变
@@ -90,8 +94,15 @@ class GraphState(TypedDict, total=False):
     pack: dict | None  # 最近一次证据包（唯一证据来源，含 evidence/sources/stats）
 
     # ── 判定 ────────────────────────────────────────────────
-    verdict: dict | None  # assess 结论：{sufficient, reason, signals}
-    decision: str  # assess/rewrite 写的路由信号：retrieve|rewrite|generate
+    verdict: dict | None  # assess 结论：{sufficient, reason, signals, judge, mode}
+    # 所有分支（含 early return）字段集合必须一致：出口 to_response 原样透出，
+    # 下游按 mode / judge 归因，少一个键就是 KeyError。
+    decision: str  # assess/rewrite 写的路由信号：retrieve|rewrite|expand|generate
+    group_docs: int | None
+    # 证据展开的文档份数；None = 用检索链产品默认（`pipeline.GROUP_DOC_LIMIT`）。
+    # 由 assess 在 decision="expand" 时抬升，retrieve 读取后透传给 rag_search。
+    # 放在 state 而非 config：它随「本轮判过几次」演进，同一轮内必须保持，
+    # 与 `max_attempts`（每次调用可变的外部旋钮）性质不同。
 
     # ── 输出 ────────────────────────────────────────────────
     status: str  # 终态：ok|degraded|citation_invalid

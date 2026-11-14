@@ -273,8 +273,8 @@ class StubChat(BaseChatModel):
         run_manager: CallbackManagerForLLMRun | None = None,
         **kwargs: object,
     ) -> ChatResult:
-        text = "\n".join(str(m.content) for m in messages)
-        content = self._rewrite(text) if "任务：改写查询" in text else self._answer(text)
+        text, system_text = self._scope(messages)
+        content = self._dispatch(text, system_text)
         return ChatResult(generations=[ChatGeneration(message=AIMessage(content=content))])
 
     def _stream(
@@ -285,8 +285,8 @@ class StubChat(BaseChatModel):
         **kwargs: object,
     ) -> Iterator[ChatGenerationChunk]:
         """假模型也支持流式：按标点切几段吐出去，让 SSE 链路能端到端验证。"""
-        text = "\n".join(str(m.content) for m in messages)
-        content = self._rewrite(text) if "任务：改写查询" in text else self._answer(text)
+        text, system_text = self._scope(messages)
+        content = self._dispatch(text, system_text)
         for piece in re.split(r"(?<=[，。])", content):
             if not piece:
                 continue
@@ -294,6 +294,33 @@ class StubChat(BaseChatModel):
             if run_manager:
                 run_manager.on_llm_new_token(piece, chunk=chunk)
             yield chunk
+
+    @staticmethod
+    def _scope(messages: list[BaseMessage]) -> tuple[str, str]:
+        """返回 (全部文本, 仅 system 段文本)，供任务分派使用。"""
+        full = "\n".join(str(m.content) for m in messages)
+        system = "\n".join(str(m.content) for m in messages if m.type == "system")
+        return full, system
+
+    @classmethod
+    def _dispatch(cls, text: str, system_text: str = "") -> str:
+        """按提示词里的稳定标记分派到三个任务的固定输出。
+
+        **任务标记只在 system 段认**：证据正文与用户问题都在 user 段，早期实现
+        拿全文做子串匹配，用户问题里出现「证据评判器」就会被误判成判据任务、
+        返回「充分」而不是答案。没有 system 消息时（测试直接传字符串或单条
+        HumanMessage）退回全文，保持旧行为兼容——生产提示词始终有 system 段。
+
+        「证据评判器」恒判**充分**，所以 stub 下 `assess_mode="llm"` 不会走 expand
+        分支——stub 的职责只是验证状态流转，不是验证判据质量。扩覆盖路径由
+        `tests/test_assess_llm.py` 里的假模型覆盖（那里能注入「不足」）。
+        """
+        scope = system_text if system_text.strip() else text
+        if "任务：改写查询" in scope:
+            return cls._rewrite(text)
+        if "证据评判器" in scope:
+            return cls._assess()
+        return cls._answer(text)
 
     @staticmethod
     def _rewrite(text: str) -> str:
@@ -304,6 +331,11 @@ class StubChat(BaseChatModel):
     @staticmethod
     def _answer(text: str) -> str:
         return "（stub 答案）依据 [1] 与 [2]，办理前应完成客户身份识别与材料核验。"
+
+    @staticmethod
+    def _assess() -> str:
+        # 与 prompts/assess.md 的输出契约一致：三行，首行判充分性
+        return "充分\n缺少：无\n理由：stub 恒判充分（只验证状态流转）"
 
 
 def build_chat_model(channel_id: str | None = None, model: str | None = None) -> BaseChatModel:

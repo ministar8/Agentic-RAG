@@ -47,6 +47,9 @@ def prepare(state: GraphState, config: RunnableConfig) -> dict:
         "query": q,
         "tried": [q] if q else [],
         "attempts": 0,
+        # 每轮重置：上一轮若扩到 4 份文档，残留会让本轮首检索就跳过产品默认。
+        # None = 跟随检索链产品默认（pipeline.GROUP_DOC_LIMIT）。
+        "group_docs": None,
         "turn": turn,
         "meta": {
             "model": _model_label(channel_id, model),

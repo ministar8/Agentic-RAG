@@ -26,6 +26,7 @@ _INCLUDE_RE = re.compile(r"^@@INCLUDE:[ \t]*([a-z_]+)[ \t]*@@$", re.MULTILINE)
 
 # 名称 → 占位符契约。新增提示词 = 加一行 + 加一个文件。
 PROMPTS: dict[str, tuple[str, ...]] = {
+    "assess": ("evidence", "question"),
     "rewrite": ("question", "reason", "tried", "history"),
     "answer": ("question", "history", "evidence", "degraded_note"),
 }

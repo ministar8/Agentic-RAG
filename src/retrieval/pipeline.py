@@ -13,10 +13,8 @@ qdrant-client、numpy、标准库。
     4 + 条件化版本过滤（仅查询问现行时，D25）
     产品配置 = 档 4 + 模板降权（U05）
 
-**关于「增强 / 查询改写」**：早期设计把它列为链内第 ② 步（tier 5），现该档位
-保留为 `NotImplementedError` 的设计位，**永不执行**。改写已上移到编排层
-（`workflow/nodes/rewrite.py`，由 assess 判定后触发），因为「是否重试」属于
-图的决策而非检索策略。故实际执行的六步不含增强、含降权。
+查询改写不在检索链内；它属于编排层（`workflow/nodes/rewrite.py`），由 assess
+判定后触发，因为「是否重试」属于图的决策而非检索策略。
 
 确定性排序（硬性）：所有排序按 (-score, chunk_id)，并列不依赖输入顺序。
 """
@@ -59,8 +57,17 @@ RERANK_BLEND_ALPHA = 0.6
 # 使「这个答案用的哪档检索」可追溯，避免两处各写一个 4 而漂移。
 PRODUCT_TIER = 4
 
-# 全局块排序会被 63% 模板段挤占；M=2 由 100 题离线标定，见 grouped_evidence_design.md。
-GROUP_DOC_LIMIT = 2
+# 全局块排序会被模板段挤占，故按文档分组展开。M=4 由 50 题 MiMo 答案质量 A/B
+# 标定（group4 优于 group2）；装包用「每文档保底 1 块 + 单文档上限」，450 题覆盖
+# 扫描确认 group4 为拐点（见 group_docs_scan.md / pack_budget_scan.md）。
+# 默认份数与预算锚点分开，见 `_budget_for`。
+GROUP_DOC_LIMIT = 4
+
+# 预算锚点：M=2 对应 `PACK_BUDGET_TOKENS`，M=4 对应 6000；不随默认份数漂移。
+PACK_BUDGET_BASE_DOCS = 2
+
+# 单文档 token 上限：6000 总预算 / 4 份文档 = 1500，防止高分文档吃光预算。
+PER_DOC_CAP_TOKENS = 1500
 
 TIER_FEATURES = {
     1: {"use_keyword": False, "use_rerank": False, "use_version_filter": False},
@@ -197,19 +204,20 @@ def recall_keyword(norm: dict, *, top_k: int, filters: dict | None = None) -> li
                 "chunk_id": h["chunk_id"],
                 "doc_id": row["doc_id"],
                 "score": h["score"],
-                "rank": h["rank"],
+                "rank": len(out) + 1,
                 "route": "keyword",
             }
         )
     return out
 
 
-def fuse(routes: dict[str, list[dict]], *, rrf_k: int = RRF_K) -> list[dict]:
+def fuse(routes: dict[str, list[dict]], *, rrf_k: int | None = None) -> list[dict]:
     """未加权的普通 RRF：score = Σ 1/(k + rank)。rank 用各路内部名次。
 
     rank 必须存在——缺失会让 RRF 退化成「命中路数投票」（踩过的坑）。
-    `route_best` 记录各路原始分，是加权 RRF（升级路径）的预留位，当前无消费方。
+    返回项带 score（融合分）与 hit_by（命中路名）；同块多路命中分数自然叠加。
     """
+    k = RRF_K if rrf_k is None else rrf_k
     acc: dict[str, dict] = {}
     for route, hits in routes.items():
         for h in hits:
@@ -220,13 +228,11 @@ def fuse(routes: dict[str, list[dict]], *, rrf_k: int = RRF_K) -> list[dict]:
                     "doc_id": h["doc_id"],
                     "score": 0.0,
                     "hit_by": [],
-                    "route_best": {},
                 },
             )
-            item["score"] += 1.0 / (rrf_k + h["rank"])
+            item["score"] += 1.0 / (k + h["rank"])
             if route not in item["hit_by"]:
                 item["hit_by"].append(route)
-            item["route_best"][route] = h["score"]
     return _det_sort(list(acc.values()))
 
 
@@ -235,15 +241,14 @@ def rerank_stage(
     fused: list[dict],
     *,
     pool: int | None = None,
-    rel_threshold: float = 0.0,
-    blend_alpha: float = RERANK_BLEND_ALPHA,
+    blend_alpha: float | None = None,
 ) -> list[dict]:
     """cross-encoder 重排：**分数混合**，不做排序接管（U02 定稿）。
 
     score = blend_alpha·重排分 + (1−blend_alpha)·融合分（池内 min-max 归一）。
     实测依据：纯重排接管 −0.4pp、相对阈值 −3.9pp（正确块被砍）、混合优于纯融合
     （具体 pp 见模块头 RERANK_BLEND_ALPHA 注释与评测报告）。
-    rel_threshold 默认 0（关闭）；传 0.2 可复现旧配置（实测 −3.9pp，勿在生产开启）。
+    不做相对阈值截断：0.2 阈值实测 −3.9pp，误杀正确块，pack 预算已兜底噪声。
     query 用**原文**而非归一文本：A/B 实测归一后 −0.11pp（噪声内），故保持现状。
     不改入参（fused 元素可能是缓存共享的）。
     """
@@ -251,6 +256,7 @@ def rerank_stage(
     if not pool_items:
         return []
     meta = _by_id()
+    alpha = RERANK_BLEND_ALPHA if blend_alpha is None else blend_alpha
     texts = [meta[c["chunk_id"]]["text"] for c in pool_items]
     rr = rerank_scores(query, texts)
     rf = [it["score"] for it in pool_items]
@@ -261,16 +267,9 @@ def rerank_stage(
         return [(v - lo) / span if span > 0 else 0.0 for v in vals]
 
     rr_n, rf_n = minmax(rr), minmax(rf)
-    for it, r, f, rn, fn in zip(pool_items, rr, rf, rr_n, rf_n):
-        it["rerank_score"] = float(r)
-        it["rrf_score"] = float(f)
-        it["score"] = float(blend_alpha * rn + (1 - blend_alpha) * fn)
-    ranked = _det_sort(pool_items)
-    if rel_threshold > 0 and ranked and ranked[0]["score"] > 0:
-        top_score = ranked[0]["score"]
-        keep = [x for x in ranked if x["score"] >= rel_threshold * top_score]
-        return keep or ranked[:1]
-    return ranked
+    for it, rn, fn in zip(pool_items, rr_n, rf_n):
+        it["score"] = float(alpha * rn + (1 - alpha) * fn)
+    return _det_sort(pool_items)
 
 
 def downweight(items: list[dict], lam: float = DOWNWEIGHT_LAM) -> list[dict]:
@@ -289,6 +288,27 @@ def downweight(items: list[dict], lam: float = DOWNWEIGHT_LAM) -> list[dict]:
             it2["score"] = it2["score"] * (1 - lam)
         out.append(it2)
     return _det_sort(out)
+
+
+def _select_top_k(ranked: list[dict], top_k: int, max_per_doc: int | None = None) -> list[dict]:
+    """按分数取 top_k；可选每文档块数上限，限额不足时用被跳过的块补齐。"""
+    if max_per_doc is None or max_per_doc <= 0:
+        return ranked[:top_k]
+    selected: list[dict] = []
+    skipped: list[dict] = []
+    counts: dict[str, int] = {}
+    for item in ranked:
+        doc = item["doc_id"]
+        if counts.get(doc, 0) >= max_per_doc:
+            skipped.append(item)
+            continue
+        selected.append(item)
+        counts[doc] = counts.get(doc, 0) + 1
+        if len(selected) == top_k:
+            break
+    if len(selected) < top_k:
+        selected.extend(skipped[: top_k - len(selected)])
+    return selected
 
 
 def pack(ranked: list[dict], *, budget: int = PACK_BUDGET_TOKENS) -> list[dict]:
@@ -351,6 +371,7 @@ def run_chain(
     measure: bool = False,
     cache: dict | None = None,
     downweight_lam: float = 0.0,
+    max_per_doc: int | None = None,
 ) -> dict:
     """跑一遍检索链，返回 EvidencePack（dict）。measure=True 附 trace 与全量候选。
 
@@ -359,11 +380,10 @@ def run_chain(
     空查询不 embed、不召回，也不抛异常——空问题属于用户输入，不是程序错误。
     downweight_lam > 0 时在最终排序上启用 U05 模板降权（档实验默认关，
     产品入口 retrieve() 默认 DOWNWEIGHT_LAM）。
+    max_per_doc 为可选文档配额；None 时保持原 top_k 截断行为。
     """
-    if tier == 5:
-        raise NotImplementedError("tier 5（查询改写）依赖生成侧 LLM，待生成侧就绪后实现")
     if tier not in TIER_FEATURES:
-        raise ValueError(f"tier 必须是 1–4（5 未实现），得到 {tier}")
+        raise ValueError(f"tier 必须是 1–4，得到 {tier}")
     if top_k < 1:
         raise ValueError(f"top_k 必须 ≥ 1，得到 {top_k}")
     feat = TIER_FEATURES[tier]
@@ -395,8 +415,7 @@ def run_chain(
             }
         return result
 
-    # 设计位：增强（tier 5，永不执行）。改写已上移到 workflow/nodes/rewrite.py，
-    # 由 assess 判定后触发——「是否重试」是图的决策，不是检索策略。
+    # 查询改写已上移到 workflow/nodes/rewrite.py，由 assess 判定后触发。
     query_vec = cache.get("vec", {}).get(norm["normalized"])
     if query_vec is None:
         query_vec = embed_query(norm["normalized"])
@@ -448,9 +467,9 @@ def run_chain(
         final = downweight(final, downweight_lam)
 
     # ⑥ 打包：先按 top_k 截断（条数硬上限），再按预算整块装包。
-    # 与评测口径严格对齐——评测测的是 trace.top5（= final[:top_k]），
-    # 证据包条数不得超过 top_k，否则线上给模型的输入比指标口径多。
-    packed = pack(final[:top_k])
+    # max_per_doc 为可选文档配额；默认 None，保持原行为。
+    selected = _select_top_k(final, top_k, max_per_doc)
+    packed = pack(selected)
 
     meta = _by_id()
 
@@ -481,7 +500,7 @@ def run_chain(
             "fusion": snap(fused),
             "rerank": snap(final) if feat["use_rerank"] else snap(fused),
             "pack": [x["chunk_id"] for x in _det_sort(packed)],
-            "top5": [x["chunk_id"] for x in _det_sort(final)[:top_k]],
+            "top5": [x["chunk_id"] for x in selected],
         }
     return result
 
@@ -489,13 +508,13 @@ def run_chain(
 def _budget_for(limit: int) -> int:
     """分组证据包的 token 预算，随文档份数线性缩放。
 
-    M=2 → 3000（与 `PACK_BUDGET_TOKENS` 一致，产品现状不变）；M=4 → 6000。
+    M=2 → 3000（锚点，与 `PACK_BUDGET_TOKENS` 一致）；M=4 → 6000。
+    预算锚点不跟随 `GROUP_DOC_LIMIT`：默认份数改为 4 后，M=4 仍应拿 6000。
 
-    **为什么不固定 3000**：`_group_by_docs` 对每份文档的首块无条件保留、
-    其余块按预算裁剪。预算不放大时，第 3、4 份文档往往只剩首块，答案若在文档
-    中部就被挡掉——扩覆盖会**自我抵消**，判据判了「不足」、图也扩了，证据却没有
-    实质变化（实测某题 M=4 只拿到 3664 tokens，而离线标定的 M=4 平均 5569）。
-    预算与份数绑定后，干预才名副其实；代价只落在被判不足的那部分查询上。
+    **为什么不固定 3000**：M=4 时单文档上限 1500，4 份满配需 6000；预算不放大
+    则保底块之后无空间填相邻块，答案若在文档中部仍被挡掉，扩覆盖会**自我抵消**
+    （判据判「不足」、图也扩了，证据却无实质变化）。预算与份数绑定后干预才名副其实；
+    代价只落在被判不足的那部分查询上。
 
     Args:
         limit: 证据展开的文档份数。
@@ -503,14 +522,64 @@ def _budget_for(limit: int) -> int:
     Returns:
         该份数对应的 token 预算。
     """
-    return int(round(PACK_BUDGET_TOKENS * max(limit, GROUP_DOC_LIMIT) / GROUP_DOC_LIMIT))
+    return int(
+        round(PACK_BUDGET_TOKENS * max(limit, PACK_BUDGET_BASE_DOCS) / PACK_BUDGET_BASE_DOCS)
+    )
 
 
-def _group_by_docs(pack: dict, limit: int, *, budget: int | None = None) -> dict:
+def _ordered_cids_for_doc(all_cids: list[str], hit_cids: set[str]) -> list[str]:
+    """同一文档内的块排序：命中块 → 相邻块 → 其他块，每类内部按文档位置升序。
+
+    命中块（Stage 1 score > 0）优先，其次是与命中块物理相邻（±1）的块（提供上下文），
+    最后是文档内其余块。若文档无命中块则退化为原始位置顺序（与改动前行为一致）。
+
+    Args:
+        all_cids: 该文档所有 chunk_id，按 chunk_id 升序（即文档顺序）。
+        hit_cids: 本次召回中 score > 0 且属于该文档的 chunk_id 集合。
+
+    Returns:
+        重排后的 chunk_id 列表，长度与 all_cids 相同。
+    """
+    if not hit_cids:
+        return list(all_cids)
+
+    n = len(all_cids)
+    pos = {cid: i for i, cid in enumerate(all_cids)}
+
+    hit_pos = {pos[cid] for cid in hit_cids if cid in pos}
+
+    adj_pos: set[int] = set()
+    for i in hit_pos:
+        if i > 0:
+            adj_pos.add(i - 1)
+        if i < n - 1:
+            adj_pos.add(i + 1)
+    adj_pos -= hit_pos
+
+    other_pos = set(range(n)) - hit_pos - adj_pos
+
+    return (
+        [all_cids[i] for i in sorted(hit_pos)]
+        + [all_cids[i] for i in sorted(adj_pos)]
+        + [all_cids[i] for i in sorted(other_pos)]
+    )
+
+
+def _group_by_docs(
+    pack: dict,
+    limit: int,
+    *,
+    budget: int | None = None,
+    per_doc_cap: int | None = None,
+) -> dict:
     """把 Stage 1 的 top-k 证据展开成「文档分组证据包」。
 
-    跨文档块排序必被模板段挤占，故此处不做；未参与打分的块记 0.0 而不编造
-    相关度，每份文档首块无条件保留（与 `pack()` 同一语义）。
+    **块内排序**：命中块（score > 0）→ 相邻块（±1 位置）→ 其他块；
+    每类内部按文档位置升序。若文档无命中块则退化为位置顺序。
+
+    **装包策略**：先给每份文档保底一个最早候选块，再在单文档上限内填块。
+    保底块防止硬预算把后续文档整份挤掉；单文档上限防止高分文档吃光预算。
+    任何块都不得让 `used + cost > budget`，`stats.pack_tokens` 不会超过 budget。
 
     **`hit_by` 必须区分两种来源**：Stage 1 命中的块保留原召回路由（`semantic` /
     `keyword`），只有为补齐文档而展开的块才标 `grouped`。早期实现把全部块统一标成
@@ -522,6 +591,7 @@ def _group_by_docs(pack: dict, limit: int, *, budget: int | None = None) -> dict
         pack: Stage 1 的 EvidencePack。
         limit: 取前几份文档；≤0 时原样返回。
         budget: 证据包 token 预算；None 时按 `_budget_for(limit)` 随份数缩放。
+        per_doc_cap: 单文档 token 上限；None 时取 `PER_DOC_CAP_TOKENS`。保底块优先于上限。
 
     Returns:
         字段契约与原 pack 一致，额外带 `query.group_docs` 与 `stats.grouped_docs`。
@@ -530,6 +600,8 @@ def _group_by_docs(pack: dict, limit: int, *, budget: int | None = None) -> dict
         return pack
     if budget is None:
         budget = _budget_for(limit)
+    if per_doc_cap is None:
+        per_doc_cap = PER_DOC_CAP_TOKENS
 
     docs = list(dict.fromkeys(e["doc_id"] for e in pack["evidence"]))[:limit]
     meta = _by_id()
@@ -541,14 +613,44 @@ def _group_by_docs(pack: dict, limit: int, *, budget: int | None = None) -> dict
 
     stage_scores = {e["chunk_id"]: e["score"] for e in pack["evidence"]}
     stage_routes = {e["chunk_id"]: list(e.get("hit_by") or []) for e in pack["evidence"]}
-    items: list[dict] = []
-    used = 0
+
+    ordered_by_doc: dict[str, list[str]] = {}
+    items_by_doc: dict[str, list[dict]] = {}
+    doc_used: dict[str, int] = {}
     for d in docs:
-        for j, cid in enumerate(by_doc.get(d, [])):
+        all_cids = by_doc.get(d, [])
+        hit_cids = {e["chunk_id"] for e in pack["evidence"] if e["doc_id"] == d and e["score"] > 0}
+        ordered_by_doc[d] = _ordered_cids_for_doc(all_cids, hit_cids)
+        items_by_doc[d] = []
+        doc_used[d] = 0
+
+    used = 0
+    floor_docs = 0
+    for d in docs:
+        ordered = ordered_by_doc[d]
+        if not ordered:
+            continue
+        cid = ordered[0]
+        cost = est_tokens(meta[cid]["text"])
+        if used + cost > budget:
+            continue
+        items_by_doc[d].append(
+            {
+                "chunk_id": cid,
+                "score": stage_scores.get(cid, 0.0),
+                "hit_by": stage_routes.get(cid) or ["grouped"],
+            }
+        )
+        used += cost
+        doc_used[d] = cost
+        floor_docs += 1
+
+    for d in docs:
+        for cid in ordered_by_doc[d][1:]:
             cost = est_tokens(meta[cid]["text"])
-            if j > 0 and items and used + cost > budget:
+            if doc_used[d] + cost > per_doc_cap or used + cost > budget:
                 continue
-            items.append(
+            items_by_doc[d].append(
                 {
                     "chunk_id": cid,
                     "score": stage_scores.get(cid, 0.0),
@@ -556,7 +658,9 @@ def _group_by_docs(pack: dict, limit: int, *, budget: int | None = None) -> dict
                 }
             )
             used += cost
+            doc_used[d] += cost
 
+    items = [it for d in docs for it in items_by_doc[d]]
     evidence = [_evidence_row(it, i, meta) for i, it in enumerate(items, start=1)]
     out = dict(pack)
     out["query"] = {**pack["query"], "group_docs": limit}
@@ -566,20 +670,29 @@ def _group_by_docs(pack: dict, limit: int, *, budget: int | None = None) -> dict
         **pack["stats"],
         "n_evidence": len(evidence),
         "grouped_docs": docs,
+        "docs_with_floor": floor_docs,
         "pack_tokens": used,
+        "budget_tokens": budget,
+        "per_doc_cap": per_doc_cap,
         "top_score": max((e["score"] for e in evidence), default=None),
     }
     return out
 
 
 def retrieve(
-    query: str, *, top_k: int = 5, exact: bool = True, group_docs: int | None = None
+    query: str,
+    *,
+    top_k: int = 5,
+    exact: bool = True,
+    group_docs: int | None = None,
+    max_per_doc: int | None = None,
 ) -> dict:
     """产品入口：tier 4 全链 + U05 降权 + 多意图分解 + 文档分组证据包。
 
     分组模式下 `top_k` 只约束 Stage 1 候选块数，最终 evidence 条数由 `group_docs`
     与 token 预算决定；`group_docs=0` 回到旧口径。450 题分档评测走 `run_chain`，
     不受本函数影响，基线仍可比。
+    max_per_doc 为可选 Stage 1 文档配额，仅用于配额实验，默认 None。
 
     单/多意图两条路径都经过分组展开；一次调用仍是一个 EvidencePack、一次 attempt。
     """
@@ -593,6 +706,7 @@ def retrieve(
             exact=exact,
             measure=False,
             downweight_lam=DOWNWEIGHT_LAM,
+            max_per_doc=max_per_doc,
         )
         return _group_by_docs(out, limit)
     packs = [
@@ -603,6 +717,7 @@ def retrieve(
             exact=exact,
             measure=False,
             downweight_lam=DOWNWEIGHT_LAM,
+            max_per_doc=max_per_doc,
         )
         for s in subs
     ]

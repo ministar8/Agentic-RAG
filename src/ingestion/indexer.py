@@ -1,8 +1,8 @@
-"""把 chunks 编码后灌入 Qdrant 集合，写索引元数据并校验。
+"""建索引：块 → 向量 → Qdrant 集合，并落一份可复核的构建报告。
 
-用法：python -m src.ingestion.indexer
-前置：Qdrant 容器在跑（端口见 src/infra/settings.py）
-产出：data/index/index_meta.json、data/index/index_report.md
+流程固定：编码 → 向量层自检 → 全量重建集合 → 集合层复核 → 汇总报告。所有断言都在
+`main` 里统一判决，全过才写 `index_meta.json`——它是「这份集合可用」的唯一凭据，
+在线链路只认它，缺了就等于要求重建。断言失败时集合仍在库里但不予登记，等下次重建覆盖。
 """
 
 from __future__ import annotations
@@ -15,14 +15,17 @@ from src.infra import vectorstore as vs
 from src.infra.embeddings import embed_texts, served_norm_probe
 from src.infra.logging import setup_logging
 from src.ingestion.checks import collection_checks, duplicate_impact, vector_checks
-from src.ingestion.chunks import load_chunks, md_manifest_digest, sha256_of
+from src.ingestion.contract import load_chunks, md_manifest_digest, sha256_of
 
 
 def check_fresh() -> tuple[bool, str]:
-    """判断集合是否与 chunks.jsonl 匹配，返回（是否可用, 原因）。
+    """检查已落库的索引是否仍与当前 chunks 一致。
 
-    只比指纹不够：rebuild 是 drop → 分批 upsert，中断会留下残缺集合，而
-    chunks.jsonl 没变、指纹照样匹配。必须同时核对集合实际点数。
+    四条判据：元数据存在、chunks 指纹未变、集合存在、点数与登记数相同。点数不同通常
+    意味着上次重建中断在 upsert 阶段——集合里是半份数据，比完全没有索引更危险。
+
+    Returns:
+        `(是否可用, 原因)`。原因会被写进退出信息或日志，按「可直接照着操作」来写。
     """
     if not C.INDEX_META.exists():
         return False, "缺少 index_meta.json，需要重建索引"
@@ -40,12 +43,16 @@ def check_fresh() -> tuple[bool, str]:
 
 
 def check_corpus_fresh() -> tuple[bool, str]:
-    """`documents/*.md` 与 `chunks.jsonl` 是否同源。
+    """检查 `chunks.jsonl` 是否还对应当前的 `documents/*.md`。
 
-    indexer 只读 chunks.jsonl、不读 md。改了 md 却没重跑切分时，chunks.jsonl
-    本身没变，任何「基于 chunks.jsonl 自己的 sha 校验」都发现不了——索引会静默
-    建立在过期语料上。这里比对 chunking 写进 meta 的 md 清单指纹，把这种情况
-    挡在编码之前（编码要十几秒，没必要先跑完再发现）。
+    比对 meta 里记录的语料指纹与现场重算的指纹，拦住「改了 md 却没重新切块」这种
+    最常见、也最难从检索效果上看出来的错配。
+
+    Returns:
+        `(是否可用, 原因)`。不可用时原因里带上该跑的命令，省掉一次来回追问。
+
+    Raises:
+        ChunkDataError: `chunks.jsonl` 存在但违反数据契约（由 `load_chunks` 抛出）。
     """
     if not C.CHUNKS.exists():
         return False, f"缺少 {C.CHUNKS}，先跑 src.ingestion.chunking"
@@ -56,8 +63,19 @@ def check_corpus_fresh() -> tuple[bool, str]:
 
 
 def build_index() -> dict:
-    """读数据 → 编码 → 灌库 → 校验，返回报告所需的结果。"""
-    _, chunks = load_chunks()  # 读取时已校验数据契约
+    """编码全部块、重建集合、等 HNSW 就绪，并收集向量层与集合层断言。
+
+    注意是「重建」而非「更新」：`rebuild_collection` 会先 drop 旧集合同名集合，旧数据
+    不留副本，所以这一步不带任何回滚能力，须在确认语料正确后调用。
+
+    这里刻意不落任何元数据：结果全交给 `main` 判决，断言不过就不写盘，避免出现
+    「有元数据但集合不可信」的中间态。
+
+    Returns:
+        构建结果字典：`vectors`（编码矩阵，供元数据取维度）、`col`（集合快照）、
+        `checks`（两组断言）、`served`（服务端范数探针）、`dup_impact`（重复块挤占统计）。
+    """
+    _, chunks = load_chunks()
     texts = [c["text"] for c in chunks]
     print(f"块 {len(chunks)}，开始编码（{C.EMBEDDING_MODEL}）")
 
@@ -68,8 +86,6 @@ def build_index() -> dict:
     info = vs.rebuild_collection(client, chunks, vectors)
     print(f"  集合就绪：{info['count']} 点 / {info['dim']} 维")
 
-    # 索引是后台异步建的，必须等——否则 indexed_vectors_count=0，
-    # 标称的 ANN 查询仍走全扫描，"ANN 召回损失"会测出 0 的假象。
     print("  等待 HNSW 索引建立…")
     idx_ok, idx_n = vs.wait_for_index(client, len(chunks))
     print(f"  indexed_vectors_count = {idx_n}/{len(chunks)}")
@@ -87,7 +103,17 @@ def build_index() -> dict:
 
 
 def build_meta(r: dict) -> dict:
-    """构造 index_meta 内容（纯函数，不落盘）。"""
+    """组装 `index_meta.json` 的内容：集合、模型、维度、HNSW 阈值与语料指纹。
+
+    把 HNSW 参数与查询前缀方案写进元数据是有意的：前缀改变查询向量、索引参数改变
+    ANN 行为，两者一换就影响结果，记下来才查得到「线上到底用的哪套」。
+
+    Args:
+        r: `build_index` 的返回值。
+
+    Returns:
+        可直接序列化成 JSON 的字典；`count` 取集合实际点数而非块数，便于发现写入缺失。
+    """
     vectors, col = r["vectors"], r["col"]
     return {
         "collection": vs.COLLECTION,
@@ -100,6 +126,8 @@ def build_meta(r: dict) -> dict:
         "served_norm": round(r["served"], 6),
         "query_prefix_mode": C.QUERY_PREFIX_MODE,
         "query_prefix": C.QUERY_PREFIXES[C.QUERY_PREFIX_MODE],
+        # 与 vectorstore.rebuild_collection 的建库参数逐项对应；改这里必须同步改那里，
+        # 否则元数据描述的是另一套索引，之后的对照实验都建立在错误前提上。
         "hnsw": {
             "m": 16,
             "ef_construct": 100,
@@ -112,17 +140,24 @@ def build_meta(r: dict) -> dict:
 
 
 def write_meta(meta: dict) -> None:
-    """落盘 index_meta.json。
+    """写 `index_meta.json`（UTF-8、缩进 2、不转义中文），落盘前先建目录。
 
-    **只有全部断言通过才该调用**：它是「索引可用」的凭证，check_fresh 与
-    服务自检都拿它当基准。失败构建盖上指纹，会让残缺集合被判为新鲜。
+    Args:
+        meta: `build_meta` 组装好的字典。
     """
     C.INDEX_DIR.mkdir(parents=True, exist_ok=True)
     C.INDEX_META.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def write_report(r: dict, meta: dict) -> None:
-    """写 index_report.md。"""
+    """生成 `index_report.md`：断言表 + 重复块对 top-k 的挤占统计。
+
+    报告不看断言结果、照写不误：失败时它正是唯一的排查依据，所以必须先于元数据写出。
+
+    Args:
+        r: `build_index` 的返回值。
+        meta: `build_meta` 的结果，只取时间、指纹等展示字段。
+    """
     checks, vectors, col = r["checks"], r["vectors"], r["col"]
     dup, served = r["dup_impact"], r["served"]
     passed = sum(1 for _, ok, _ in checks if ok)
@@ -161,7 +196,15 @@ def write_report(r: dict, meta: dict) -> None:
 
 
 def main() -> int:
-    """CLI 入口：建索引、写元数据与报告，全部断言通过返回 0。"""
+    """CLI 入口：前置检查 → 建索引 → 断言 → 写报告（全过才写元数据）。
+
+    Returns:
+        0 断言全过并已写元数据；1 有断言失败：元数据不写，集合留在库里但不被登记，
+        在线链路下次启动时会因为缺元数据而要求重建。
+
+    Raises:
+        SystemExit: 缺 `chunks.jsonl` 或语料已过期时直接退出，消息里给出下一步命令。
+    """
     if not C.CHUNKS.exists():
         raise SystemExit(f"缺少 {C.CHUNKS}，先跑 src.ingestion.chunking")
 
@@ -169,8 +212,6 @@ def main() -> int:
     if not ok:
         raise SystemExit(why)
 
-    # 编码 / 写入进度由 infra.embeddings 与 infra.vectorstore 用 logging 发出，
-    # 库代码不 print；这里作为 CLI 入口统一配置，只输出消息、不要时间戳。
     setup_logging(plain=True)
 
     r = build_index()
@@ -179,10 +220,9 @@ def main() -> int:
     all_ok = passed == len(checks)
 
     meta = build_meta(r)
-    # 报告无论成败都写：失败时正需要看到哪条断言挂了。
+
     write_report(r, meta)
-    # 元数据是「索引可用」的凭证，断言未全过就不盖章，否则残缺集合会被
-    # check_fresh 与服务自检判为新鲜。
+
     if all_ok:
         write_meta(meta)
 

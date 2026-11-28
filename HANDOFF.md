@@ -1,9 +1,9 @@
 # 交接文档（HANDOFF）
 
-> 给接手本项目的编码 agent。**先读本文件，再读 `AGENTS.md`（长期规则），
+> 给接手本项目的编码 agent。**先读本文件，再读 `CLAUDE.md`（长期规则），
 > 最后读 `README.md`（给人看的背景）。`docs/` 不可信，不要读、不要引用。**
 
-- 交接时 HEAD：`3a00d62`（2026-11-12）
+- 交接时 HEAD：`9ecdbed`（2026-11-27 21:18）+ 2026-11-28 未提交改动（编排收敛、workflow 删除）
 - 仓库根：`C:\Users\star\Desktop\Agentic-RAG`
 - 项目性质：本科毕业设计，Agentic RAG（银行对公账户制度问答），Corrective RAG 分支
 
@@ -11,12 +11,41 @@
 
 ## 0. 三十秒速览
 
-工程已完整：离线链、六步检索链、LangGraph 五节点编排、FastAPI+SSE、前端、会话记忆、
-250 项测试、18 份报告（`data/eval/reports/*.md`）。**检索侧有扎实正增益**；**自纠正的
-启发式判据与「改写查询」干预均被实测否证**，干预已改为「扩大证据覆盖」（cov 上界
-+24.48pp，已接图），LLM 判据（ISSUP）已实现、**30 题试点按 cov 口径通过预注册，但
-留出集尚未复验**（any 口径不通过，两者必须一起报，见 §6.1）。多意图查询分解拿到一条
-可复现正收益。
+工程已完整：离线链、六步检索链、**模型驱动编排（`agents/`）**、FastAPI+SSE、前端、会话记忆、
+**350 项测试**、18 份报告（`data/eval/reports/*.md`）。**检索侧有扎实正增益**；**自纠正的
+启发式判据与「改写查询」干预均被实测否证**，历史干预逻辑随 workflow 删除、只在
+`evals/_legacy.py` 留作复现。多意图查询分解拿到一条可复现正收益。
+
+**编排层收敛（2026-11-28，重大）**：`src/workflow/` 与 `tests/workflow/` **已删除**，
+在线编排只剩 `src/agents/`（意图路由 + `create_agent`，模型自主决定是否检索、检索几次）。
+判据与生成节点的评测逻辑搬到 `evals/_legacy.py`；四个历史评测脚本
+（`assess_llm_eval` / `hard_set_diagnose` / `group_docs_answer_ab` / `graph_eval`）
+改从新位置取函数，import 已验证。`check_deps.py` 第 5 条「两套编排互斥」随代码下线。
+测试 409 → **350 项**（删 59 项 workflow 测试）。**代价**：不再有「模型驱动 vs 判据驱动」
+的对照实现，换代收益缺一组可比数字——论文里必须写明。
+
+**离线管线刚做过一批质量修复（2026-11-27，Batch A 保留、Batch B 已回退）**：加载层修了 version 抽取
+与横幅整行匹配（Batch A），100 份 md 正文与 491 块文本 0 变化，但 450 题里 194 题的金文档属于
+被救回的 21 份补充通知，版本字段参与 tier4 过滤。表格重建（Batch B）实测 tier1 −3.56pp，
+生成侧 12 题 A/B 数值召回两组同为 0.6667、逐题 0 差异，故撤掉接线、`merge_short` 恢复 `MAX_CHARS`，
+语料回到 **491 块**、索引重建 491 点。**450 题已重跑**：tier1 0.7644 / tier2 0.7919 / tier3 0.7977 /
+tier4 **0.8204**、strict 0.5844、MRR 0.9071、U05 0.8335；541 块那一档作废，别当对照。
+依据见 `data/eval/reports/batch_b_table_ablation.md` 与 `table_render_ab.md`。
+
+**加载层代码加固（2026-11-27，未改可检索文本）**：写盘固定 UTF-8 + LF（原先 100 份 md、manifest、
+load_report 全是 CRLF）；L8/L9/L13 残留检查改用独立宽松模式（不再与删除正则自证）；补 L3「无元数据
+键/摘要行残留」与 L14「连续重复删除 ≤120」；长元数据值改按结构边界跳过（不再靠 `len>20`）；标题候选
+排除元数据键。加载 **14/14 断言全过**、正文逐字与改前一致、`chunks.jsonl` 492 行记录 0 差异、索引
+`index_meta.json` 未变、健康检查 491 点，因此未重跑 450 题。测试先 292 → 295（加载层 +3），随后
+删除已停用的 `tables.py` / `test_tables.py`（Batch B 实验实现，-16 项），当时 **279 项**。
+
+**切分层冻结前加固（2026-11-27，块内容 0 变化）**：`chunking` 枚举 md 改用 `doc_sort_key`（原先
+自制 `int(前缀)`，与加载层/指纹不同源）；front matter 未闭合时报明确错误；单行超过 `HARD_MAX` 时
+硬切直接失败（不产出超长块）；断言前移到写盘之前，失败不覆盖 `chunks.jsonl`；C10 从「字段存在」
+改为「统计数与块标注一致」；`chunks.jsonl` / 切分报告 / 预览统一写 UTF-8 + LF（原先 Windows 下
+CRLF）。改后 **12/12 断言全过**、491 块、492 行记录与改前逐条 JSON 相等（仅换行变化），索引已
+重建 491 点并 `check_fresh=True`，抽查 10 题 top-5 与重建前完全一致；测试 **279 项**、ruff 与
+`check_deps` 通过。**切分层自此冻结，非明确指示不再改切分参数。**
 
 接手后**最可能被要求做的事**见第 6 节。**不要重做的失败路线**见第 5 节。
 
@@ -41,10 +70,10 @@
 |---|---|
 | 防火墙（架构边界） | `python scripts/check_deps.py`（必须 exit 0） |
 | lint / 格式化 | `ruff check .` / `ruff format .` |
-| 测试（250 项，约 1.4s，全离线） | `python -m unittest discover -s tests` |
+| 测试（350 项，约 3.0s，全离线） | `python -m unittest discover -s tests -t tests` |
 | 启动自检 | `python -m src.service.health` |
 | 检索链单独验证 | `python -m src.retrieval.pipeline "<query>" --tier 4 --measure` |
-| 编排验证（stub） | `python -m src.workflow.graph "<query>" --stream` |
+| 编排验证（stub） | `python -m src.agents.run "<query>" --stream` |
 | **450 题评测（约 4.5 分钟）** | `python -m evals.retrieval_eval` |
 | 难集判据研究（免费） | `python -m evals.assess_criterion` |
 | **分解实验（免费，约 3 分钟）** | `python -m evals.decomposition_eval` |
@@ -74,8 +103,16 @@ RECALL_MISS 60 / WRONG_VERSION 16 / QUERY_LOST 3。
 合并题 **+6.40pp**、全难集 **+1.60pp**、**官方 450 题零回归**（触发 0 题）。
 详见 `data/eval/reports/decomposition_eval.md`。
 
-**生成侧基线（100 题，mimo-v2.6-flash）**：引用合法率 **100%**、引用覆盖率 39–54%、
-hedging 率 41–70%。详见 `data/eval/reports/graph_eval_*.json`。
+**生成侧基线（100 题，mimo-v2.6-flash）**：引用合法率 **100%**、引用覆盖率 **0.553 / 0.617 / 0.600**
+（试点 / 开发 / 留出，新口径）、hedging 率 41–70%。详见 `data/eval/reports/graph_eval_*.json`。
+⚠️ **旧的「39–54%」作废**：口径漏算了「引用写在句号后 / 独占一行」的情况，整体低估约 21pp，
+见 `graph_eval_end_to_end.md` 第 3 节。
+
+**端到端真模型（40 题，2026-11-14）**：`evals/e2e_probe.py` 走 FastAPI+LangGraph+SSE，
+零错误、**引用越界 1/40**、平均 **32.0s / TTFT 13.6s**（p90 46.9s / TTFT 24.5s，最慢 79.2s）、
+覆盖率 0.622、hedging 0.50。生成占全程 97%，检索不是瓶颈。
+⚠️ 12 题小样本全部偏乐观（27.1s / 0.558 / 0.25 / 越界 0），**n<30 不要下结论**。
+见 `data/eval/reports/graph_eval_end_to_end.md`。
 
 ---
 
@@ -93,24 +130,21 @@ hedging 率 41–70%。详见 `data/eval/reports/graph_eval_*.json`。
 
 - `retrieval/` 零框架依赖（R20），只可 import `infra/`（禁 `infra.llm` / `infra.checkpointer`）、
   qdrant-client、numpy、标准库
-- 在线链（infra/retrieval/tools/workflow/service/memory）禁 import `src.ingestion`
+- 在线链（infra/retrieval/tools/agents/service/memory）禁 import `src.ingestion`
 - `infra/` 禁 import 任何上层包；`infra/__init__.py` **必须保持无 import**
 - `retrieval/` 对外唯一接口 `retrieve(query, *, top_k, exact, group_docs) -> EvidencePack(dict)`
   （`group_docs` 是唯一允许图干预的旋钮；分组模式下 `top_k` 是 Stage 1 候选块数）
 
-**State 契约（改动节点前必读 `src/workflow/state.py`）**：
-`status` 只由 `generate` 在终态写一次；决策写节点 `decision`，`edges.py` 只翻译；
-`sources`/`evidence` 是 `pack` 的投影、不进 state；`attempts` = 本轮检索次数，
-不变量 **`len(tried) ≤ attempts`**——差值等于**同查询重检**次数：`expand` 扩覆盖拿同一
-查询再检一次但不写 `tried`，只有 `rewrite` 换查询才追加（写成 `==` 是错的）。
-`verdict` **所有分支**字段集合必须一致（`{sufficient, reason, signals, judge, mode}`）：
-出口 `to_response` 原样透出，少一个键下游按 key 归因就 KeyError。
-`tests/test_assess_llm.py::test_verdict_fields_consistent_on_all_branches` 守着这条，
-它覆盖 heuristic 两条分支——**默认模式走的是它们，只测 llm 分支照不出缺陷**。
+**State 契约（改动编排前必读 `src/agents/schemas.py`）**：
+`messages` 用 `add_messages` 累积，是模型唯一的上下文来源；`history` 只服务侧栏
+（`memory/sessions.py` 读它），**不喂模型**——喂模型的已经是 messages，两份历史会互相矛盾。
+`answer` / `status` / `last_pack` / `trace` 是**本轮**产物（覆盖语义），由 `finalize` 单点写。
+`trace_recorder` 走 `configurable`、不进 state：观测对象不该被 checkpointer 固化，也不该对下一轮可见。
+出口键集由 `tests/agents/test_agents.py::test_response_contract_keys_are_frozen` 钉死。
 
-**为什么多意图分解在检索层而不是图节点**：若做成节点跑两次检索，`attempts` 记 1 还是 2
-都会破坏上述契约。放 `retrieve()` 内部则「一次工具调用 = 一次 attempt」。
-**不要"顺手"把它挪成节点。**
+**`create_agent` 的三条硬约束**：工具签名只有 `query`（`top_k` / 档位 / 降权系数不可由模型调）；
+`RECURSION_LIMIT=25` 做框架级兜底；流式必须开 `subgraphs=True`（否则 SSE 一帧 token 都没有）。
+另：`nostream` 标签必须留在路由调用上，否则路由的 JSON 会混进答案流。
 
 ---
 
@@ -165,27 +199,18 @@ hedging 率 41–70%。详见 `data/eval/reports/graph_eval_*.json`。
 
 ## 6. 未完成任务（按建议顺序）
 
-### 6.1 LLM 判据（ISSUP）：**已实现，试点通过，留出集待复验**（复验需付费）
+### 6.1 LLM 判据（ISSUP）：**代码已随 workflow 删除**，只剩报告结论
 
-代码已就绪，**不需要再改架构**：
-- `assess` 支持 `assess_mode="llm"`（`settings.ASSESS_MODE`，默认仍是 `heuristic`）；
-- 提示词 `src/prompts/assess.md`，三行输出（充分/不足 + 缺少 + 理由）；
-- 判不足时走 `expand`（`EXPAND_GROUP_DOCS=4`），干预已换成扩覆盖；
-- 判据调用失败/解析失败**一律放行**（fail-safe，不让故障放大成连锁重试）。
+`assess` 节点与 `src/prompts/assess.md` 的在线接线已不存在；复现逻辑在 `evals/_legacy.py`，
+`evals/assess_llm_eval.py` 仍可跑（**会产生 API 费用**，需先获批准）。
+**不要**再把判据接回在线链：它属于已否证路线，且模型驱动下「证据够不够」由模型在工具循环里自己决定。
 
-**试点已跑完（30 题，mimo-v2.6-flash）**：cov 口径精确率 0.739 / 召回率 0.773 → 按预注册
+**试点结论（30 题，mimo-v2.6-flash）**：cov 口径精确率 0.739 / 召回率 0.773 → 按预注册
 标准通过；`any` 口径 0.391 / 1.000 → 不通过。**结论依赖口径**，两者都要报
 （见 `data/eval/reports/assess_llm.md`）。
 
 ⚠️ 报告里「判不足 23 题中 20 题扩后转充分（66.7%）」是**同一个判据自己改口**，属自评、
 不是干预效果的地面真值。可引用的效果数字是标签口径的 **cov@2 → cov@4：0.439 → 0.726**。
-
-剩余待办：
-1. **留出集复验**（`--per-type` 分层，冻结阈值后再看一次，避免 B15 式过拟合）；
-2. **改进证据渲染**：`render_evidence` 每条只喂前 240 字，块尾条款会被截掉
-   （HE003 的 A14 §六 就是），改 600 字或首尾拼接，代价约 3K token/次；
-3. 判据目前只覆盖「文档级」缺失，答案级标签仍缺（C3）。
-
 ⚠️ 标签是**文档级**代理（应命中文档是否在前 M 份），不是答案级——论文里必须写明。
 
 **不要**再做：启发式相关度阈值、hedging 判据、改写干预（B14/B15/B16/B22）。
@@ -203,7 +228,7 @@ hedging 率 41–70%。详见 `data/eval/reports/graph_eval_*.json`。
 | M4 | `service/routes.py` | `/api/sessions` 与 `/{id}` 无访问控制，对外部署即泄露 |
 | M7 | `infra/vectorstore.py` | 单例命中时忽略 `prefer_grpc`；reset 不 close 通道、不联动 `pipeline.reset_caches()` |
 | M8 | `ingestion/checks.py` | `duplicate_impact` 把探针自身算进 top-k，报告高估约 1 席 |
-| M9 | `loaders.py` / `chunking.py` / `chunks.py` | 排序键先于命名校验，语料目录多一个 `README.pdf` 会 ValueError 崩 |
+| M9 | `loaders.py` / `chunking.py` / `contract.py` | 排序键先于命名校验，语料目录多一个 `README.pdf` 会 ValueError 崩 |
 
 ### 6.4 Low（陈旧文字，可一次清）
 
@@ -243,12 +268,12 @@ hedging 率 41–70%。详见 `data/eval/reports/graph_eval_*.json`。
 
 | 文件 | 可信度 | 说明 |
 |---|---|---|
-| `AGENTS.md` | **高** | 长期规则、硬约束、当前状态坑。**以此为准** |
-| `HANDOFF.md`（本文） | 高 | 交接快照：环境、指标、失败路线、待办。与 `AGENTS.md` 冲突时以后者为准 |
+| `CLAUDE.md` | **高** | 长期规则、硬约束、当前状态坑。**以此为准** |
+| `HANDOFF.md`（本文） | 高 | 交接快照：环境、指标、失败路线、待办。与 `CLAUDE.md` 冲突时以后者为准 |
 | `README.md` | 高 | 给人类看的背景与进度，已同步 |
 | `data/eval/reports/*.md` | **高** | 实测报告，每份都有重跑命令 |
 | `data/eval/reports/*_plan.md` | 高 | 预注册实验方案，含判读标准 |
-| `docs/`（7 份） | **不可信** | 已 gitignore 的早期设计稿、内容滞后、**不要读不要引用**。`AGENTS.md` 头部已同步此判断，规范一律以 `AGENTS.md` 为准 |
+| `docs/`（7 份） | **不可信** | 已 gitignore 的早期设计稿、内容滞后、**不要读不要引用**。`CLAUDE.md` 头部已同步此判断，规范一律以 `CLAUDE.md` 为准 |
 | `src/**` 的 docstring | 高 | 本会话已逐条校正过「声称 vs 实现」的落差 |
 
 ---
@@ -258,7 +283,7 @@ hedging 率 41–70%。详见 `data/eval/reports/graph_eval_*.json`。
 ```bash
 export PYTHONIOENCODING=utf-8 PYTHONUTF8=1 NO_PROXY=localhost,127.0.0.1
 PY=/d/Anaconda/envs/Agentic-RAG/python.exe
-$PY -m unittest discover -s tests     # 应 250 项 OK
+$PY -m unittest discover -s tests -t tests     # 应 350 项 OK
 $PY -m ruff check .                   # 应 All checks passed
 $PY scripts/check_deps.py             # 应 exit 0
 $PY -m src.service.health             # 需 Qdrant/TEI 在跑，6 项 PASS

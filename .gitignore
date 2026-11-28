@@ -40,3 +40,7 @@ Thumbs.db
 
 # 日志
 *.log
+
+# 本地临时目录：pip 构建缓存、打包试验、工具私有状态
+.tmp/
+.workbuddy/

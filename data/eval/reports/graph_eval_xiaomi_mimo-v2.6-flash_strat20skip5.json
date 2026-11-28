@@ -8,11 +8,10 @@
  "elapsed_s": 2228.5,
  "quality": {
   "citation_valid_rate": 1.0,
-  "mean_uncited_claims": 8.45,
-  "mean_cited_ratio": 0.3907579098529933,
+  "mean_uncited_claims": 5.45,
+  "mean_cited_ratio": 0.5995059671105867,
   "hedge_rate": 0.4125,
-  "mean_answer_chars": 942.0125,
-  "metric_note": "cited_ratio 已修正为按句切分并排除小标题/依据清单行；旧值含逗号切分导致分母灌水（27.0% → 46.9% 量级）。"
+  "mean_answer_chars": 942.0125
  },
  "discrimination": {
   "n_bad_citations": {
@@ -20,12 +19,12 @@
    "success_mean": 0.0
   },
   "n_uncited_claims": {
-   "failed_mean": 8.551020408163266,
-   "success_mean": 8.290322580645162
+   "failed_mean": 5.816326530612245,
+   "success_mean": 4.870967741935484
   },
   "cited_ratio": {
-   "failed_mean": 0.24645876213506124,
-   "success_mean": 0.2503328327870462
+   "failed_mean": 0.6002579103602533,
+   "success_mean": 0.598317411651436
   },
   "n_citations": {
    "failed_mean": 15.428571428571429,
@@ -95,7 +94,7 @@
    "citation_valid": true,
    "n_uncited_claims": 6,
    "n_sentences": 16,
-   "cited_ratio": 0.0,
+   "cited_ratio": 0.375,
    "n_citations": 8,
    "n_distinct_citations": 4,
    "hedge": true,
@@ -105,7 +104,7 @@
    "strict": 0,
    "mrr": 0.5,
    "failed": true,
-   "n_uncited_sentences": 16
+   "n_uncited_sentences": 10
   },
   {
    "case_id": "HC007",
@@ -205,7 +204,7 @@
    "citation_valid": true,
    "n_uncited_claims": 3,
    "n_sentences": 14,
-   "cited_ratio": 0.5714285714285714,
+   "cited_ratio": 0.8571428571428571,
    "n_citations": 17,
    "n_distinct_citations": 5,
    "hedge": false,
@@ -215,7 +214,7 @@
    "strict": 0,
    "mrr": 1.0,
    "failed": true,
-   "n_uncited_sentences": 6
+   "n_uncited_sentences": 2
   },
   {
    "case_id": "HC012",
@@ -227,7 +226,7 @@
    "citation_valid": true,
    "n_uncited_claims": 10,
    "n_sentences": 11,
-   "cited_ratio": 0.0,
+   "cited_ratio": 0.7272727272727273,
    "n_citations": 10,
    "n_distinct_citations": 4,
    "hedge": false,
@@ -237,7 +236,7 @@
    "strict": 1,
    "mrr": 1.0,
    "failed": false,
-   "n_uncited_sentences": 11
+   "n_uncited_sentences": 3
   },
   {
    "case_id": "HC013",
@@ -271,7 +270,7 @@
    "citation_valid": true,
    "n_uncited_claims": 4,
    "n_sentences": 21,
-   "cited_ratio": 0.5238095238095238,
+   "cited_ratio": 0.5714285714285714,
    "n_citations": 16,
    "n_distinct_citations": 5,
    "hedge": false,
@@ -281,7 +280,7 @@
    "strict": 0,
    "mrr": 1.0,
    "failed": true,
-   "n_uncited_sentences": 10
+   "n_uncited_sentences": 9
   },
   {
    "case_id": "HC015",
@@ -293,7 +292,7 @@
    "citation_valid": true,
    "n_uncited_claims": 8,
    "n_sentences": 12,
-   "cited_ratio": 0.0,
+   "cited_ratio": 0.6666666666666666,
    "n_citations": 10,
    "n_distinct_citations": 4,
    "hedge": false,
@@ -303,7 +302,7 @@
    "strict": 0,
    "mrr": 1.0,
    "failed": true,
-   "n_uncited_sentences": 12
+   "n_uncited_sentences": 4
   },
   {
    "case_id": "HC016",
@@ -315,7 +314,7 @@
    "citation_valid": true,
    "n_uncited_claims": 9,
    "n_sentences": 18,
-   "cited_ratio": 0.0,
+   "cited_ratio": 0.5555555555555556,
    "n_citations": 13,
    "n_distinct_citations": 5,
    "hedge": false,
@@ -325,7 +324,7 @@
    "strict": 0,
    "mrr": 1.0,
    "failed": true,
-   "n_uncited_sentences": 18
+   "n_uncited_sentences": 8
   },
   {
    "case_id": "HC017",
@@ -337,7 +336,7 @@
    "citation_valid": true,
    "n_uncited_claims": 16,
    "n_sentences": 13,
-   "cited_ratio": 0.0,
+   "cited_ratio": 0.46153846153846156,
    "n_citations": 11,
    "n_distinct_citations": 5,
    "hedge": true,
@@ -347,7 +346,7 @@
    "strict": 1,
    "mrr": 0.5,
    "failed": false,
-   "n_uncited_sentences": 13
+   "n_uncited_sentences": 7
   },
   {
    "case_id": "HC018",
@@ -403,7 +402,7 @@
    "citation_valid": true,
    "n_uncited_claims": 6,
    "n_sentences": 11,
-   "cited_ratio": 0.0,
+   "cited_ratio": 0.5454545454545454,
    "n_citations": 6,
    "n_distinct_citations": 3,
    "hedge": false,
@@ -413,7 +412,7 @@
    "strict": 1,
    "mrr": 1.0,
    "failed": false,
-   "n_uncited_sentences": 11
+   "n_uncited_sentences": 5
   },
   {
    "case_id": "HC021",
@@ -425,7 +424,7 @@
    "citation_valid": true,
    "n_uncited_claims": 8,
    "n_sentences": 19,
-   "cited_ratio": 0.0,
+   "cited_ratio": 0.42105263157894735,
    "n_citations": 13,
    "n_distinct_citations": 5,
    "hedge": false,
@@ -435,7 +434,7 @@
    "strict": 1,
    "mrr": 1.0,
    "failed": false,
-   "n_uncited_sentences": 19
+   "n_uncited_sentences": 11
   },
   {
    "case_id": "HC022",
@@ -447,7 +446,7 @@
    "citation_valid": true,
    "n_uncited_claims": 5,
    "n_sentences": 10,
-   "cited_ratio": 0.1,
+   "cited_ratio": 0.6,
    "n_citations": 7,
    "n_distinct_citations": 2,
    "hedge": false,
@@ -457,7 +456,7 @@
    "strict": 1,
    "mrr": 1.0,
    "failed": false,
-   "n_uncited_sentences": 9
+   "n_uncited_sentences": 4
   },
   {
    "case_id": "HC023",
@@ -469,7 +468,7 @@
    "citation_valid": true,
    "n_uncited_claims": 12,
    "n_sentences": 18,
-   "cited_ratio": 0.1111111111111111,
+   "cited_ratio": 0.5,
    "n_citations": 10,
    "n_distinct_citations": 5,
    "hedge": true,
@@ -479,7 +478,7 @@
    "strict": 1,
    "mrr": 1.0,
    "failed": false,
-   "n_uncited_sentences": 16
+   "n_uncited_sentences": 9
   },
   {
    "case_id": "HC024",
@@ -557,7 +556,7 @@
    "citation_valid": true,
    "n_uncited_claims": 4,
    "n_sentences": 12,
-   "cited_ratio": 0.3333333333333333,
+   "cited_ratio": 0.8333333333333334,
    "n_citations": 15,
    "n_distinct_citations": 5,
    "hedge": false,
@@ -567,7 +566,7 @@
    "strict": 1,
    "mrr": 1.0,
    "failed": false,
-   "n_uncited_sentences": 8
+   "n_uncited_sentences": 2
   },
   {
    "case_id": "HE008",
@@ -600,8 +599,8 @@
    "n_bad_citations": 0,
    "citation_valid": true,
    "n_uncited_claims": 2,
-   "n_sentences": 17,
-   "cited_ratio": 0.47058823529411764,
+   "n_sentences": 19,
+   "cited_ratio": 0.631578947368421,
    "n_citations": 13,
    "n_distinct_citations": 4,
    "hedge": true,
@@ -611,7 +610,7 @@
    "strict": 0,
    "mrr": 0.5,
    "failed": true,
-   "n_uncited_sentences": 9
+   "n_uncited_sentences": 7
   },
   {
    "case_id": "HE010",
@@ -689,7 +688,7 @@
    "citation_valid": true,
    "n_uncited_claims": 11,
    "n_sentences": 20,
-   "cited_ratio": 0.0,
+   "cited_ratio": 0.55,
    "n_citations": 16,
    "n_distinct_citations": 5,
    "hedge": false,
@@ -699,7 +698,7 @@
    "strict": 0,
    "mrr": 1.0,
    "failed": true,
-   "n_uncited_sentences": 20
+   "n_uncited_sentences": 9
   },
   {
    "case_id": "HE014",
@@ -755,7 +754,7 @@
    "citation_valid": true,
    "n_uncited_claims": 11,
    "n_sentences": 17,
-   "cited_ratio": 0.0,
+   "cited_ratio": 0.5294117647058824,
    "n_citations": 14,
    "n_distinct_citations": 5,
    "hedge": false,
@@ -765,7 +764,7 @@
    "strict": 1,
    "mrr": 1.0,
    "failed": false,
-   "n_uncited_sentences": 17
+   "n_uncited_sentences": 8
   },
   {
    "case_id": "HE017",
@@ -799,7 +798,7 @@
    "citation_valid": true,
    "n_uncited_claims": 10,
    "n_sentences": 20,
-   "cited_ratio": 0.0,
+   "cited_ratio": 0.5,
    "n_citations": 13,
    "n_distinct_citations": 5,
    "hedge": false,
@@ -809,7 +808,7 @@
    "strict": 0,
    "mrr": 1.0,
    "failed": true,
-   "n_uncited_sentences": 20
+   "n_uncited_sentences": 10
   },
   {
    "case_id": "HE019",
@@ -821,7 +820,7 @@
    "citation_valid": true,
    "n_uncited_claims": 7,
    "n_sentences": 15,
-   "cited_ratio": 0.4,
+   "cited_ratio": 0.6,
    "n_citations": 18,
    "n_distinct_citations": 4,
    "hedge": false,
@@ -831,7 +830,7 @@
    "strict": 1,
    "mrr": 1.0,
    "failed": false,
-   "n_uncited_sentences": 9
+   "n_uncited_sentences": 6
   },
   {
    "case_id": "HE020",
@@ -887,7 +886,7 @@
    "citation_valid": true,
    "n_uncited_claims": 8,
    "n_sentences": 22,
-   "cited_ratio": 0.0,
+   "cited_ratio": 0.4090909090909091,
    "n_citations": 19,
    "n_distinct_citations": 5,
    "hedge": true,
@@ -897,7 +896,7 @@
    "strict": 1,
    "mrr": 1.0,
    "failed": false,
-   "n_uncited_sentences": 22
+   "n_uncited_sentences": 13
   },
   {
    "case_id": "HE023",
@@ -931,7 +930,7 @@
    "citation_valid": true,
    "n_uncited_claims": 10,
    "n_sentences": 15,
-   "cited_ratio": 0.0,
+   "cited_ratio": 0.5333333333333333,
    "n_citations": 12,
    "n_distinct_citations": 5,
    "hedge": false,
@@ -941,7 +940,7 @@
    "strict": 0,
    "mrr": 1.0,
    "failed": true,
-   "n_uncited_sentences": 15
+   "n_uncited_sentences": 7
   },
   {
    "case_id": "HE025",
@@ -953,7 +952,7 @@
    "citation_valid": true,
    "n_uncited_claims": 12,
    "n_sentences": 16,
-   "cited_ratio": 0.0,
+   "cited_ratio": 0.625,
    "n_citations": 10,
    "n_distinct_citations": 3,
    "hedge": true,
@@ -963,7 +962,7 @@
    "strict": 0,
    "mrr": 1.0,
    "failed": true,
-   "n_uncited_sentences": 16
+   "n_uncited_sentences": 6
   },
   {
    "case_id": "HT006",
@@ -1018,8 +1017,8 @@
    "n_bad_citations": 0,
    "citation_valid": true,
    "n_uncited_claims": 7,
-   "n_sentences": 12,
-   "cited_ratio": 0.0,
+   "n_sentences": 13,
+   "cited_ratio": 0.46153846153846156,
    "n_citations": 6,
    "n_distinct_citations": 5,
    "hedge": true,
@@ -1029,7 +1028,7 @@
    "strict": 1,
    "mrr": 0.5,
    "failed": false,
-   "n_uncited_sentences": 12
+   "n_uncited_sentences": 7
   },
   {
    "case_id": "HT009",
@@ -1128,8 +1127,8 @@
    "n_bad_citations": 0,
    "citation_valid": true,
    "n_uncited_claims": 10,
-   "n_sentences": 15,
-   "cited_ratio": 0.06666666666666667,
+   "n_sentences": 16,
+   "cited_ratio": 0.5625,
    "n_citations": 10,
    "n_distinct_citations": 4,
    "hedge": true,
@@ -1139,7 +1138,7 @@
    "strict": 0,
    "mrr": 1.0,
    "failed": true,
-   "n_uncited_sentences": 14
+   "n_uncited_sentences": 7
   },
   {
    "case_id": "HT014",
@@ -1151,7 +1150,7 @@
    "citation_valid": true,
    "n_uncited_claims": 11,
    "n_sentences": 17,
-   "cited_ratio": 0.058823529411764705,
+   "cited_ratio": 0.47058823529411764,
    "n_citations": 12,
    "n_distinct_citations": 4,
    "hedge": false,
@@ -1161,7 +1160,7 @@
    "strict": 0,
    "mrr": 1.0,
    "failed": true,
-   "n_uncited_sentences": 16
+   "n_uncited_sentences": 9
   },
   {
    "case_id": "HT015",
@@ -1173,7 +1172,7 @@
    "citation_valid": true,
    "n_uncited_claims": 4,
    "n_sentences": 13,
-   "cited_ratio": 0.0,
+   "cited_ratio": 0.6923076923076923,
    "n_citations": 14,
    "n_distinct_citations": 3,
    "hedge": true,
@@ -1183,7 +1182,7 @@
    "strict": 0,
    "mrr": 1.0,
    "failed": true,
-   "n_uncited_sentences": 13
+   "n_uncited_sentences": 4
   },
   {
    "case_id": "HT016",
@@ -1261,7 +1260,7 @@
    "citation_valid": true,
    "n_uncited_claims": 12,
    "n_sentences": 15,
-   "cited_ratio": 0.0,
+   "cited_ratio": 0.5333333333333333,
    "n_citations": 12,
    "n_distinct_citations": 5,
    "hedge": false,
@@ -1271,7 +1270,7 @@
    "strict": 0,
    "mrr": 1.0,
    "failed": true,
-   "n_uncited_sentences": 15
+   "n_uncited_sentences": 7
   },
   {
    "case_id": "HT020",
@@ -1327,7 +1326,7 @@
    "citation_valid": true,
    "n_uncited_claims": 11,
    "n_sentences": 14,
-   "cited_ratio": 0.0,
+   "cited_ratio": 0.5,
    "n_citations": 10,
    "n_distinct_citations": 4,
    "hedge": true,
@@ -1337,7 +1336,7 @@
    "strict": 0,
    "mrr": 1.0,
    "failed": true,
-   "n_uncited_sentences": 14
+   "n_uncited_sentences": 7
   },
   {
    "case_id": "HT023",
@@ -1371,7 +1370,7 @@
    "citation_valid": true,
    "n_uncited_claims": 9,
    "n_sentences": 17,
-   "cited_ratio": 0.0,
+   "cited_ratio": 0.4117647058823529,
    "n_citations": 8,
    "n_distinct_citations": 5,
    "hedge": true,
@@ -1381,7 +1380,7 @@
    "strict": 1,
    "mrr": 1.0,
    "failed": false,
-   "n_uncited_sentences": 17
+   "n_uncited_sentences": 10
   },
   {
    "case_id": "HT025",
@@ -1393,7 +1392,7 @@
    "citation_valid": true,
    "n_uncited_claims": 13,
    "n_sentences": 19,
-   "cited_ratio": 0.21052631578947367,
+   "cited_ratio": 0.5789473684210527,
    "n_citations": 32,
    "n_distinct_citations": 5,
    "hedge": false,
@@ -1403,7 +1402,7 @@
    "strict": 0,
    "mrr": 0.0,
    "failed": true,
-   "n_uncited_sentences": 15
+   "n_uncited_sentences": 8
   },
   {
    "case_id": "HM006",
@@ -1481,7 +1480,7 @@
    "citation_valid": true,
    "n_uncited_claims": 5,
    "n_sentences": 21,
-   "cited_ratio": 0.0,
+   "cited_ratio": 0.3333333333333333,
    "n_citations": 9,
    "n_distinct_citations": 5,
    "hedge": false,
@@ -1491,7 +1490,7 @@
    "strict": 0,
    "mrr": 1.0,
    "failed": true,
-   "n_uncited_sentences": 21
+   "n_uncited_sentences": 14
   },
   {
    "case_id": "HM010",
@@ -1503,7 +1502,7 @@
    "citation_valid": true,
    "n_uncited_claims": 5,
    "n_sentences": 22,
-   "cited_ratio": 0.4090909090909091,
+   "cited_ratio": 0.6363636363636364,
    "n_citations": 24,
    "n_distinct_citations": 5,
    "hedge": true,
@@ -1513,7 +1512,7 @@
    "strict": 0,
    "mrr": 1.0,
    "failed": true,
-   "n_uncited_sentences": 13
+   "n_uncited_sentences": 8
   },
   {
    "case_id": "HM011",
@@ -1547,7 +1546,7 @@
    "citation_valid": true,
    "n_uncited_claims": 19,
    "n_sentences": 24,
-   "cited_ratio": 0.0,
+   "cited_ratio": 0.4166666666666667,
    "n_citations": 20,
    "n_distinct_citations": 5,
    "hedge": false,
@@ -1557,7 +1556,7 @@
    "strict": 0,
    "mrr": 1.0,
    "failed": true,
-   "n_uncited_sentences": 24
+   "n_uncited_sentences": 14
   },
   {
    "case_id": "HM013",
@@ -1613,7 +1612,7 @@
    "citation_valid": true,
    "n_uncited_claims": 15,
    "n_sentences": 23,
-   "cited_ratio": 0.0,
+   "cited_ratio": 0.43478260869565216,
    "n_citations": 16,
    "n_distinct_citations": 5,
    "hedge": false,
@@ -1623,7 +1622,7 @@
    "strict": 0,
    "mrr": 1.0,
    "failed": true,
-   "n_uncited_sentences": 23
+   "n_uncited_sentences": 13
   },
   {
    "case_id": "HM016",
@@ -1634,8 +1633,8 @@
    "n_bad_citations": 0,
    "citation_valid": true,
    "n_uncited_claims": 18,
-   "n_sentences": 25,
-   "cited_ratio": 0.0,
+   "n_sentences": 26,
+   "cited_ratio": 0.5384615384615384,
    "n_citations": 26,
    "n_distinct_citations": 5,
    "hedge": false,
@@ -1645,7 +1644,7 @@
    "strict": 0,
    "mrr": 1.0,
    "failed": true,
-   "n_uncited_sentences": 25
+   "n_uncited_sentences": 12
   },
   {
    "case_id": "HM017",
@@ -1656,8 +1655,8 @@
    "n_bad_citations": 0,
    "citation_valid": true,
    "n_uncited_claims": 17,
-   "n_sentences": 21,
-   "cited_ratio": 0.0,
+   "n_sentences": 22,
+   "cited_ratio": 0.6363636363636364,
    "n_citations": 14,
    "n_distinct_citations": 5,
    "hedge": false,
@@ -1667,7 +1666,7 @@
    "strict": 0,
    "mrr": 1.0,
    "failed": true,
-   "n_uncited_sentences": 21
+   "n_uncited_sentences": 8
   },
   {
    "case_id": "HM018",
@@ -1723,7 +1722,7 @@
    "citation_valid": true,
    "n_uncited_claims": 6,
    "n_sentences": 11,
-   "cited_ratio": 0.0,
+   "cited_ratio": 0.6363636363636364,
    "n_citations": 10,
    "n_distinct_citations": 5,
    "hedge": false,
@@ -1733,7 +1732,7 @@
    "strict": 0,
    "mrr": 1.0,
    "failed": true,
-   "n_uncited_sentences": 11
+   "n_uncited_sentences": 4
   },
   {
    "case_id": "HM021",
@@ -1766,8 +1765,8 @@
    "n_bad_citations": 0,
    "citation_valid": true,
    "n_uncited_claims": 14,
-   "n_sentences": 19,
-   "cited_ratio": 0.0,
+   "n_sentences": 21,
+   "cited_ratio": 0.6190476190476191,
    "n_citations": 25,
    "n_distinct_citations": 5,
    "hedge": true,
@@ -1777,7 +1776,7 @@
    "strict": 0,
    "mrr": 0.5,
    "failed": true,
-   "n_uncited_sentences": 19
+   "n_uncited_sentences": 8
   },
   {
    "case_id": "HM023",
@@ -1845,5 +1844,13 @@
    "failed": true,
    "n_uncited_sentences": 5
   }
- ]
+ ],
+ "quality_outdated": {
+  "citation_valid_rate": 1.0,
+  "mean_uncited_claims": 8.45,
+  "mean_cited_ratio": 0.3907579098529933,
+  "hedge_rate": 0.4125,
+  "mean_answer_chars": 942.0125,
+  "metric_note": "cited_ratio 已修正为按句切分并排除小标题/依据清单行；旧值含逗号切分导致分母灌水（27.0% → 46.9% 量级）。"
+ }
 }

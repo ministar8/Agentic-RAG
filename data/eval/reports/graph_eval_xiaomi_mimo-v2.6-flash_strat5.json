@@ -8,11 +8,10 @@
  "elapsed_s": 500.0,
  "quality": {
   "citation_valid_rate": 1.0,
-  "mean_uncited_claims": 6.05,
-  "mean_cited_ratio": 0.5392232689481141,
+  "mean_uncited_claims": 2.95,
+  "mean_cited_ratio": 0.6170840029853187,
   "hedge_rate": 0.6,
-  "mean_answer_chars": 880.05,
-  "metric_note": "cited_ratio 已修正为按句切分并排除小标题/依据清单行；旧值含逗号切分导致分母灌水（27.0% → 46.9% 量级）。"
+  "mean_answer_chars": 880.05
  },
  "discrimination": {
   "n_bad_citations": {
@@ -20,12 +19,12 @@
    "success_mean": 0.0
   },
   "n_uncited_claims": {
-   "failed_mean": 6.4,
-   "success_mean": 5.933333333333334
+   "failed_mean": 3.0,
+   "success_mean": 2.933333333333333
   },
   "cited_ratio": {
-   "failed_mean": 0.25298171994142304,
-   "success_mean": 0.2759454793465873
+   "failed_mean": 0.5399327485380117,
+   "success_mean": 0.6428010878010877
   },
   "n_citations": {
    "failed_mean": 15.0,
@@ -161,7 +160,7 @@
    "citation_valid": true,
    "n_uncited_claims": 11,
    "n_sentences": 17,
-   "cited_ratio": 0.0,
+   "cited_ratio": 0.35294117647058826,
    "n_citations": 10,
    "n_distinct_citations": 5,
    "hedge": false,
@@ -171,7 +170,7 @@
    "strict": 1,
    "mrr": 0.25,
    "failed": false,
-   "n_uncited_sentences": 17
+   "n_uncited_sentences": 11
   },
   {
    "case_id": "HE002",
@@ -271,7 +270,7 @@
    "citation_valid": true,
    "n_uncited_claims": 5,
    "n_sentences": 15,
-   "cited_ratio": 0.0,
+   "cited_ratio": 0.5333333333333333,
    "n_citations": 13,
    "n_distinct_citations": 5,
    "hedge": true,
@@ -281,7 +280,7 @@
    "strict": 1,
    "mrr": 1.0,
    "failed": false,
-   "n_uncited_sentences": 15
+   "n_uncited_sentences": 7
   },
   {
    "case_id": "HT002",
@@ -359,7 +358,7 @@
    "citation_valid": true,
    "n_uncited_claims": 8,
    "n_sentences": 13,
-   "cited_ratio": 0.0,
+   "cited_ratio": 0.6153846153846154,
    "n_citations": 12,
    "n_distinct_citations": 5,
    "hedge": false,
@@ -369,7 +368,7 @@
    "strict": 1,
    "mrr": 0.5,
    "failed": false,
-   "n_uncited_sentences": 13
+   "n_uncited_sentences": 5
   },
   {
    "case_id": "HM001",
@@ -403,7 +402,7 @@
    "citation_valid": true,
    "n_uncited_claims": 5,
    "n_sentences": 18,
-   "cited_ratio": 0.5555555555555556,
+   "cited_ratio": 0.6111111111111112,
    "n_citations": 19,
    "n_distinct_citations": 4,
    "hedge": true,
@@ -413,7 +412,7 @@
    "strict": 0,
    "mrr": 1.0,
    "failed": true,
-   "n_uncited_sentences": 8
+   "n_uncited_sentences": 7
   },
   {
    "case_id": "HM003",
@@ -481,5 +480,27 @@
    "failed": true,
    "n_uncited_sentences": 6
   }
- ]
+ ],
+ "quality_outdated": {
+  "citation_valid_rate": 1.0,
+  "mean_uncited_claims": 6.05,
+  "mean_cited_ratio": 0.5392232689481141,
+  "hedge_rate": 0.6,
+  "mean_answer_chars": 880.05,
+  "metric_note": "cited_ratio 已修正为按句切分并排除小标题/依据清单行；旧值含逗号切分导致分母灌水（27.0% → 46.9% 量级）。"
+ },
+ "frozen_rule": {
+  "rule": "hedge AND answer_chars > 950",
+  "n_evaluated": 20,
+  "n_failed": 5,
+  "triggered": 6,
+  "true_positive": 5,
+  "false_positive": 1,
+  "false_negative": 0,
+  "true_negative": 14,
+  "trigger_rate": 0.3,
+  "precision": 0.8333333333333334,
+  "detection_rate": 1.0,
+  "base_failure_rate": 0.25
+ }
 }

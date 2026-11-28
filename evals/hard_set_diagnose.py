@@ -12,20 +12,21 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections import Counter, defaultdict
 
 import numpy as np
 
+from evals._legacy import signals as _signals
 from evals.metrics import EVAL_K, score_case
 from src.infra import settings as C
-from src.ingestion.chunks import load_chunks
-from src.retrieval.pipeline import run_chain, warmup
-from src.workflow.nodes.assess import _signals
+from src.ingestion.contract import load_chunks
+from src.retrieval.pipeline import arun_chain, awarmup
 
 
-def _one(question: str, case: dict, idx: dict, chunks: list[dict]) -> dict:
-    out = run_chain(question, tier=4, top_k=EVAL_K, measure=True)
+async def _one(question: str, case: dict, idx: dict, chunks: list[dict]) -> dict:
+    out = await arun_chain(question, tier=4, top_k=EVAL_K, measure=True)
     order = np.array([idx[x] for x in out["trace"]["top5"] if x in idx], dtype=np.int64)
     rec, strict, mrr = score_case(order, chunks, case, EVAL_K)
     return {
@@ -57,7 +58,7 @@ _CANDIDATES = {
 }
 
 
-def collect() -> dict:
+async def collect() -> dict:
     """跑难集与配对母题，汇总检索退化与判据触发情况。"""
     _, chunks = load_chunks()
     idx = {c["chunk_id"]: i for i, c in enumerate(chunks)}
@@ -67,21 +68,22 @@ def collect() -> dict:
         json.loads(x) for x in C.BENCH_HARD.read_text(encoding="utf-8").splitlines() if x.strip()
     ]
 
-    warmup()
+    await awarmup()
     rows = []
     for h in hard:
-        rows.append(
-            {
-                "case_id": h["case_id"],
-                "perturbation": h["perturbation"],
-                "source_case_id": h["source_case_id"],
-                **_one(h["question"], h, idx, chunks),
-            }
-        )
+        row = {
+            "case_id": h["case_id"],
+            "perturbation": h["perturbation"],
+            "source_case_id": h["source_case_id"],
+        }
+        row.update(await _one(h["question"], h, idx, chunks))
+        rows.append(row)
 
     # 配对母题：去重后各跑一次，用 source_case_id 对齐
     mothers = {h["source_case_id"]: index[h["source_case_id"]] for h in hard}
-    mothers_res = {cid: _one(m["question"], m, idx, chunks) for cid, m in mothers.items()}
+    mothers_res = {}
+    for cid, m in mothers.items():
+        mothers_res[cid] = await _one(m["question"], m, idx, chunks)
 
     for r in rows:
         m = mothers_res[r["source_case_id"]]
@@ -216,9 +218,9 @@ def render(out: dict) -> str:
     return "\n".join(L)
 
 
-def main() -> int:
+async def main() -> int:
     """命令行入口。"""
-    out = collect()
+    out = await collect()
     C.REPORT_DIR.mkdir(parents=True, exist_ok=True)
     (C.REPORT_DIR / "hard_set_diagnosis.json").write_text(
         json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8"
@@ -232,4 +234,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(asyncio.run(main()))

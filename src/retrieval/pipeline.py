@@ -1,10 +1,14 @@
 """在线检索链六步：归一 → 双路召回 → RRF 融合 → 混合重排 → 模板降权 → 打包。
 
-对上层只暴露 `retrieve(query) -> EvidencePack`（dict）。包的 `query_status`
+对上层只暴露 `aretrieve(query) -> EvidencePack`（dict）。包的 `query_status`
 为 `ok` / `empty_query`（归一后无检索价值，返回空包不检索），与
 `evidence[].status`（文档效力）分属两个层级。
 零框架依赖（R20）：只 import infra/（不含 infra.llm / checkpointer）、
 qdrant-client、numpy、标准库。
+
+**只有异步链**：I/O 三段（查询编码、语义召回、重排）都是 `await`，纯 CPU 段
+（归一、BM25、RRF、降权、装包、投影）保持同步函数——它们没有阻塞点，包一层
+`async` 只是让调用方多写一个 `await`。
 
 分档（每档只多开一个开关，R02）：
     1 归一 + 语义路 + 打包
@@ -13,24 +17,24 @@ qdrant-client、numpy、标准库。
     4 + 条件化版本过滤（仅查询问现行时，D25）
     产品配置 = 档 4 + 模板降权（U05）
 
-查询改写不在检索链内；它属于编排层（`workflow/nodes/rewrite.py`），由 assess
-判定后触发，因为「是否重试」属于图的决策而非检索策略。
+查询改写不在检索链内；它属于编排层的决策（旧实现已随 workflow 删除），
+因为「是否重试」属于编排而非检索策略。本文件只负责召回、融合、重排与打包。
 
 确定性排序（硬性）：所有排序按 (-score, chunk_id)，并列不依赖输入顺序。
 """
 
 from __future__ import annotations
 
+import asyncio
 import math
-import sys
 import time
 
 import numpy as np
 from qdrant_client import models
 
 from src.infra import vectorstore as vs
-from src.infra.embeddings import embed_query
-from src.infra.reranker import rerank_scores
+from src.infra.embeddings import aembed_query
+from src.infra.reranker import arerank_scores
 from src.retrieval.bm25 import BM25Index
 from src.retrieval.decompose import merge_evidence, split_intents
 from src.retrieval.normalize import has_content, normalize
@@ -81,39 +85,23 @@ _bm25_cache: BM25Index | None = None
 _by_id_cache: dict[str, dict] | None = None
 
 
-def _corpus() -> list[dict]:
-    """运行时语料：从 Qdrant 全量扫描，按 chunk_id 升序。不读 chunks.jsonl。"""
-    global _corpus_cache
-    if _corpus_cache is None:
-        _corpus_cache = vs.scan_points()
-    return _corpus_cache
-
-
 def _by_id() -> dict[str, dict]:
-    global _by_id_cache
+    """元数据回查表（纯缓存读取）。
+
+    缓存由 `_acache_corpus()` 填充。链内调用都在 `await _acache_corpus()` 之后，
+    所以这里是纯内存访问；未预热就调用是编排错误，直接报错而不是偷偷回退到
+    「同步扫一遍 Qdrant」——那正是异步化要删掉的东西。
+    """
     if _by_id_cache is None:
-        _by_id_cache = {r["chunk_id"]: r for r in _corpus()}
+        raise RuntimeError("语料缓存未预热：先 await awarmup() 或走 arun_chain()")
     return _by_id_cache
 
 
 def _bm25() -> BM25Index:
-    global _bm25_cache
+    """BM25 索引（纯缓存读取）。填充时机同 `_by_id()`；建索引是纯 CPU 计算。"""
     if _bm25_cache is None:
-        _bm25_cache = BM25Index([(r["chunk_id"], r["text"]) for r in _corpus()])
+        raise RuntimeError("语料缓存未预热：先 await awarmup() 或走 arun_chain()")
     return _bm25_cache
-
-
-def warmup() -> dict:
-    """预热：提前完成语料扫描、BM25 建索引与元数据回查表。
-
-    首次查询的冷启动成本实测约 290 ms（scan_points 201 + BM25 90），
-    服务启动时调一次，别让第一个用户承担。返回规模，便于写进启动日志。
-    """
-    t0 = time.perf_counter()
-    n = len(_corpus())
-    _bm25()
-    _by_id()
-    return {"n_chunks": n, "elapsed_ms": round((time.perf_counter() - t0) * 1000, 1)}
 
 
 def reset_caches() -> None:
@@ -127,6 +115,39 @@ def reset_caches() -> None:
     _corpus_cache = None
     _bm25_cache = None
     _by_id_cache = None
+
+
+async def _acache_corpus() -> None:
+    """异步填三个语料缓存（语料 / BM25 / 元数据表）。
+
+    进程里只该有一份 491 块的语料：同步/异步各存一份既浪费内存，又会让
+    `reset_caches()` 漏掉一半。
+
+    并发安全：`await` 只发生在 `ascan_points` 一处，回来后的赋值与 BM25 建索引
+    是纯同步代码（无 await 点），事件循环不会在中途切走。两个协程同时进来最坏
+    是多扫一次 Qdrant（结果相同），不会写坏缓存。启动时 `awarmup()` 已填好，
+    正常请求根本走不到扫描分支。
+    """
+    global _corpus_cache, _bm25_cache, _by_id_cache
+    if _corpus_cache is None:
+        rows = await vs.ascan_points()
+        # await 期间别的协程可能已经填好：只在仍为空时写入，避免后到者
+        # 用自己的扫描结果覆盖语料、而 by_id/BM25 仍是先到者建的（内容虽同，
+        # 对象不同会让「缓存一致性」依赖巧合而不是结构）。
+        if _corpus_cache is None:
+            _corpus_cache = rows
+    if _by_id_cache is None:
+        _by_id_cache = {r["chunk_id"]: r for r in _corpus_cache}
+    if _bm25_cache is None:
+        _bm25_cache = BM25Index([(r["chunk_id"], r["text"]) for r in _corpus_cache])
+
+
+async def awarmup() -> dict:
+    """预热：在事件循环里先把语料扫描、BM25 建索引与元数据回查表做完。"""
+    t0 = time.perf_counter()
+    await _acache_corpus()
+    n = len(_corpus_cache or [])
+    return {"n_chunks": n, "elapsed_ms": round((time.perf_counter() - t0) * 1000, 1)}
 
 
 def est_tokens(text: str) -> int:
@@ -166,15 +187,8 @@ def _det_sort(items: list[dict], score_key: str = "score") -> list[dict]:
 # ───────────────────────── 各阶段 ─────────────────────────
 
 
-def recall_semantic(
-    query_vec: np.ndarray,
-    *,
-    top_k: int,
-    exact: bool,
-    query_filter: models.Filter | None = None,
-) -> list[dict]:
-    """语义路召回：向量检索 top_k 条，每条标注 route=semantic。"""
-    raw = vs.search(vs.get_client(), query_vec, exact=exact, top_k=top_k, query_filter=query_filter)
+def _semantic_rows(raw: list[dict]) -> list[dict]:
+    """把向量库命中投影成候选条目（标注 route=semantic）。"""
     return [
         {
             "chunk_id": h["chunk_id"],
@@ -185,6 +199,18 @@ def recall_semantic(
         }
         for h in raw
     ]
+
+
+async def arecall_semantic(
+    query_vec: np.ndarray,
+    *,
+    top_k: int,
+    exact: bool,
+    query_filter: models.Filter | None = None,
+) -> list[dict]:
+    """异步语义路召回。投影与排序口径复用 `_semantic_rows` / `vs._rank_hits`。"""
+    raw = await vs.asearch(query_vec, exact=exact, top_k=top_k, query_filter=query_filter)
+    return _semantic_rows(raw)
 
 
 def recall_keyword(norm: dict, *, top_k: int, filters: dict | None = None) -> list[dict]:
@@ -236,29 +262,12 @@ def fuse(routes: dict[str, list[dict]], *, rrf_k: int | None = None) -> list[dic
     return _det_sort(list(acc.values()))
 
 
-def rerank_stage(
-    query: str,
-    fused: list[dict],
-    *,
-    pool: int | None = None,
-    blend_alpha: float | None = None,
-) -> list[dict]:
-    """cross-encoder 重排：**分数混合**，不做排序接管（U02 定稿）。
+def _blend(pool_items: list[dict], rr: list[float], alpha: float) -> list[dict]:
+    """把重排分与融合分按 α 混合（池内 min-max 归一），再确定性排序。
 
-    score = blend_alpha·重排分 + (1−blend_alpha)·融合分（池内 min-max 归一）。
-    实测依据：纯重排接管 −0.4pp、相对阈值 −3.9pp（正确块被砍）、混合优于纯融合
-    （具体 pp 见模块头 RERANK_BLEND_ALPHA 注释与评测报告）。
-    不做相对阈值截断：0.2 阈值实测 −3.9pp，误杀正确块，pack 预算已兜底噪声。
-    query 用**原文**而非归一文本：A/B 实测归一后 −0.11pp（噪声内），故保持现状。
-    不改入参（fused 元素可能是缓存共享的）。
+    混合公式是本文的检索策略（U02），抽出来单独一份，别在别处再写一遍——
+    重复实现的漂移只会体现在指标上、很难查。
     """
-    pool_items = [dict(x) for x in fused[: RERANK_POOL if pool is None else pool]]
-    if not pool_items:
-        return []
-    meta = _by_id()
-    alpha = RERANK_BLEND_ALPHA if blend_alpha is None else blend_alpha
-    texts = [meta[c["chunk_id"]]["text"] for c in pool_items]
-    rr = rerank_scores(query, texts)
     rf = [it["score"] for it in pool_items]
 
     def minmax(vals: list[float]) -> list[float]:
@@ -270,6 +279,35 @@ def rerank_stage(
     for it, rn, fn in zip(pool_items, rr_n, rf_n):
         it["score"] = float(alpha * rn + (1 - alpha) * fn)
     return _det_sort(pool_items)
+
+
+def _rerank_pool(
+    fused: list[dict], pool: int | None, alpha: float | None
+) -> tuple[list[dict], list[str], float]:
+    """重排的公共前置：取池、取正文、定 α。返回 (pool_items, texts, alpha)。
+
+    不改入参（fused 元素可能是缓存共享的）。
+    """
+    pool_items = [dict(x) for x in fused[: RERANK_POOL if pool is None else pool]]
+    if not pool_items:
+        return [], [], RERANK_BLEND_ALPHA if alpha is None else alpha
+    meta = _by_id()
+    texts = [meta[c["chunk_id"]]["text"] for c in pool_items]
+    return pool_items, texts, RERANK_BLEND_ALPHA if alpha is None else alpha
+
+
+async def arerank_stage(
+    query: str,
+    fused: list[dict],
+    *,
+    pool: int | None = None,
+    blend_alpha: float | None = None,
+) -> list[dict]:
+    """异步重排。取池与混合公式复用 `_rerank_pool` / `_blend`，只换传输层。"""
+    pool_items, texts, alpha = _rerank_pool(fused, pool, blend_alpha)
+    if not pool_items:
+        return []
+    return _blend(pool_items, await arerank_scores(query, texts), alpha)
 
 
 def downweight(items: list[dict], lam: float = DOWNWEIGHT_LAM) -> list[dict]:
@@ -362,115 +400,33 @@ def _skeleton(norm: dict, *, tier: int, filters_applied: dict) -> dict:
     }
 
 
-def run_chain(
-    query: str,
+def _finish(
+    norm: dict,
     *,
-    tier: int = 1,
-    top_k: int = 5,
-    exact: bool = True,
-    measure: bool = False,
-    cache: dict | None = None,
-    downweight_lam: float = 0.0,
-    max_per_doc: int | None = None,
+    tier: int,
+    filters_applied: dict,
+    sem: list[dict],
+    kw: list[dict],
+    fused: list[dict],
+    final: list[dict],
+    use_rerank: bool,
+    top_k: int,
+    max_per_doc: int | None,
+    downweight_lam: float,
+    measure: bool,
+    t0: float,
 ) -> dict:
-    """跑一遍检索链，返回 EvidencePack（dict）。measure=True 附 trace 与全量候选。
+    """检索链的后半段：降权 → top_k 截断 → 预算装包 → 证据投影 → trace。
 
-    top_k 是证据包条数上限（evidence 条数 ≤ top_k），与评测口径 trace.top5 一致。
-    归一后无检索价值时提前返回空包（query_status="empty_query"），
-    空查询不 embed、不召回，也不抛异常——空问题属于用户输入，不是程序错误。
-    downweight_lam > 0 时在最终排序上启用 U05 模板降权（档实验默认关，
-    产品入口 retrieve() 默认 DOWNWEIGHT_LAM）。
-    max_per_doc 为可选文档配额；None 时保持原 top_k 截断行为。
+    **纯同步、无 I/O**：降权、截断、装包、投影都是内存计算，包一层 `async` 只会
+    多一个 await 点。把它抽出来的意义在于：450 题基线依赖的打包口径（保底块、
+    单文档上限、预算缩放、确定性排序）只有一处代码，改异步不可能悄悄改掉它。
     """
-    if tier not in TIER_FEATURES:
-        raise ValueError(f"tier 必须是 1–4，得到 {tier}")
-    if top_k < 1:
-        raise ValueError(f"top_k 必须 ≥ 1，得到 {top_k}")
-    feat = TIER_FEATURES[tier]
-    cache = cache if cache is not None else {}
-    t0 = time.perf_counter()
-
-    # ① 归一
-    norms = cache.setdefault("norm", {})
-    if query not in norms:
-        norms[query] = normalize(query)
-    norm = norms[query]
-
-    # ①.5 空查询护栏：归一后已无检索价值（空 / 纯标点 / 只剩填充词）时，
-    # 直接返回空证据包，不 embed、不召回、不重排。空问题不是程序错误
-    # （用户可能只发了「请问一下」），所以不抛异常，用 query_status 让上层
-    # （workflow 的 assess 节点）路由到「请补充问题」，而不是拿无关证据硬答。
-    if not has_content(norm["normalized"]):
-        result = _skeleton(norm, tier=tier, filters_applied={})
-        result["query_status"] = "empty_query"
-        result["stats"]["elapsed_ms"] = round((time.perf_counter() - t0) * 1000, 1)
-        if measure:
-            result["trace"] = {
-                "recall_semantic": [],
-                "recall_keyword": [],
-                "fusion": [],
-                "rerank": [],
-                "pack": [],
-                "top5": [],
-            }
-        return result
-
-    # 查询改写已上移到 workflow/nodes/rewrite.py，由 assess 判定后触发。
-    query_vec = cache.get("vec", {}).get(norm["normalized"])
-    if query_vec is None:
-        query_vec = embed_query(norm["normalized"])
-        cache.setdefault("vec", {})[norm["normalized"]] = query_vec
-
-    # ② 双路召回
-    vfilter = None
-    filters_applied = {}
-    if feat["use_version_filter"] and norm["filters"]:
-        vfilter = vs.build_filter(**norm["filters"])
-        filters_applied = dict(norm["filters"])
-    sem_key = (norm["normalized"], exact, tuple(sorted(filters_applied.items())))
-    sem = cache.get("sem", {}).get(sem_key)
-    if sem is None:
-        sem = recall_semantic(query_vec, top_k=RECALL_K, exact=exact, query_filter=vfilter)
-        cache.setdefault("sem", {})[sem_key] = sem
-    routes = {"semantic": sem}
-    kw = []
-    if feat["use_keyword"]:
-        # 过滤条件必须进 key：recall_keyword() 会消费 filters_applied，
-        # 漏掉它会让「先跑不过滤的档、再跑过滤的档」复用未过滤的候选
-        # （实测 tier 2 → tier 4 共用 cache 时旧版块混入关键词路）。
-        kw_key = (
-            norm["normalized"],
-            tuple(norm["expanded_terms"]),
-            tuple(sorted(filters_applied.items())),
-        )
-        kw = cache.get("kw", {}).get(kw_key)
-        if kw is None:
-            kw = recall_keyword(norm, top_k=RECALL_K, filters=filters_applied or None)
-            cache.setdefault("kw", {})[kw_key] = kw
-        routes["keyword"] = kw
-
-    # ③ RRF 融合（单路时 RRF 与原序一致）
-    fused = fuse(routes)
-
-    # ④ 混合重排
-    if feat["use_rerank"]:
-        rk_key = (query, tuple(x["chunk_id"] for x in fused[:RERANK_POOL]))
-        final = cache.get("rerank", {}).get(rk_key)
-        if final is None:
-            final = rerank_stage(query, fused)
-            cache.setdefault("rerank", {})[rk_key] = final
-    else:
-        final = fused
-
-    # ⑤ U05 模板/近重复降权（只降权不删除）
     if downweight_lam > 0:
         final = downweight(final, downweight_lam)
 
-    # ⑥ 打包：先按 top_k 截断（条数硬上限），再按预算整块装包。
-    # max_per_doc 为可选文档配额；默认 None，保持原行为。
     selected = _select_top_k(final, top_k, max_per_doc)
     packed = pack(selected)
-
     meta = _by_id()
 
     pack_sorted = _det_sort(packed, "score") if packed else []
@@ -487,22 +443,173 @@ def run_chain(
         }
     )
     if measure:
+        result["trace"] = _trace(sem, kw, fused, final, packed, selected, use_rerank=use_rerank)
+    return result
 
-        def snap(items: list[dict]) -> list[dict]:
-            return [
-                {"chunk_id": x["chunk_id"], "doc_id": x["doc_id"], "score": x["score"], "rank": i}
-                for i, x in enumerate(_det_sort(items), start=1)
-            ]
 
+def _trace(
+    sem: list[dict],
+    kw: list[dict],
+    fused: list[dict],
+    final: list[dict],
+    packed: list[dict],
+    selected: list[dict],
+    *,
+    use_rerank: bool,
+) -> dict:
+    """各阶段快照。未开重排的档，rerank 段落回融合结果（口径与旧版一致）。"""
+
+    def snap(items: list[dict]) -> list[dict]:
+        return [
+            {"chunk_id": x["chunk_id"], "doc_id": x["doc_id"], "score": x["score"], "rank": i}
+            for i, x in enumerate(_det_sort(items), start=1)
+        ]
+
+    return {
+        "recall_semantic": snap(sem),
+        "recall_keyword": snap(kw),
+        "fusion": snap(fused),
+        "rerank": snap(final) if use_rerank else snap(fused),
+        "pack": [x["chunk_id"] for x in _det_sort(packed)],
+        "top5": [x["chunk_id"] for x in selected],
+    }
+
+
+def _empty_pack(norm: dict, *, tier: int, measure: bool, t0: float) -> dict:
+    """归一后无检索价值时的空包。字段骨架与正常路径同源（`_skeleton`）。"""
+    result = _skeleton(norm, tier=tier, filters_applied={})
+    result["query_status"] = "empty_query"
+    result["stats"]["elapsed_ms"] = round((time.perf_counter() - t0) * 1000, 1)
+    if measure:
         result["trace"] = {
-            "recall_semantic": snap(sem),
-            "recall_keyword": snap(kw),
-            "fusion": snap(fused),
-            "rerank": snap(final) if feat["use_rerank"] else snap(fused),
-            "pack": [x["chunk_id"] for x in _det_sort(packed)],
-            "top5": [x["chunk_id"] for x in selected],
+            "recall_semantic": [],
+            "recall_keyword": [],
+            "fusion": [],
+            "rerank": [],
+            "pack": [],
+            "top5": [],
         }
     return result
+
+
+async def arun_chain(
+    query: str,
+    *,
+    tier: int = 1,
+    top_k: int = 5,
+    exact: bool = True,
+    measure: bool = False,
+    cache: dict | None = None,
+    downweight_lam: float = 0.0,
+    max_per_doc: int | None = None,
+) -> dict:
+    """检索链主体（唯一的实现）。
+
+    三处 I/O 是 `await`：查询编码、语义召回、cross-encoder 重排；其余阶段
+    全部是纯 CPU 同步函数（`_finish` / `_trace`），因此 450 题基线的打包口径
+    只有一份代码，异步化不可能悄悄改掉它。
+
+    缓存结构是 norm/vec/sem/kw/rerank 五段 dict；只缓存**已完成**的结果——
+    await 期间失败不会写半成品进缓存。
+
+    Args:
+        query: 用户原始查询。
+        tier: 档位 1–4。
+        top_k: 证据条数上限。
+        exact: True 全扫描，False HNSW。
+        measure: True 附各阶段快照。
+        cache: 跨调用共享的缓存；None 时本次调用内自建。
+        downweight_lam: U05 降权系数，0 表示关闭。
+        max_per_doc: 可选文档配额。
+
+    Returns:
+        EvidencePack（`evidence` 条数 ≤ top_k）。
+
+    Raises:
+        ValueError: tier / top_k 非法。
+        EmbeddingError / RerankError / QdrantUnavailable: 下游失败，不静默降级。
+    """
+    if tier not in TIER_FEATURES:
+        raise ValueError(f"tier 必须是 1–4，得到 {tier}")
+    if top_k < 1:
+        raise ValueError(f"top_k 必须 ≥ 1，得到 {top_k}")
+    feat = TIER_FEATURES[tier]
+    cache = cache if cache is not None else {}
+    t0 = time.perf_counter()
+
+    # ① 归一（纯规则，同步）
+    norms = cache.setdefault("norm", {})
+    if query not in norms:
+        norms[query] = normalize(query)
+    norm = norms[query]
+
+    if not has_content(norm["normalized"]):
+        return _empty_pack(norm, tier=tier, measure=measure, t0=t0)
+
+    # 语料缓存放在空查询护栏**之后**：与同步版对齐——空查询不碰 Qdrant。
+    # 放前面会让冷缓存下的一句「请问一下」也触发 491 块全量扫描。
+    await _acache_corpus()
+
+    query_vec = cache.get("vec", {}).get(norm["normalized"])
+    if query_vec is None:
+        query_vec = await aembed_query(norm["normalized"])
+        cache.setdefault("vec", {})[norm["normalized"]] = query_vec
+
+    # ② 双路召回
+    vfilter = None
+    filters_applied = {}
+    if feat["use_version_filter"] and norm["filters"]:
+        vfilter = vs.build_filter(**norm["filters"])
+        filters_applied = dict(norm["filters"])
+    sem_key = (norm["normalized"], exact, tuple(sorted(filters_applied.items())))
+    sem = cache.get("sem", {}).get(sem_key)
+    if sem is None:
+        sem = await arecall_semantic(query_vec, top_k=RECALL_K, exact=exact, query_filter=vfilter)
+        cache.setdefault("sem", {})[sem_key] = sem
+    routes = {"semantic": sem}
+    kw = []
+    if feat["use_keyword"]:
+        kw_key = (
+            norm["normalized"],
+            tuple(norm["expanded_terms"]),
+            tuple(sorted(filters_applied.items())),
+        )
+        kw = cache.get("kw", {}).get(kw_key)
+        if kw is None:
+            # BM25 是纯内存计算，无 await：不包 to_thread，省一次线程切换。
+            kw = recall_keyword(norm, top_k=RECALL_K, filters=filters_applied or None)
+            cache.setdefault("kw", {})[kw_key] = kw
+        routes["keyword"] = kw
+
+    # ③ RRF 融合
+    fused = fuse(routes)
+
+    # ④ 混合重排
+    if feat["use_rerank"]:
+        rk_key = (query, tuple(x["chunk_id"] for x in fused[:RERANK_POOL]))
+        final = cache.get("rerank", {}).get(rk_key)
+        if final is None:
+            final = await arerank_stage(query, fused)
+            cache.setdefault("rerank", {})[rk_key] = final
+    else:
+        final = fused
+
+    # ⑤⑥ 与同步链共用
+    return _finish(
+        norm,
+        tier=tier,
+        filters_applied=filters_applied,
+        sem=sem,
+        kw=kw,
+        fused=fused,
+        final=final,
+        use_rerank=feat["use_rerank"],
+        top_k=top_k,
+        max_per_doc=max_per_doc,
+        downweight_lam=downweight_lam,
+        measure=measure,
+        t0=t0,
+    )
 
 
 def _budget_for(limit: int) -> int:
@@ -679,7 +786,7 @@ def _group_by_docs(
     return out
 
 
-def retrieve(
+async def aretrieve(
     query: str,
     *,
     top_k: int = 5,
@@ -689,17 +796,31 @@ def retrieve(
 ) -> dict:
     """产品入口：tier 4 全链 + U05 降权 + 多意图分解 + 文档分组证据包。
 
-    分组模式下 `top_k` 只约束 Stage 1 候选块数，最终 evidence 条数由 `group_docs`
-    与 token 预算决定；`group_docs=0` 回到旧口径。450 题分档评测走 `run_chain`，
-    不受本函数影响，基线仍可比。
-    max_per_doc 为可选 Stage 1 文档配额，仅用于配额实验，默认 None。
+    **多意图子查询并发跑**（显式建 task 再 gather）：这是检索链上唯一真正的
+    延迟收益点——两个子查询各自要 embed + 检索 + 重排，串行是两倍等待，
+    并发后取最大值。单意图路径只是一次 `arun_chain`。
 
-    单/多意图两条路径都经过分组展开；一次调用仍是一个 EvidencePack、一次 attempt。
+    并发安全：各子查询用**独立的 cache dict**，避免共享 dict 在 await 交错时
+    互相覆盖；语料缓存是只读共享，无写冲突。合并顺序按 `subs` 原序（gather 保序），
+    因此 `merge_evidence` 的输入顺序可复现。
+
+    分组模式下 `top_k` 只约束 Stage 1 候选块数，最终 evidence 条数由 `group_docs`
+    与 token 预算决定；`group_docs=0` 回到旧口径。
+
+    Args:
+        query: 用户原始查询。
+        top_k: Stage 1 候选块数上限。
+        exact: True 全扫描。
+        group_docs: 文档份数；0 回到旧口径，None 用 GROUP_DOC_LIMIT。
+        max_per_doc: 可选 Stage 1 文档配额。
+
+    Returns:
+        EvidencePack（字段集合在单/多意图两条路径上一致）。
     """
     limit = GROUP_DOC_LIMIT if group_docs is None else group_docs
     subs = split_intents(query)
     if len(subs) == 1:
-        out = run_chain(
+        out = await arun_chain(
             query,
             tier=PRODUCT_TIER,
             top_k=top_k,
@@ -709,19 +830,32 @@ def retrieve(
             max_per_doc=max_per_doc,
         )
         return _group_by_docs(out, limit)
-    packs = [
-        run_chain(
-            s,
-            tier=PRODUCT_TIER,
-            top_k=top_k,
-            exact=exact,
-            measure=False,
-            downweight_lam=DOWNWEIGHT_LAM,
-            max_per_doc=max_per_doc,
+    # 显式建 task 而不是裸 gather：任一子查询失败时**取消兄弟任务**再传播。
+    # 裸 gather 只传播第一个异常，其余任务继续在后台打 TEI/Qdrant——
+    # 失败请求留下无人消费结果的下游调用，高并发下会放大故障。
+    tasks = [
+        asyncio.create_task(
+            arun_chain(
+                s,
+                tier=PRODUCT_TIER,
+                top_k=top_k,
+                exact=exact,
+                measure=False,
+                downweight_lam=DOWNWEIGHT_LAM,
+                max_per_doc=max_per_doc,
+            )
         )
         for s in subs
     ]
-    return _merge_packs(query, subs, packs, top_k, limit)
+    try:
+        packs = await asyncio.gather(*tasks)
+    except BaseException:
+        for t in tasks:
+            t.cancel()
+        # 回收被取消/已失败的任务，避免 "Task exception was never retrieved"
+        await asyncio.gather(*tasks, return_exceptions=True)
+        raise
+    return _merge_packs(query, subs, list(packs), top_k, limit)
 
 
 def _merge_packs(
@@ -762,7 +896,7 @@ def _merge_packs(
 # ───────────────────────── CLI（闸门 1：不经图、不经模型）─────────────────────────
 
 
-def main(argv: list[str] | None = None) -> int:
+async def main(argv: list[str] | None = None) -> int:
     """命令行入口：跑一遍检索链并打印证据包与阶段快照。"""
     import argparse
 
@@ -774,7 +908,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--measure", action="store_true", help="附阶段快照")
     args = ap.parse_args(argv)
 
-    out = run_chain(
+    out = await arun_chain(
         args.query, tier=args.tier, top_k=args.top_k, exact=not args.ann, measure=args.measure
     )
     q = out["query"]
@@ -804,4 +938,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(asyncio.run(main()))

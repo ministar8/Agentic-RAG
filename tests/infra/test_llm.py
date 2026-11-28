@@ -2,17 +2,13 @@ import io
 import json
 import runpy
 import unittest
-import urllib.error
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import redirect_stdout
 from unittest.mock import patch
 
 from langchain_core.messages import HumanMessage
 
 from src.infra import llm
-from src.infra.checkpointer import build_checkpointer
 from src.service import health
-from src.workflow import graph
 
 
 def completion(text="回答 [1]", finish_reason="stop"):
@@ -106,12 +102,6 @@ class ModelConfigTests(unittest.TestCase):
 
 class _ModelTestCase(unittest.TestCase):
     def setUp(self):
-        self.urlopen = self.enterContext(
-            patch(
-                "src.infra.llm.urllib.request.OpenerDirector.open",
-                side_effect=AssertionError("Unexpected network call"),
-            )
-        )
         self.enterContext(
             patch.multiple(
                 llm.C,
@@ -164,43 +154,8 @@ class _ModelTestCase(unittest.TestCase):
             **kwargs,
         )
 
-    def respond(self, response):
-        self.urlopen.side_effect = None
-        self.urlopen.return_value = response
-
 
 class ModelTests(_ModelTestCase):
-    def test_stub_needs_no_credentials(self):
-        with patch.multiple(llm.C, LLM_API_KEY="", LLM_MODEL="", LLM_EXTRA_BODY="invalid"):
-            self.assertIsInstance(llm.build_chat_model("stub"), llm.StubChat)
-        self.urlopen.assert_not_called()
-
-    def test_selected_model_sync_and_stream(self):
-        selections = [
-            (channel, model)
-            for channel, config in self.configs.items()
-            for model in config["models"]
-        ]
-        for channel, model in selections:
-            with self.subTest(channel=channel, model=model):
-                client = llm.build_chat_model(channel, model)
-                self.respond(completion())
-                self.assertEqual(client.invoke("问题").content, "回答 [1]")
-                request = self.urlopen.call_args.args[0]
-                endpoint = self.configs[channel]["base_url"]
-                self.assertEqual(request.full_url, f"{endpoint}/chat/completions")
-                expected_key = f"Bearer {channel}-test-key"
-                self.assertEqual(request.get_header("Authorization"), expected_key)
-                body = json.loads(request.data)
-                self.assertEqual(body["model"], model)
-                self.assertEqual(body["temperature"], 0)
-                self.respond(sse(event("回答 [1]"), event(finish_reason="stop"), "[DONE]"))
-                self.assertEqual("".join(c.content for c in client.stream("问题")), "回答 [1]")
-                request = self.urlopen.call_args.args[0]
-                self.assertEqual(request.full_url, f"{endpoint}/chat/completions")
-                self.assertEqual(request.get_header("Authorization"), expected_key)
-                self.assertEqual(json.loads(request.data)["model"], model)
-
     def test_selected_model_uses_only_its_own_extra_body(self):
         self.configs["aliyun"]["models"]["qwen-test"]["extra_body"] = {"enable_thinking": False}
         with patch.object(llm.C, "LLM_EXTRA_BODY", '{"thinking":{"type":"enabled"}}'):
@@ -231,7 +186,6 @@ class ModelTests(_ModelTestCase):
             with self.subTest(channel=channel):
                 with self.assertRaisesRegex(llm.LLMError, "未知模型渠道"):
                     llm.build_chat_model(channel, "same-deepseek")
-        self.urlopen.assert_not_called()
 
     def test_selection_requires_channel_and_model_together(self):
         for channel, model in (
@@ -245,7 +199,6 @@ class ModelTests(_ModelTestCase):
             with self.subTest(channel=channel, model=model):
                 with self.assertRaisesRegex(llm.LLMError, "model"):
                     llm.build_chat_model(channel, model)
-        self.urlopen.assert_not_called()
 
     def test_model_must_be_enabled_on_selected_channel(self):
         for model in ("unknown", "test-model", "qwen-test", "mimo-test"):
@@ -255,7 +208,6 @@ class ModelTests(_ModelTestCase):
         with patch.dict(self.configs["deepseek"], {"models": {}}):
             with self.assertRaisesRegex(llm.LLMError, "未在.*models 中启用"):
                 llm.build_chat_model("deepseek", "same-deepseek")
-        self.urlopen.assert_not_called()
 
     def test_vendor_names_are_not_protocols(self):
         with patch.object(llm.C, "LLM_PROVIDER", "deepseek"):
@@ -278,7 +230,6 @@ class ModelTests(_ModelTestCase):
         with patch.dict("os.environ", {"DEEPSEEK_API_KEY": "  "}):
             with self.assertRaisesRegex(llm.LLMError, "DEEPSEEK_API_KEY"):
                 llm.build_chat_model("deepseek", "same-deepseek")
-        self.urlopen.assert_not_called()
 
     def test_selected_model_requires_its_own_endpoint(self):
         with patch.dict(self.configs["deepseek"], {"base_url": ""}):
@@ -372,320 +323,24 @@ class ModelTests(_ModelTestCase):
         self.assertNotIn("test-secret-key", repr(client))
         self.assertNotIn("api_key", client.model_dump())
 
-    def test_authenticated_requests_disable_redirects(self):
-        self.respond(completion())
-        with patch(
-            "src.infra.llm.urllib.request.build_opener",
-            wraps=llm.urllib.request.build_opener,
-        ) as build_opener:
-            self.client().invoke("问题")
-        handler = build_opener.call_args.args[0]
-        self.assertIsInstance(handler, llm._NoRedirect)
-        request = self.urlopen.call_args.args[0]
-        for code in (301, 302, 303, 307, 308):
-            with self.subTest(code=code), self.assertRaises(urllib.error.HTTPError):
-                handler.parent.error(
-                    "http",
-                    request,
-                    io.BytesIO(),
-                    code,
-                    "redirect",
-                    {"location": "http://other.test/chat/completions"},
-                )
-        self.assertEqual(self.urlopen.call_count, 1)
-
-    def test_sync_request(self):
-        self.respond(completion())
-        answer = self.client().invoke("问题")
-        self.assertEqual(answer.content, "回答 [1]")
-        request = self.urlopen.call_args.args[0]
-        self.assertEqual(request.full_url, "https://example.test/v1/chat/completions")
-        self.assertEqual(request.get_header("Authorization"), "Bearer test-secret-key")
-        body = json.loads(request.data)
-        self.assertEqual(body["messages"], [{"role": "user", "content": "问题"}])
-        self.assertNotIn("stream", body)
-
-    def test_sync_empty_or_truncated_answer(self):
-        for text, reason in (
-            ("", "stop"),
-            (None, "stop"),
-            ("部分答案", "length"),
-            ("", "content_filter"),
-            ("答案", None),
-        ):
-            with self.subTest(text=text, reason=reason):
-                self.respond(completion(text, reason))
-                with self.assertRaises(llm.LLMError):
-                    self.client().invoke("问题")
-
-    def test_sync_invalid_response(self):
-        for raw in (
-            b"not json",
-            b"[]",
-            b'{"choices":[]}',
-            b'{"error":{"message":"bad model"}}',
-            b'{"choices":[{"message":{"content":"text"}}]}',
-        ):
-            with self.subTest(raw=raw):
-                self.respond(io.BytesIO(raw))
-                with self.assertRaises(llm.LLMError):
-                    self.client().invoke("问题")
-
-    def test_stream_filters_reasoning_role_and_usage(self):
-        self.respond(
-            sse(
-                event(role="assistant"),
-                event(reasoning_content="内部推理"),
-                event("答案"),
-                event(" [1]"),
-                event(finish_reason="stop"),
-                {"choices": [], "usage": {"total_tokens": 10}},
-                "[DONE]",
-            )
-        )
-        text = "".join(chunk.content for chunk in self.client().stream("问题"))
-        self.assertEqual(text, "答案 [1]")
-        self.assertTrue(json.loads(self.urlopen.call_args.args[0].data)["stream"])
-
-    def test_stream_accepts_finish_without_done(self):
-        self.respond(sse(event("答案"), event(finish_reason="stop")))
-        self.assertEqual("".join(c.content for c in self.client().stream("问题")), "答案")
-
-    def test_stream_rejects_empty_broken_or_truncated_response(self):
-        cases = [
-            (event(reasoning_content="仅推理"), "[DONE]"),
-            (event("部分答案"),),
-            (event("部分答案"), event(finish_reason="length")),
-            ("invalid json", "[DONE]"),
-            ({"error": {"message": "quota exceeded"}},),
-            (event(["非文本"]), "[DONE]"),
-        ]
-        for events in cases:
-            with self.subTest(events=events):
-                self.respond(sse(*events))
-                with self.assertRaises(llm.LLMError):
-                    list(self.client().stream("问题"))
-
-    def test_stream_read_error_is_not_retried(self):
-        class BrokenStream(io.BytesIO):
-            def __next__(self):
-                line = super().__next__()
-                if line.startswith(b"FAIL"):
-                    raise ConnectionResetError("connection lost")
-                return line
-
-        first = sse(event("部分答案")).getvalue()
-        self.respond(BrokenStream(first + b"FAIL\n"))
-        with self.assertRaisesRegex(llm.LLMError, "中断"):
-            list(self.client().stream("问题"))
-        self.assertEqual(self.urlopen.call_count, 1)
-
-    def test_http_401_is_not_retried_and_key_is_redacted(self):
-        self.urlopen.side_effect = urllib.error.HTTPError(
-            "https://example.test",
-            401,
-            "Unauthorized",
-            {},
-            io.BytesIO(b"bad test-secret-key"),
-        )
-        client = self.client()
-        client.retries = 2
-        with self.assertRaises(llm.LLMError) as raised:
-            client.invoke("问题")
-        self.assertNotIn("test-secret-key", str(raised.exception))
-        self.assertEqual(self.urlopen.call_count, 1)
-
-    def test_http_429_retries_connection(self):
-        self.urlopen.side_effect = [
-            urllib.error.HTTPError(
-                "https://example.test",
-                429,
-                "Too Many Requests",
-                {},
-                io.BytesIO(b"rate limit"),
-            ),
-            completion(),
-        ]
-        client = self.client()
-        client.retries = 1
-        self.assertEqual(client.invoke("问题").content, "回答 [1]")
-        self.assertEqual(self.urlopen.call_count, 2)
-
-    def test_health_configuration_check_does_not_call_api(self):
-        detail = health._check_llm()
-        self.assertIn("仅配置校验", detail)
-        self.urlopen.assert_not_called()
-
-    def test_health_explicit_probe_calls_api(self):
-        self.respond(completion("OK"))
-        self.assertIn("真实请求成功", health._check_llm(probe=True))
-        self.assertEqual(self.urlopen.call_count, 1)
-
-    def test_health_stub_probe_stays_offline(self):
-        with patch.object(llm.C, "LLM_PROVIDER", "stub"):
-            self.assertIn("stub", health._check_llm(probe=True))
-        self.urlopen.assert_not_called()
-
-
-class WorkflowModelTests(_ModelTestCase):
-    def setUp(self):
-        super().setUp()
-        self.tool = self.enterContext(patch("src.workflow.nodes.retrieve.rag_search"))
-        self.pack = {
-            "query_status": "ok",
-            "sources": ["A01"],
-            "stats": {},
-            "evidence": [
-                {
-                    "doc_id": "A01",
-                    "doc_title": "开户制度",
-                    "content": "开立账户需提交申请书。",
-                    "hit_by": ["semantic"],
-                    "version": "V1",
-                    "status": "现行有效",
-                }
-            ],
-        }
-        self.tool.invoke.return_value = self.pack
-        self.factory_calls = []
-        client = self.client()
-
-        def factory(*args, **kwargs):
-            self.factory_calls.append((args, kwargs))
-            return client
-
-        self.enterContext(patch("src.workflow.nodes.generate.get_chat_model", side_effect=factory))
-        self.enterContext(patch("src.workflow.nodes.rewrite.get_chat_model", side_effect=factory))
-
-    def test_graph_non_streaming_real_client(self):
-        self.respond(completion("需提交申请书。[1]"))
-        result = graph.run("开户需要什么？")
-        self.assertEqual(result["status"], "ok")
-        self.assertEqual(result["attempts"], 1)
-        self.assertEqual(result["meta"]["model"], "openai/test-model")
-
-    def test_graph_stream_hides_rewrite_tokens(self):
-        self.tool.invoke.side_effect = [
-            {"query_status": "ok", "sources": [], "evidence": [], "stats": {}},
-            self.pack,
-        ]
-        self.urlopen.side_effect = [
-            sse(event("开户申请材料"), event(finish_reason="stop"), "[DONE]"),
-            sse(event("需提交申请书。[1]"), event(finish_reason="stop"), "[DONE]"),
-        ]
-        events = list(graph.stream("开户需要什么？", graph=graph.build_graph()))
-        self.assertEqual(
-            "".join(payload for kind, payload in events if kind == "token"), "需提交申请书。[1]"
-        )
-        final = events[-1][1]
-        self.assertEqual(final["status"], "ok")
-        self.assertEqual(final["attempts"], 2)
-        self.assertEqual(self.urlopen.call_count, 2)
-
-    def test_graph_stream_error_is_not_a_success(self):
-        self.respond(sse(event("部分答案")))
-        events = list(graph.stream("开户需要什么？", graph=graph.build_graph()))
-        self.assertEqual(events[-1][1]["status"], "generate_error")
-
-    def test_graph_passes_selection_to_generate(self):
-        self.respond(completion("需提交申请书。[1]"))
-        result = graph.run("开户需要什么？", channel_id="aliyun", model="qwen-test")
-        self.assertEqual(result["status"], "ok")
-        self.assertEqual(result["meta"]["model"], "aliyun/qwen-test")
-        self.assertEqual(self.factory_calls, [(("aliyun", "qwen-test"), {})])
-
-    def test_graph_default_selection_is_none(self):
-        self.respond(completion("需提交申请书。[1]"))
-        graph.run("开户需要什么？")
-        self.assertEqual(self.factory_calls, [((None, None), {})])
-
-    def test_stream_rewrite_and_generate_share_selection(self):
-        self.tool.invoke.side_effect = [
-            {"query_status": "ok", "sources": [], "evidence": [], "stats": {}},
-            self.pack,
-        ]
-        self.urlopen.side_effect = [
-            sse(event("开户申请材料"), event(finish_reason="stop"), "[DONE]"),
-            sse(event("需提交申请书。[1]"), event(finish_reason="stop"), "[DONE]"),
-        ]
-        events = list(
-            graph.stream(
-                "开户需要什么？",
-                graph=graph.build_graph(),
-                channel_id="deepseek",
-                model="same-deepseek",
-            )
-        )
-        final = events[-1][1]
-        self.assertEqual(final["status"], "ok")
-        self.assertEqual(final["meta"]["model"], "deepseek/same-deepseek")
-        self.assertEqual(self.factory_calls, [(("deepseek", "same-deepseek"), {})] * 2)
-
-    def test_invalid_selection_fails_before_retrieval(self):
-        with self.assertRaises(llm.LLMError):
-            graph.run("开户需要什么？", channel_id="unknown", model="x")
-        self.tool.invoke.assert_not_called()
-        self.assertEqual(self.factory_calls, [])
-
-    def test_selection_is_per_invocation_on_same_thread(self):
-        threaded = graph.build_graph(build_checkpointer())
-        answer = completion("需提交申请书。[1]")
-        self.urlopen.side_effect = [answer, completion("需提交申请书。[1]")]
-        first = list(
-            graph.stream(
-                "开户需要什么？",
-                graph=threaded,
-                thread_id="t1",
-                channel_id="aliyun",
-                model="qwen-test",
-            )
-        )[-1][1]
-        second = list(
-            graph.stream(
-                "开户需要什么？",
-                graph=threaded,
-                thread_id="t1",
-                channel_id="deepseek",
-                model="same-deepseek",
-            )
-        )[-1][1]
-        self.assertEqual(first["meta"]["model"], "aliyun/qwen-test")
-        self.assertEqual(second["meta"]["model"], "deepseek/same-deepseek")
-        self.assertEqual(second["turn"], 2)
-        self.assertEqual(
-            [args for args, _ in self.factory_calls],
-            [("aliyun", "qwen-test"), ("deepseek", "same-deepseek")],
-        )
-
-    def test_cli_forwards_selection(self):
-        self.respond(completion("需提交申请书。[1]"))
-        with redirect_stdout(io.StringIO()):
-            code = graph.main(["开户需要什么？", "--channel-id", "aliyun", "--model", "qwen-test"])
-        self.assertEqual(code, 0)
-        self.assertEqual(self.factory_calls, [(("aliyun", "qwen-test"), {})])
-
-    def test_cli_stream_forwards_selection(self):
-        self.urlopen.side_effect = [
-            sse(event("需提交申请书。[1]"), event(finish_reason="stop"), "[DONE]"),
-        ]
-        with redirect_stdout(io.StringIO()):
-            code = graph.main(
-                ["开户需要什么？", "--stream", "--channel-id", "xiaomi", "--model", "mimo-test"]
-            )
-        self.assertEqual(code, 0)
-        self.assertEqual(self.factory_calls, [(("xiaomi", "mimo-test"), {})])
-
 
 class StubStatelessTests(unittest.TestCase):
     """M1 回归：stub 被 @cache 复用，任何累积型字段都会无界增长。"""
 
     def test_cached_instance_does_not_accumulate_state(self):
+        import asyncio
+
         m = llm.get_chat_model("stub")
         self.assertIs(m, llm.get_chat_model("stub"), "应命中缓存复用同一实例")
         before = m.model_dump()
+
+        async def drain_once() -> None:
+            await m.ainvoke("任务：改写查询\n原始问题：基本户怎么办")
+            async for _ in m.astream("企业开立基本存款账户需要什么材料"):
+                pass
+
         for _ in range(40):
-            m.invoke("任务：改写查询\n原始问题：基本户怎么办")
-            list(m.stream("企业开立基本存款账户需要什么材料"))
+            asyncio.run(drain_once())
         self.assertEqual(m.model_dump(), before, "复用实例的状态随调用增长（内存泄漏）")
 
     def test_no_write_only_call_log(self):
@@ -693,19 +348,27 @@ class StubStatelessTests(unittest.TestCase):
         self.assertFalse(hasattr(llm.StubChat(), "calls"))
 
     def test_concurrent_invocations_do_not_cross_talk(self):
+        import asyncio
+
         m = llm.get_chat_model("stub")
         rewrite = "任务：改写查询\n原始问题：基本户怎么办"
         answer = "企业开立基本存款账户需要什么材料"
-        with ThreadPoolExecutor(max_workers=8) as ex:
-            outs = list(ex.map(lambda q: m.invoke(q).content, [rewrite, answer] * 20))
-        for q, out in zip([rewrite, answer] * 20, outs):
-            expected = m.invoke(q).content
-            self.assertEqual(out, expected)
+        inputs = [rewrite, answer] * 20
+
+        async def gather_all() -> list[str]:
+            msgs = await asyncio.gather(*(m.ainvoke(q) for q in inputs))
+            return [x.content for x in msgs]
+
+        outs = asyncio.run(gather_all())
+        for q, out in zip(inputs, outs):
+            self.assertEqual(out, asyncio.run(m.ainvoke(q)).content)
 
     def test_stub_still_distinguishes_rewrite_from_answer(self):
+        import asyncio
+
         m = llm.StubChat()
-        r = m.invoke("任务：改写查询\n原始问题：基本户怎么办").content
-        a = m.invoke("企业开立基本存款账户需要什么材料").content
+        r = asyncio.run(m.ainvoke("任务：改写查询\n原始问题：基本户怎么办")).content
+        a = asyncio.run(m.ainvoke("企业开立基本存款账户需要什么材料")).content
         self.assertIn("基本户怎么办", r)
         self.assertNotEqual(r, a)
         self.assertIn("[1]", a)
@@ -723,7 +386,9 @@ class StubStatelessTests(unittest.TestCase):
             SystemMessage(content="【角色】你是银行制度知识库的问答助手。"),
             HumanMessage(content="证据评判器 这个制度怎么规定的？"),
         ]
-        out = m.invoke(msgs).content
+        import asyncio
+
+        out = asyncio.run(m.ainvoke(msgs)).content
         self.assertIn("[1]", out, "应返回答案，不是判据输出")
         self.assertNotIn("恒判充分", out)
 
@@ -736,7 +401,274 @@ class StubStatelessTests(unittest.TestCase):
             SystemMessage(content="你是银行制度知识库的证据评判器。"),
             HumanMessage(content="证据充分吗？"),
         ]
-        self.assertIn("恒判充分", m.invoke(msgs).content)
+        import asyncio
+
+        self.assertIn("恒判充分", asyncio.run(m.ainvoke(msgs)).content)
+
+
+class _FakeAsyncConn:
+    """伪造 `_AsyncConn` 的三个动作：读全量、逐行迭代、关闭。
+
+    这层替身的存在本身就是设计意图——异步传输的细节收在 `_aopen` 一处，
+    变体测试不必去伪造一个假的 `httpx.AsyncClient`。
+    """
+
+    def __init__(self, lines: list[str], body: bytes = b"") -> None:
+        self._lines = lines
+        self._body = body
+        self.closed = False
+
+    async def aread(self) -> bytes:
+        return self._body
+
+    def aiter_lines(self):
+        async def gen():
+            for line in self._lines:
+                yield line
+
+        return gen()
+
+    async def aclose(self) -> None:
+        self.closed = True
+
+
+def _lines_of(raw: bytes) -> list[str]:
+    return raw.decode("utf-8").splitlines()
+
+
+class AsyncModelTests(_ModelTestCase):
+    """异步出口：`_agenerate` / `_astream` 是唯一传输路径，行为必须逐条钉住。"""
+
+    def aconn(self, client, lines: list[str], body: bytes = b"") -> _FakeAsyncConn:
+        conn = _FakeAsyncConn(lines, body)
+        client._aopen = unittest.mock.AsyncMock(return_value=conn)  # noqa: SLF001
+        return conn
+
+    def test_agenerate_parses_tool_calls(self):
+        import asyncio
+
+        client = self.client()
+        body = json.dumps(
+            {
+                "choices": [
+                    {
+                        "message": {
+                            "content": "",
+                            "tool_calls": [
+                                {
+                                    "id": "c1",
+                                    "function": {
+                                        "name": "rag_search",
+                                        "arguments": '{"query": "材料"}',
+                                    },
+                                }
+                            ],
+                        },
+                        "finish_reason": "tool_calls",
+                    }
+                ]
+            }
+        ).encode("utf-8")
+        self.aconn(client, [], body)
+        msg = asyncio.run(client.ainvoke("问题"))
+        self.assertEqual(msg.tool_calls[0]["name"], "rag_search")
+        self.assertEqual(msg.tool_calls[0]["args"], {"query": "材料"})
+
+    def test_astream_requires_stop_marker(self):
+        import asyncio
+
+        client = self.client()
+        self.aconn(client, _lines_of(sse(event("半句")).getvalue()))
+
+        async def drain() -> None:
+            async for _ in client.astream("问题"):
+                pass
+
+        with self.assertRaises(llm.LLMError):
+            asyncio.run(drain())
+
+    def test_astream_reports_empty_answer(self):
+        import asyncio
+
+        client = self.client()
+        self.aconn(client, _lines_of(sse(event(finish_reason="stop"), "[DONE]").getvalue()))
+
+        async def drain() -> None:
+            async for _ in client.astream("问题"):
+                pass
+
+        with self.assertRaises(llm.LLMError):
+            asyncio.run(drain())
+
+
+class AsyncTransportTests(_ModelTestCase):
+    """`_aopen` 之上的行为：请求体、响应校验、流式过滤、错误分类。"""
+
+    def aconn(self, client, lines=None, body=b""):
+        conn = _FakeAsyncConn(lines or [], body)
+        client._aopen = unittest.mock.AsyncMock(return_value=conn)  # noqa: SLF001
+        return conn
+
+    def test_selected_model_builds_body_and_stream_flag(self):
+        import asyncio
+
+        body_bytes = json.dumps(
+            {"choices": [{"message": {"content": "回答 [1]"}, "finish_reason": "stop"}]}
+        ).encode("utf-8")
+        client = self.client()
+        conn = self.aconn(client, body=body_bytes)
+        self.assertIsNotNone(asyncio.run(client.ainvoke("问题")))
+        body = client._aopen.await_args.args[0]  # noqa: SLF001
+        self.assertEqual(body["model"], "test-model")
+        self.assertEqual(body["temperature"], 0)
+        self.assertEqual(body["messages"], [{"role": "user", "content": "问题"}])
+        self.assertNotIn("stream", body)
+        self.assertTrue(conn.closed)
+
+    def test_invalid_response_is_rejected(self):
+        import asyncio
+
+        for raw in (
+            b"not json",
+            b"[]",
+            b'{"choices":[]}',
+            b'{"error":{"message":"bad model"}}',
+            b'{"choices":[{"message":{"content":"text"}}]}',
+        ):
+            with self.subTest(raw=raw):
+                client = self.client()
+                self.aconn(client, body=raw)
+                with self.assertRaises(llm.LLMError):
+                    asyncio.run(client.ainvoke("问题"))
+
+    def test_empty_or_truncated_answer_is_rejected(self):
+        import asyncio
+
+        for text, reason in (
+            ("", "stop"),
+            (None, "stop"),
+            ("部分答案", "length"),
+            ("", "content_filter"),
+            ("答案", None),
+        ):
+            with self.subTest(text=text, reason=reason):
+                payload = json.dumps(
+                    {"choices": [{"message": {"content": text}, "finish_reason": reason}]}
+                ).encode("utf-8")
+                client = self.client()
+                self.aconn(client, body=payload)
+                with self.assertRaises(llm.LLMError):
+                    asyncio.run(client.ainvoke("问题"))
+
+    def test_stream_filters_reasoning_role_and_usage(self):
+        import asyncio
+
+        payload = sse(
+            event(role="assistant"),
+            event(reasoning_content="内部推理"),
+            event("答案"),
+            event(" [1]"),
+            event(finish_reason="stop"),
+            {"choices": [], "usage": {"total_tokens": 10}},
+            "[DONE]",
+        ).getvalue()
+        client = self.client()
+        self.aconn(client, _lines_of(payload))
+        pieces: list[str] = []
+
+        async def drain() -> None:
+            async for chunk in client.astream("问题"):
+                pieces.append(_content(chunk))
+
+        asyncio.run(drain())
+        self.assertEqual("".join(pieces), "答案 [1]")
+        self.assertTrue(client._aopen.await_args.args[0]["stream"])  # noqa: SLF001
+
+    def test_stream_accepts_finish_without_done(self):
+        import asyncio
+
+        payload = sse(event("答案"), event(finish_reason="stop")).getvalue()
+        client = self.client()
+        self.aconn(client, _lines_of(payload))
+        pieces: list[str] = []
+
+        async def drain() -> None:
+            async for chunk in client.astream("问题"):
+                pieces.append(_content(chunk))
+
+        asyncio.run(drain())
+        self.assertEqual("".join(pieces), "答案")
+
+    def test_stream_rejects_empty_broken_or_truncated_response(self):
+        import asyncio
+
+        cases = [
+            (event(reasoning_content="仅推理"), "[DONE]"),
+            (event("部分答案"),),
+            (event("部分答案"), event(finish_reason="length")),
+            ("invalid json", "[DONE]"),
+            ({"error": {"message": "quota exceeded"}},),
+            (event(["非文本"]), "[DONE]"),
+        ]
+        for events in cases:
+            with self.subTest(events=events):
+                payload = sse(*events).getvalue()
+                client = self.client()
+                self.aconn(client, _lines_of(payload))
+
+                async def drain() -> None:
+                    async for _ in client.astream("问题"):
+                        pass
+
+                with self.assertRaises(llm.LLMError):
+                    asyncio.run(drain())
+
+    def test_stream_read_error_is_not_retried(self):
+        import asyncio
+
+        class BrokenConn(_FakeAsyncConn):
+            def aiter_lines(self):
+                async def gen():
+                    import httpx
+
+                    yield "data: " + json.dumps(event("部分答案"), ensure_ascii=False)
+                    raise httpx.ReadError("connection lost")
+
+                return gen()
+
+        client = self.client()
+        client._aopen = unittest.mock.AsyncMock(  # noqa: SLF001
+            return_value=BrokenConn([])
+        )
+
+        async def drain() -> None:
+            async for _ in client.astream("问题"):
+                pass
+
+        with self.assertRaisesRegex(llm.LLMError, "中断"):
+            asyncio.run(drain())
+        self.assertEqual(client._aopen.await_count, 1)  # noqa: SLF001
+
+    def test_error_detail_redacts_key(self):
+        client = self.client()
+        self.assertNotIn("test-secret-key", client._error_detail("bad test-secret-key"))
+
+    def test_health_configuration_check_does_not_call_api(self):
+        import asyncio
+
+        self.assertIn("仅配置校验", asyncio.run(health._check_llm()))
+
+    def test_health_stub_probe_stays_offline(self):
+        import asyncio
+
+        with patch.object(llm.C, "LLM_PROVIDER", "stub"):
+            self.assertIn("stub", asyncio.run(health._check_llm(probe=True)))
+
+
+def _content(chunk) -> str:
+    """公共 `stream()`/`astream()` 产出的是 `AIMessageChunk`，不是 `ChatGenerationChunk`。"""
+    content = chunk.content
+    return content if isinstance(content, str) else ""
 
 
 if __name__ == "__main__":

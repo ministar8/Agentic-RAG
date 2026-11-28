@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import json
 import sys
@@ -24,8 +25,8 @@ import numpy as np
 from evals.metrics import EVAL_K, score_case
 from src.infra import settings as C
 from src.ingestion.chunking import DUP_GRAM_FREQ_CAP, mark_duplicates
-from src.ingestion.chunks import load_chunks
-from src.retrieval.pipeline import DOWNWEIGHT_LAM, run_chain
+from src.ingestion.contract import load_chunks
+from src.retrieval.pipeline import DOWNWEIGHT_LAM, arun_chain
 
 # 扫描取值：None = 不限频次（语义正确的判据）
 CAPS: tuple[int | None, ...] = (40, 60, 80, 100, 150, 250, None)
@@ -45,12 +46,12 @@ def top5_weighted(items: list[tuple[str, float]], dup: dict[str, bool], lam: flo
     return [cid for cid, _ in scored[:EVAL_K]]
 
 
-def collect_candidates(cases: list[dict]) -> list[dict]:
+async def collect_candidates(cases: list[dict]) -> list[dict]:
     """跑一次 tier4 链（不降权），取最终候选表供各上限复用。"""
     t0 = time.perf_counter()
     out = []
     for i, case in enumerate(cases, 1):
-        pack = run_chain(case["question"], tier=4, top_k=EVAL_K, exact=True, measure=True)
+        pack = await arun_chain(case["question"], tier=4, top_k=EVAL_K, exact=True, measure=True)
         out.append(
             {
                 "case_id": case.get("case_id"),
@@ -137,7 +138,7 @@ def render(d: dict) -> str:
     return "\n".join(lines)
 
 
-def main() -> int:
+async def main() -> int:
     """命令行入口：扫描上限并写报告。"""
     t_start = time.perf_counter()
     _, chunks = load_chunks()
@@ -147,7 +148,7 @@ def main() -> int:
 
     print(f"块 {len(chunks)}，题 {len(cases)}，扫描上限 {CAPS}", file=sys.stderr)
     label_sets = {cap: labels_for(chunks, cap) for cap in CAPS}
-    cand = collect_candidates(cases)
+    cand = await collect_candidates(cases)
 
     def recall(dup: dict[str, bool] | None) -> tuple[float, list[float]]:
         rows = []
@@ -207,4 +208,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(asyncio.run(main()))

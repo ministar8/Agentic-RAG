@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import re
 import sys
@@ -29,12 +30,20 @@ import time
 import numpy as np
 
 from evals.metrics import EVAL_K, score_case
+from src.agents.metrics import (
+    bad_citations as _bad_citations,
+)
+from src.agents.metrics import (
+    render_evidence as _render_evidence,
+)
+from src.agents.metrics import (
+    uncited_claims as _uncited_claims,
+)
 from src.infra import settings as C
 from src.infra.llm import LLMError, build_chat_model
-from src.ingestion.chunks import load_chunks
+from src.ingestion.contract import load_chunks
 from src.prompts import load as load_prompt
-from src.retrieval.pipeline import retrieve
-from src.workflow.nodes.generate import _bad_citations, _render_evidence, _uncited_claims
+from src.retrieval.pipeline import aretrieve
 
 # 模型自认证据不足的表述（hedging）。命中说明它意识到答不了，是候选判据信号。
 _HEDGE_RE = re.compile(
@@ -45,6 +54,29 @@ _HEDGE_RE = re.compile(
 # 留出验证与后续接线**一律沿用此值，不得再按验证数据调整**，否则就是过拟合。
 # 开发集表现：触发 6/20、精确率 83.3%、5 个失败全命中（样本小，检出率 CI 约 [48%,100%]）。
 FROZEN_RULE_CHARS = 950
+
+# 引用与句子脱位：句号之后紧跟引用（`…顶替。[1][3]`），或引用独占一行（`…证书。\n\n[1]`）。
+_TAIL_CITE = re.compile(r"([。！？；])([ \t]*)((?:\[\d{1,3}\])+)")
+_ONLY_CITE = re.compile(r"^[ \t]*(?:\[\d{1,3}\][ \t]*)+$")
+
+
+def _attach_citations(answer: str) -> str:
+    r"""把脱离句子的引用标记归属回前一句，仅用于算覆盖率。
+
+    模型的两种写法会让引用与句子在切分后分离：句号之后紧跟引用、引用独占一行。
+    原实现按 `[。！？；\\n]` 切句，这些片段以 `[` 开头，被当作「依据清单行」排除，
+    于是**引用连同它所标注的句子一起从分母里消失**，覆盖率被系统性低估。
+    实测 80 题留出集：旧口径 0.391、新口径 0.600（+20.9pp），36/80 题的比值改变。
+    本函数只调整标记位置，不改变引用合法性判定（那仍走生产的 `_bad_citations`）。
+    """
+    text = _TAIL_CITE.sub(r"\3\1\2", answer or "")
+    merged: list[str] = []
+    for line in text.split("\n"):
+        if merged and _ONLY_CITE.match(line):
+            merged[-1] += line.strip()
+        else:
+            merged.append(line)
+    return "\n".join(merged)
 
 
 def frozen_rule(r: dict) -> bool:
@@ -76,6 +108,68 @@ def rule_confusion(rows: list[dict]) -> dict:
     }
 
 
+def summarize_quality(ok: list[dict]) -> dict:
+    """聚合生成质量指标；`ok` 为无 LLM 错误的行。"""
+    n = len(ok)
+    return {
+        "citation_valid_rate": sum(r["citation_valid"] for r in ok) / n if n else 0,
+        "mean_uncited_claims": float(np.mean([r["n_uncited_claims"] for r in ok])) if n else 0,
+        "mean_cited_ratio": float(np.mean([r["cited_ratio"] for r in ok])) if n else 0,
+        "hedge_rate": sum(r["hedge"] for r in ok) / n if n else 0,
+        "mean_answer_chars": float(np.mean([r["answer_chars"] for r in ok])) if n else 0,
+    }
+
+
+def summarize_discrimination(ok: list[dict]) -> dict:
+    """失败组与成功组在各信号上的均值差；用于判断信号有无判别力。"""
+    failed = [r for r in ok if r["failed"]]
+    good = [r for r in ok if not r["failed"]]
+    keys = ("n_bad_citations", "n_uncited_claims", "cited_ratio", "n_citations", "hedge")
+    out: dict = {}
+    for k in (*keys, "answer_chars"):
+        out[k] = {
+            "failed_mean": float(np.mean([r[k] for r in failed])) if failed else None,
+            "success_mean": float(np.mean([r[k] for r in good])) if good else None,
+        }
+    return out
+
+
+def reeval_reports() -> int:
+    """用当前口径重算已有报告的覆盖率，**不调模型、不产生费用**。
+
+    旧口径的聚合值整体存进 `quality_outdated`，让「改口径」这件事可追溯；
+    逐行明细直接覆盖，因为 `cited_ratio` 就是被修正的那个量。
+    """
+    paths = sorted(C.REPORT_DIR.glob("graph_eval_*.json"))
+    if not paths:
+        print("没有找到 graph_eval_*.json", file=sys.stderr)
+        return 1
+    for path in paths:
+        d = json.loads(path.read_text(encoding="utf-8"))
+        rows = d.get("rows") or []
+        if not rows:
+            continue
+        before = float(d.get("quality", {}).get("mean_cited_ratio") or 0)
+        d.setdefault("quality_outdated", d.get("quality"))
+        for r in rows:
+            if r.get("llm_error"):
+                continue
+            r.update(gen_signals(r.get("answer") or "", int(r.get("n_evidence") or 0)))
+        ok = [r for r in rows if not r["llm_error"]]
+        d["quality"] = summarize_quality(ok)
+        d["discrimination"] = summarize_discrimination(ok)
+        d["frozen_rule"] = rule_confusion(rows)
+        after = float(d["quality"]["mean_cited_ratio"])
+        changed = sum(1 for r in ok if (r.get("cited_ratio") or 0) > 0)
+        path.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+        print(
+            f"{path.name}: cited_ratio {before:.3f} → {after:.3f}（{after - before:+.3f}），"
+            f"有引用的题 {changed}/{len(ok)}",
+            file=sys.stderr,
+        )
+    return 0
+
+
 def gen_signals(answer: str, n_evidence: int) -> dict:
     """从答案文本算生成侧信号。
 
@@ -87,10 +181,13 @@ def gen_signals(answer: str, n_evidence: int) -> dict:
     `n_uncited_claims` 沿用生产的靶向抽检，**已知偏噪**：它按逗号切以抓
     「依据[1]，还应…」这类后半句无据的情况，代价是把已引用整句的碎片
     与过渡语也算进来（实测 27.3% 属此类）。故它与覆盖率分开报，不混为一谈。
+
+    `cited_ratio` 的分母只算实质句，且先经 `_attach_citations` 把脱位引用归位——
+    否则「引用写在句号后 / 独占一行」会让引用连带整句一起被排除，实测低估约 21pp。
     """
     bad = _bad_citations(answer, n_evidence)
     uncited = _uncited_claims(answer, max_items=1000)
-    lines = [s.strip() for s in re.split(r"[。！？；\n]", answer or "") if s.strip()]
+    lines = [s.strip() for s in re.split(r"[。！？；\n]", _attach_citations(answer)) if s.strip()]
     # 小标题（**结论** / # 开头）与依据清单行（- [1] …）不计入覆盖率分母
     substantive = [
         s for s in lines if not s.startswith(("#", "**", "- [", "* [", "[")) and len(s) > 6
@@ -111,11 +208,16 @@ def gen_signals(answer: str, n_evidence: int) -> dict:
     }
 
 
-def main(argv: list[str] | None = None) -> int:
+async def main(argv: list[str] | None = None) -> int:
     """命令行入口：逐题检索 + 真实模型生成，采集质量指标与判据信号。"""
     ap = argparse.ArgumentParser(description="生成侧评测（会产生 API 费用）")
-    ap.add_argument("--channel-id", required=True, help="模型渠道，如 xiaomi / deepseek / aliyun")
-    ap.add_argument("--model", required=True, help="白名单内的 API 模型名")
+    ap.add_argument("--channel-id", default=None, help="模型渠道，如 xiaomi / deepseek / aliyun")
+    ap.add_argument("--model", default=None, help="白名单内的 API 模型名")
+    ap.add_argument(
+        "--reeval",
+        action="store_true",
+        help="不调模型：用当前覆盖率口径重算已有 graph_eval_*.json，旧值存入 quality_outdated",
+    )
     ap.add_argument("--limit", type=int, default=10, help="题数上限（控制花费），默认 10")
     ap.add_argument("--bench", choices=["hard", "450"], default="hard")
     ap.add_argument("--offset", type=int, default=0)
@@ -140,6 +242,11 @@ def main(argv: list[str] | None = None) -> int:
         "验证集用 --per-type 20 --per-type-offset 5 取每类第 6–25 题，两者不重叠。",
     )
     args = ap.parse_args(argv)
+
+    if args.reeval:
+        return reeval_reports()
+    if not args.channel_id or not args.model:
+        ap.error("--channel-id 与 --model 必填（--reeval 除外）")
 
     model = build_chat_model(args.channel_id, args.model)
     print(f"模型 {args.channel_id}/{args.model}（{_llm_type(model)}）", file=sys.stderr)
@@ -171,7 +278,7 @@ def main(argv: list[str] | None = None) -> int:
     rows = []
     t0 = time.perf_counter()
     for i, case in enumerate(cases, 1):
-        pack = retrieve(case["question"], top_k=EVAL_K, group_docs=args.group_docs)
+        pack = await aretrieve(case["question"], top_k=EVAL_K, group_docs=args.group_docs)
         ev = pack["evidence"]
         # 用与生产 generate 节点完全一致的渲染与提示词
         msgs = template.format_messages(
@@ -187,7 +294,7 @@ def main(argv: list[str] | None = None) -> int:
             "n_evidence": len(ev),
         }
         try:
-            answer = model.invoke(msgs).content.strip()
+            answer = (await model.ainvoke(msgs)).content.strip()
             rec["answer"] = answer
             rec.update(gen_signals(answer, len(ev)))
             rec["llm_error"] = None
@@ -211,8 +318,6 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     ok = [r for r in rows if not r["llm_error"]]
-    failed = [r for r in ok if r["failed"]]
-    good = [r for r in ok if not r["failed"]]
     out = {
         "channel_id": args.channel_id,
         "model": args.model,
@@ -221,27 +326,8 @@ def main(argv: list[str] | None = None) -> int:
         "n_cases": len(rows),
         "n_llm_error": len(rows) - len(ok),
         "elapsed_s": round(time.perf_counter() - t0, 1),
-        "quality": {
-            "citation_valid_rate": sum(r["citation_valid"] for r in ok) / len(ok) if ok else 0,
-            "mean_uncited_claims": float(np.mean([r["n_uncited_claims"] for r in ok])) if ok else 0,
-            "mean_cited_ratio": float(np.mean([r["cited_ratio"] for r in ok])) if ok else 0,
-            "hedge_rate": sum(r["hedge"] for r in ok) / len(ok) if ok else 0,
-            "mean_answer_chars": float(np.mean([r["answer_chars"] for r in ok])) if ok else 0,
-        },
-        "discrimination": {
-            k: {
-                "failed_mean": float(np.mean([r[k] for r in failed])) if failed else None,
-                "success_mean": float(np.mean([r[k] for r in good])) if good else None,
-            }
-            for k in (
-                "n_bad_citations",
-                "n_uncited_claims",
-                "cited_ratio",
-                "n_citations",
-                "hedge",
-                "answer_chars",
-            )
-        },
+        "quality": summarize_quality(ok),
+        "discrimination": summarize_discrimination(ok),
         "frozen_rule": rule_confusion(rows),
         "by_perturbation": {
             p: {
@@ -276,4 +362,4 @@ def _llm_type(model: object) -> str:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(asyncio.run(main()))

@@ -24,13 +24,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import sys
 from pathlib import Path
 
 import numpy as np
 
-from src.retrieval.pipeline import DOWNWEIGHT_LAM, PRODUCT_TIER, run_chain
+from src.retrieval.pipeline import DOWNWEIGHT_LAM, PRODUCT_TIER, arun_chain
 
 ROOT = Path(__file__).resolve().parent.parent
 BENCH = ROOT / "data" / "eval" / "benches" / "bench_hard.jsonl"
@@ -42,7 +43,7 @@ SOLO = "单母题"  # 三类单母题扰动（口语化 / 同音错别字 / 省�
 MERGE = "跨文档合并"
 
 
-def doc_order(query: str) -> list[str]:
+async def doc_order(query: str) -> list[str]:
     """跑产品同配置的检索链，返回文档序（按首次出现去重）。
 
     Args:
@@ -51,7 +52,7 @@ def doc_order(query: str) -> list[str]:
     Returns:
         doc_id 列表，长度 ≤ top_k。
     """
-    pack = run_chain(
+    pack = await arun_chain(
         query,
         tier=PRODUCT_TIER,
         top_k=5,
@@ -73,16 +74,16 @@ def cov(expected: list[str], order: list[str], m: int) -> float:
     return len(exp & set(order[:m])) / len(exp) if exp else float("nan")
 
 
-def run() -> dict:
+async def run() -> dict:
     """逐题跑扰动查询与母题，统计文档级覆盖。"""
     cases = [json.loads(line) for line in BENCH.read_text(encoding="utf-8").splitlines() if line]
     rows = []
     for i, h in enumerate(cases, 1):
         expected = list(h.get("expected_doc_ids") or [])
-        base = doc_order(h["question"])
+        base = await doc_order(h["question"])
         # 只有母题存在且与扰动题不同才构成「改写」
         alt_q = h.get("original_question") or ""
-        alt = doc_order(alt_q) if alt_q and alt_q != h["question"] else None
+        alt = await doc_order(alt_q) if alt_q and alt_q != h["question"] else None
         layer = MERGE if h["perturbation"] == "跨文档合并" else SOLO
         row = {
             "case_id": h["case_id"],
@@ -247,9 +248,9 @@ def render(d: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def main() -> None:
+async def main() -> None:
     """跑实验并落盘报告。"""
-    raw = run()
+    raw = await run()
     rows = raw["rows"]
     by_p: list[dict] = []
     for p in sorted({r["perturbation"] for r in rows}):
@@ -273,4 +274,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    asyncio.run(main())

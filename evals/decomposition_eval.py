@@ -21,6 +21,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import sys
@@ -30,9 +31,9 @@ import numpy as np
 
 from evals.metrics import EVAL_K, score_case
 from src.infra import settings as C
-from src.ingestion.chunks import load_chunks
+from src.ingestion.contract import load_chunks
 from src.retrieval.decompose import merge_evidence
-from src.retrieval.pipeline import DOWNWEIGHT_LAM, RRF_K, run_chain
+from src.retrieval.pipeline import DOWNWEIGHT_LAM, RRF_K, arun_chain
 
 # 题库构造常量（make_hard_set._MERGE_JOIN）。**用它当触发器是信息泄漏**，仅作对照。
 BENCH_JOINERS = ("，另外，", "；还有，", "，顺带问下，")
@@ -41,8 +42,8 @@ GENERIC_WORDS = ("另外", "还有", "以及", "同时", "顺带")
 MERGE_CLUSTER = "跨文档合并"
 
 
-def _ranked(q: str, idx_of: dict, chunks: list[dict], case: dict) -> tuple[list[str], float]:
-    out = run_chain(
+async def _ranked(q: str, idx_of: dict, chunks: list[dict], case: dict) -> tuple[list[str], float]:
+    out = await arun_chain(
         q, tier=4, top_k=EVAL_K, exact=True, measure=True, downweight_lam=DOWNWEIGHT_LAM
     )
     ids = [x["chunk_id"] for x in out["trace"]["rerank"]]
@@ -96,7 +97,7 @@ def _rr(lists: list[list[str]], k: int) -> list[str]:
 STRATEGIES = {"quota": _quota, "round_robin": _rr, "rrf": _rrf}
 
 
-def main() -> int:
+async def main() -> int:
     """命令行入口：跑三层分解器 × 三种合并策略，写报告。"""
     t0 = time.perf_counter()
     _, chunks = load_chunks()
@@ -119,7 +120,9 @@ def main() -> int:
 
     base_ids, base_rec = {}, {}
     for r in hard:
-        base_ids[r["case_id"]], base_rec[r["case_id"]] = _ranked(r["question"], idx_of, chunks, r)
+        base_ids[r["case_id"]], base_rec[r["case_id"]] = await _ranked(
+            r["question"], idx_of, chunks, r
+        )
     b_all = float(np.mean(list(base_rec.values())))
     b_merged = float(np.mean([base_rec[r["case_id"]] for r in merged]))
     print(f"基线：全集 {b_all:.4f}  合并题 {b_merged:.4f}", file=sys.stderr)
@@ -158,7 +161,7 @@ def main() -> int:
                 lists = []
                 for s in subs:
                     if s not in cache:
-                        cache[s] = _ranked(s, idx_of, chunks, r)[0]
+                        cache[s] = (await _ranked(s, idx_of, chunks, r))[0]
                     lists.append(cache[s])
                 cand = {k: f(lists, EVAL_K) for k, f in STRATEGIES.items()}
                 for k, ids in cand.items():
@@ -283,4 +286,4 @@ def render(d: dict) -> str:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(asyncio.run(main()))

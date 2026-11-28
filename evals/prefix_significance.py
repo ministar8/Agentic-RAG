@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 
 import numpy as np
@@ -14,8 +15,8 @@ from evals.metrics import EVAL_K as K
 from evals.metrics import score_case
 from src.infra import settings as C
 from src.infra import vectorstore as vs
-from src.infra.embeddings import embed_texts
-from src.ingestion.chunks import load_chunks
+from src.infra.embeddings import aembed_texts
+from src.ingestion.contract import load_chunks
 
 ROUNDS = 5000
 
@@ -32,16 +33,16 @@ def per_case_recall(
     return np.asarray(out, dtype=np.float64)
 
 
-def main() -> int:
+async def main() -> int:
     """命令行入口。"""
     _, chunks = load_chunks()
-    client = vs.get_client()
-    vectors = vs.dump_vectors(client)
+    client = await vs.get_async_client()
+    vectors = await vs.adump_vectors(client)
     cases = [json.loads(x) for x in C.BENCH.read_text(encoding="utf-8").splitlines() if x.strip()]
 
     print(f"编码两组 query（{len(cases)} 题 × 2）…")
-    q_a = embed_texts([c["question"] for c in cases])
-    q_b = embed_texts([C.QUERY_PREFIXES["instruction"] + c["question"] for c in cases])
+    q_a = await aembed_texts([c["question"] for c in cases])
+    q_b = await aembed_texts([C.QUERY_PREFIXES["instruction"] + c["question"] for c in cases])
 
     r_a = per_case_recall(q_a, vectors, chunks, cases)
     r_b = per_case_recall(q_b, vectors, chunks, cases)
@@ -109,4 +110,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(asyncio.run(main()))

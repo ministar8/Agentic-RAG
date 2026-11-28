@@ -30,6 +30,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import random
 import sys
@@ -38,8 +39,13 @@ from pathlib import Path
 
 import numpy as np
 
-from src.retrieval.pipeline import DOWNWEIGHT_LAM, PRODUCT_TIER, _group_by_docs, run_chain
-from src.workflow.nodes.assess import assess
+from evals._legacy import assess
+from src.retrieval.pipeline import (
+    DOWNWEIGHT_LAM,
+    PRODUCT_TIER,
+    _group_by_docs,
+    arun_chain,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 BENCH = ROOT / "data" / "eval" / "benches" / "bench_hard.jsonl"
@@ -50,9 +56,9 @@ M_BASE, M_EXPAND = 2, 4
 SEED = 20261113
 
 
-def _pack(query: str, group_docs: int) -> dict:
+async def _pack(query: str, group_docs: int) -> dict:
     """按产品配置取分组证据包。"""
-    out = run_chain(
+    out = await arun_chain(
         query,
         tier=PRODUCT_TIER,
         top_k=5,
@@ -78,9 +84,9 @@ def _cov(pack: dict, expected: list[str], m: int) -> float:
     return len(exp & set(docs[:m])) / len(exp)
 
 
-def _judge(pack: dict, question: str, channel_id: str, model: str) -> tuple[bool, str]:
+async def _judge(pack: dict, question: str, channel_id: str, model: str) -> tuple[bool, str]:
     """跑产品判据，返回 (是否判不足, 理由)。"""
-    out = assess(
+    out = await assess(
         {"pack": pack, "attempts": 1, "question": question, "tried": [question]},
         {
             "configurable": {
@@ -94,13 +100,13 @@ def _judge(pack: dict, question: str, channel_id: str, model: str) -> tuple[bool
     return not out["verdict"]["sufficient"], str(out["verdict"].get("judge") or "")
 
 
-def label_all(cases: list[dict]) -> list[dict]:
+async def label_all(cases: list[dict]) -> list[dict]:
     """免费部分：100 题跑 M=2 / M=4 的文档级覆盖标签。"""
     rows = []
     for i, h in enumerate(cases, 1):
         expected = list(h.get("expected_doc_ids") or [])
-        p2 = _pack(h["question"], M_BASE)
-        p4 = _pack(h["question"], M_EXPAND)
+        p2 = await _pack(h["question"], M_BASE)
+        p4 = await _pack(h["question"], M_EXPAND)
         rows.append(
             {
                 "case_id": h["case_id"],
@@ -130,16 +136,16 @@ def sample(rows: list[dict], limit: int) -> list[dict]:
     return picked
 
 
-def evaluate(picked: list[dict], channel_id: str, model: str) -> list[dict]:
+async def evaluate(picked: list[dict], channel_id: str, model: str) -> list[dict]:
     """对抽样题调判据，并记录扩覆盖后判据是否转充分。"""
     out = []
     for i, r in enumerate(picked, 1):
-        p2 = _pack(r["question"], M_BASE)
-        judged, why = _judge(p2, r["question"], channel_id, model)
+        p2 = await _pack(r["question"], M_BASE)
+        judged, why = await _judge(p2, r["question"], channel_id, model)
         row = {**r, "judged_insufficient": judged, "judge": why}
         if judged:
-            p4 = _pack(r["question"], M_EXPAND)
-            ok4, why4 = _judge(p4, r["question"], channel_id, model)
+            p4 = await _pack(r["question"], M_EXPAND)
+            ok4, why4 = await _judge(p4, r["question"], channel_id, model)
             row["after_expand_sufficient"] = ok4
             row["judge_expanded"] = why4
         out.append(row)
@@ -283,19 +289,19 @@ def render(d: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def relabel(rows: list[dict]) -> None:
+async def relabel(rows: list[dict]) -> None:
     """给已有结果补 cov 标签：只重跑检索，不调模型。
 
     `any` 与 `cov` 的差别在同一条证据上就能看出来，故补标签不必重新花钱调判据。
     """
     for r in rows:
-        p2 = _pack(r["question"], M_BASE)
-        p4 = _pack(r["question"], M_EXPAND)
+        p2 = await _pack(r["question"], M_BASE)
+        p4 = await _pack(r["question"], M_EXPAND)
         r["cov@2"] = _cov(p2, r["expected"], M_BASE)
         r["cov@4"] = _cov(p4, r["expected"], M_EXPAND)
 
 
-def main(argv: list[str] | None = None) -> int:
+async def main(argv: list[str] | None = None) -> int:
     """跑试点并落盘。"""
     ap = argparse.ArgumentParser(description="LLM 判据判别力试点（会产生 API 费用）")
     ap.add_argument("--channel-id", default=None, help="模型渠道，如 xiaomi")
@@ -318,7 +324,7 @@ def main(argv: list[str] | None = None) -> int:
             ap.error(f"缺少 {OUT_JSON}，先跑一次完整试点")
         d = json.loads(OUT_JSON.read_text(encoding="utf-8"))
         print("重算 cov 标签（只跑检索，不调模型）", file=sys.stderr, flush=True)
-        relabel(d["rows"])
+        await relabel(d["rows"])
         d["metrics"] = metrics(d["rows"], d.get("rows_all") or [])
         OUT_MD.write_text(render(d), encoding="utf-8")
         OUT_JSON.write_text(json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -332,7 +338,7 @@ def main(argv: list[str] | None = None) -> int:
 
     cases = [json.loads(x) for x in BENCH.read_text(encoding="utf-8").splitlines() if x]
     print(f"① 免费部分：{len(cases)} 题打 M=2 / M=4 覆盖标签（不调模型）", file=sys.stderr)
-    rows_all = label_all(cases)
+    rows_all = await label_all(cases)
     if args.label_only:
         bad = [r for r in rows_all if not r["covered@2"]]
         print(
@@ -349,7 +355,7 @@ def main(argv: list[str] | None = None) -> int:
         f"将调用判据约 {len(picked)} 次 → {args.channel_id}/{args.model}",
         file=sys.stderr,
     )
-    rows = evaluate(picked, args.channel_id, args.model)
+    rows = await evaluate(picked, args.channel_id, args.model)
     d = {
         "channel_id": args.channel_id,
         "model": args.model,
@@ -370,4 +376,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(asyncio.run(main()))

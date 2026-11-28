@@ -7,18 +7,19 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import datetime
 
 from src.infra import settings as C
 from src.infra import vectorstore as vs
-from src.infra.embeddings import embed_texts, served_norm_probe
+from src.infra.embeddings import aembed_texts, aserved_norm_probe
 from src.infra.logging import setup_logging
-from src.ingestion.checks import collection_checks, duplicate_impact, vector_checks
+from src.ingestion.checks import acollection_checks, avector_checks, duplicate_impact
 from src.ingestion.contract import load_chunks, md_manifest_digest, sha256_of
 
 
-def check_fresh() -> tuple[bool, str]:
+async def check_fresh() -> tuple[bool, str]:
     """检查已落库的索引是否仍与当前 chunks 一致。
 
     四条判据：元数据存在、chunks 指纹未变、集合存在、点数与登记数相同。点数不同通常
@@ -32,10 +33,10 @@ def check_fresh() -> tuple[bool, str]:
     meta = json.loads(C.INDEX_META.read_text(encoding="utf-8"))
     if meta.get("chunks_sha256") != sha256_of(C.CHUNKS):
         return False, "chunks.jsonl 已变化，需重建索引"
-    client = vs.get_client()
-    if not client.collection_exists(vs.COLLECTION):
+    client = await vs.get_async_client()
+    if not await client.collection_exists(vs.COLLECTION):
         return False, f"集合 {vs.COLLECTION} 不存在，需重建索引"
-    n = client.count(vs.COLLECTION, exact=True).count
+    n = (await client.count(vs.COLLECTION, exact=True)).count
     want = meta.get("count")
     if want is not None and n != want:
         return False, f"集合 {n} 点与元数据 {want} 点不符（疑似重建中断），需重建索引"
@@ -62,10 +63,10 @@ def check_corpus_fresh() -> tuple[bool, str]:
     return True, "ok"
 
 
-def build_index() -> dict:
+async def build_index() -> dict:
     """编码全部块、重建集合、等 HNSW 就绪，并收集向量层与集合层断言。
 
-    注意是「重建」而非「更新」：`rebuild_collection` 会先 drop 旧集合同名集合，旧数据
+    注意是「重建」而非「更新」：`arebuild_collection` 会先 drop 旧集合同名集合，旧数据
     不留副本，所以这一步不带任何回滚能力，须在确认语料正确后调用。
 
     这里刻意不落任何元数据：结果全交给 `main` 判决，断言不过就不写盘，避免出现
@@ -79,25 +80,25 @@ def build_index() -> dict:
     texts = [c["text"] for c in chunks]
     print(f"块 {len(chunks)}，开始编码（{C.EMBEDDING_MODEL}）")
 
-    vectors = embed_texts(texts)
-    checks = vector_checks(vectors, chunks, texts)
+    vectors = await aembed_texts(texts)
+    checks = await avector_checks(vectors, chunks, texts)
 
-    client = vs.get_client()
-    info = vs.rebuild_collection(client, chunks, vectors)
+    client = await vs.get_async_client()
+    info = await vs.arebuild_collection(client, chunks, vectors)
     print(f"  集合就绪：{info['count']} 点 / {info['dim']} 维")
 
     print("  等待 HNSW 索引建立…")
-    idx_ok, idx_n = vs.wait_for_index(client, len(chunks))
+    idx_ok, idx_n = await vs.await_for_index(client, len(chunks))
     print(f"  indexed_vectors_count = {idx_n}/{len(chunks)}")
 
-    col = client.get_collection(vs.COLLECTION)
-    checks += collection_checks(client, col, chunks, int(vectors.shape[1]), idx_ok, idx_n)
+    col = await client.get_collection(vs.COLLECTION)
+    checks += await acollection_checks(client, col, chunks, int(vectors.shape[1]), idx_ok, idx_n)
 
     return {
         "vectors": vectors,
         "col": col,
         "checks": checks,
-        "served": served_norm_probe(),
+        "served": await aserved_norm_probe(),
         "dup_impact": duplicate_impact(vectors, chunks),
     }
 
@@ -195,7 +196,7 @@ def write_report(r: dict, meta: dict) -> None:
     C.INDEX_DIR.joinpath("index_report.md").write_text("\n".join(lines), encoding="utf-8")
 
 
-def main() -> int:
+async def main() -> int:
     """CLI 入口：前置检查 → 建索引 → 断言 → 写报告（全过才写元数据）。
 
     Returns:
@@ -214,7 +215,7 @@ def main() -> int:
 
     setup_logging(plain=True)
 
-    r = build_index()
+    r = await build_index()
     checks = r["checks"]
     passed = sum(1 for _, ok, _ in checks if ok)
     all_ok = passed == len(checks)
@@ -238,4 +239,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(asyncio.run(main()))

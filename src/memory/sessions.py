@@ -15,12 +15,12 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 DEFAULT_SESSION_LIMIT = 50
 
 
-def list_sessions(
+async def list_sessions(
     cp: BaseCheckpointSaver[str], limit: int | None = DEFAULT_SESSION_LIMIT
 ) -> list[dict[str, str]]:
     """按 thread 去重取最新 checkpoint，投影 {thread_id, last_question, updated_at}。
 
-    `list(None)` 枚举全部步骤级 checkpoint（每轮多条），按 ts 显式比较取每 thread
+    `alist(None)` 枚举全部步骤级 checkpoint（每轮多条），按 ts 显式比较取每 thread
     最新，不依赖后端枚举顺序；结果按 updated_at 降序（最近活跃在前）。
 
     `limit` 只截断**返回**，不减少扫描量：要判断每个 thread 的最新一条，必须扫
@@ -28,7 +28,7 @@ def list_sessions(
     尾部」的两段式查询，等会话规模上来再做。
     """
     latest: dict[str, tuple[str, dict[str, str]]] = {}
-    for tup in cp.list(None):
+    async for tup in cp.alist(None):
         cfg = tup.config.get("configurable") or {}
         thread_id = cfg.get("thread_id")
         if not thread_id:
@@ -46,9 +46,9 @@ def list_sessions(
     return rows if limit is None else rows[:limit]
 
 
-def session_history(cp: BaseCheckpointSaver[str], thread_id: str) -> list[dict[str, Any]]:
+async def session_history(cp: BaseCheckpointSaver[str], thread_id: str) -> list[dict[str, Any]]:
     """取该会话最新 state 的 history（3 轮滑窗后的快照）；无会话返回空列表。"""
-    tup = cp.get_tuple({"configurable": {"thread_id": thread_id}})
+    tup = await cp.aget_tuple({"configurable": {"thread_id": thread_id}})
     if tup is None:
         return []
     return list(tup.checkpoint["channel_values"].get("history") or [])

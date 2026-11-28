@@ -19,6 +19,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import sys
 import time
@@ -28,10 +29,10 @@ import numpy as np
 
 from evals.metrics import EVAL_K, score_case
 from src.infra import settings as C
-from src.infra.reranker import rerank_scores
-from src.ingestion.chunks import load_chunks
+from src.infra.reranker import arerank_scores
+from src.ingestion.contract import load_chunks
 from src.retrieval.normalize import normalize
-from src.retrieval.pipeline import RERANK_POOL, _by_id, run_chain
+from src.retrieval.pipeline import RERANK_POOL, _by_id, arun_chain
 
 # 候选信号：结构类 / 原始分类 / 效力版本类
 SIGNALS = (
@@ -55,14 +56,14 @@ SIGNALS = (
 ORACLE_SIGNAL = "expected_in_pool_not_top5"
 
 
-def _raw_scores(query: str, tr: dict, meta: dict) -> dict:
+async def _raw_scores(query: str, tr: dict, meta: dict) -> dict:
     """复现 rerank_stage 的输入，取原始 cross-encoder 分与原始语义分。"""
     ids = [x["chunk_id"] for x in tr["fusion"][:RERANK_POOL]]
     if not ids:
         return dict.fromkeys(
             ("rr_top1", "rr_max", "rr_mean5", "rr_min5", "sem_top1", "sem_mean5"), None
         )
-    rr = rerank_scores(query, [meta[c]["text"] for c in ids])
+    rr = await arerank_scores(query, [meta[c]["text"] for c in ids])
     rr_by = dict(zip(ids, rr))
     sem = {x["chunk_id"]: x["score"] for x in tr["recall_semantic"]}
     top5 = tr["top5"]
@@ -78,12 +79,14 @@ def _raw_scores(query: str, tr: dict, meta: dict) -> dict:
     }
 
 
-def collect(cases: list[dict], official: dict, chunks: list[dict], idx_of: dict) -> list[dict]:
+async def collect(
+    cases: list[dict], official: dict, chunks: list[dict], idx_of: dict
+) -> list[dict]:
     """逐题跑 tier4，采集信号、标签与 oracle 改写结果。"""
     meta = _by_id()
     rows = []
     for i, h in enumerate(cases, 1):
-        out = run_chain(h["question"], tier=4, top_k=EVAL_K, exact=True, measure=True)
+        out = await arun_chain(h["question"], tier=4, top_k=EVAL_K, exact=True, measure=True)
         tr = out["trace"]
         order = np.array([idx_of[c] for c in tr["top5"] if c in idx_of], dtype=np.int64)
         rec, strict, mrr = score_case(order, chunks, h, EVAL_K)
@@ -95,6 +98,7 @@ def collect(cases: list[dict], official: dict, chunks: list[dict], idx_of: dict)
         docs = [r["doc_id"] for r in rs]
         statuses = {r.get("status") for r in rs}
         norm = normalize(h["question"])
+        raw = await _raw_scores(h["question"], tr, meta)
         row = {
             "case_id": h["case_id"],
             "source_case_id": h.get("source_case_id"),
@@ -121,11 +125,13 @@ def collect(cases: list[dict], official: dict, chunks: list[dict], idx_of: dict)
                 & {meta[x["chunk_id"]]["doc_id"] for x in tr["fusion"]}
                 - {meta[c]["doc_id"] for c in tr["top5"]}
             ),
-            **_raw_scores(h["question"], tr, meta),
+            **raw,
         }
         mother = official.get(h.get("source_case_id"))
         if mother:
-            mo = run_chain(mother["question"], tier=4, top_k=EVAL_K, exact=True, measure=True)
+            mo = await arun_chain(
+                mother["question"], tier=4, top_k=EVAL_K, exact=True, measure=True
+            )
             mo_order = np.array(
                 [idx_of[c] for c in mo["trace"]["top5"] if c in idx_of], dtype=np.int64
             )
@@ -310,7 +316,7 @@ def render(d: dict) -> str:
     return "\n".join(L)
 
 
-def main() -> int:
+async def main() -> int:
     """命令行入口：采集信号、分析判别力与 oracle 上界，写报告。"""
     t0 = time.perf_counter()
     _, chunks = load_chunks()
@@ -325,7 +331,7 @@ def main() -> int:
         )
     }
     print(f"难集 {len(hard)} 题，开始采集", file=sys.stderr)
-    rows = collect(hard, official, chunks, idx_of)
+    rows = await collect(hard, official, chunks, idx_of)
 
     scan_rows = []
     for k in SIGNALS:
@@ -383,4 +389,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(asyncio.run(main()))

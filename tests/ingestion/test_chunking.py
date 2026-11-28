@@ -12,6 +12,7 @@ import unittest
 from pathlib import Path
 
 from src.ingestion.chunking import make_chunks, read_md
+from src.ingestion.contract import doc_sort_key
 
 # 行号（1-based）：1..6 是 front matter，7 起是正文，9 是页标记
 MD = """---
@@ -79,6 +80,28 @@ class ReadMdLineNumsTests(unittest.TestCase):
             self.assertEqual(lines[c["line_start"] - 1], c["text"].splitlines()[0])
             self.assertEqual(lines[c["line_end"] - 1], c["text"].splitlines()[-1])
             self.assertLessEqual(c["line_start"], c["line_end"])
+
+
+class DocSortKeyTests(unittest.TestCase):
+    """M9：排序键对非规范文件名不得抛异常，合法名顺序必须与旧实现一致。
+
+    后者是硬条件：`loaders` / `chunking` / `md_manifest_digest` 三处共用本键，
+    合法文件名下的顺序一旦与旧实现不同，`md_manifest_sha256` 就会变，
+    索引会把「代码改动」误判成「语料变化」并触发无谓重建。
+    """
+
+    def test_nonstandard_name_sorted_last(self):
+        """旧实现在排序阶段就抛 ValueError（int('README'[1:])），报错与真因无关。"""
+        paths = [Path("A10_a.pdf"), Path("README.pdf"), Path("A02_b.pdf")]
+        got = [p.name for p in sorted(paths, key=doc_sort_key)]
+        self.assertEqual(got, ["A02_b.pdf", "A10_a.pdf", "README.pdf"])
+
+    def test_valid_names_keep_legacy_order(self):
+        names = [f"A{i:02d}_x.pdf" for i in (1, 2, 10, 99)] + ["A100_y.pdf"]
+        paths = [Path(n) for n in names]
+        legacy = sorted(paths, key=lambda p: int(p.name.split("_")[0][1:]))
+        new = sorted(paths, key=doc_sort_key)
+        self.assertEqual([p.name for p in legacy], [p.name for p in new])
 
 
 if __name__ == "__main__":

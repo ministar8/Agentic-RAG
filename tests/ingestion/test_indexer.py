@@ -12,12 +12,12 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import numpy as np
 
 from src.infra import settings as C
-from src.ingestion import indexer
+from src.ingestion import checks, indexer
 from src.service import health
 
 
@@ -40,14 +40,14 @@ class _Client:
         self._exists = exists
         self._count = count
 
-    def collection_exists(self, name):
+    async def collection_exists(self, name):
         return self._exists
 
-    def count(self, name, exact=True):
+    async def count(self, name, exact=True):
         return SimpleNamespace(count=self._count)
 
 
-class MetaGateTests(unittest.TestCase):
+class MetaGateTests(unittest.IsolatedAsyncioTestCase):
     """断言未全过不得落盘元数据，但报告仍要写（失败时要能看到哪条挂了）。"""
 
     def setUp(self):
@@ -74,35 +74,35 @@ class MetaGateTests(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
 
-    def _run(self, failing: bool) -> int:
-        with patch.object(indexer, "build_index", return_value=_result(failing)):
-            return indexer.main()
+    async def _run(self, failing: bool) -> int:
+        with patch.object(indexer, "build_index", new=AsyncMock(return_value=_result(failing))):
+            return await indexer.main()
 
-    def test_failed_build_does_not_stamp_meta(self):
-        self.assertEqual(self._run(failing=True), 1)
+    async def test_failed_build_does_not_stamp_meta(self):
+        self.assertEqual(await self._run(failing=True), 1)
         self.assertFalse(self.meta.exists(), "断言失败却写了元数据，残缺集合会被判新鲜")
         self.assertTrue((self.dir / "index_report.md").exists(), "失败时报告仍应写出")
 
-    def test_failed_build_keeps_previous_meta_untouched(self):
+    async def test_failed_build_keeps_previous_meta_untouched(self):
         self.meta.write_text(json.dumps({"count": 491, "old": True}), encoding="utf-8")
-        self._run(failing=True)
+        await self._run(failing=True)
         self.assertTrue(json.loads(self.meta.read_text(encoding="utf-8")).get("old"))
 
-    def test_passed_build_writes_meta(self):
-        self.assertEqual(self._run(failing=False), 0)
+    async def test_passed_build_writes_meta(self):
+        self.assertEqual(await self._run(failing=False), 0)
         self.assertTrue(self.meta.exists())
         meta = json.loads(self.meta.read_text(encoding="utf-8"))
         self.assertEqual(meta["count"], 491)
         self.assertIn("chunks_sha256", meta)
 
-    def test_report_shows_failure(self):
-        self._run(failing=True)
+    async def test_report_shows_failure(self):
+        await self._run(failing=True)
         text = (self.dir / "index_report.md").read_text(encoding="utf-8")
         self.assertIn("❌", text)
         self.assertIn("2/3", text)
 
 
-class FreshnessTests(unittest.TestCase):
+class FreshnessTests(unittest.IsolatedAsyncioTestCase):
     """check_fresh 必须查集合实际点数，不能只比指纹。"""
 
     def setUp(self):
@@ -121,38 +121,38 @@ class FreshnessTests(unittest.TestCase):
             encoding="utf-8",
         )
 
-    def _check(self, client) -> tuple[bool, str]:
-        with patch.object(indexer.vs, "get_client", return_value=client):
-            return indexer.check_fresh()
+    async def _check(self, client) -> tuple[bool, str]:
+        with patch.object(indexer.vs, "get_async_client", new=AsyncMock(return_value=client)):
+            return await indexer.check_fresh()
 
-    def test_matching_collection_is_fresh(self):
-        ok, why = self._check(_Client(count=491))
+    async def test_matching_collection_is_fresh(self):
+        ok, why = await self._check(_Client(count=491))
         self.assertTrue(ok, why)
 
-    def test_partial_collection_detected(self):
-        ok, why = self._check(_Client(count=64))
+    async def test_partial_collection_detected(self):
+        ok, why = await self._check(_Client(count=64))
         self.assertFalse(ok)
         self.assertIn("64", why)
         self.assertIn("491", why)
 
-    def test_missing_collection_detected(self):
-        ok, why = self._check(_Client(exists=False))
+    async def test_missing_collection_detected(self):
+        ok, why = await self._check(_Client(exists=False))
         self.assertFalse(ok)
         self.assertIn("不存在", why)
 
-    def test_changed_chunks_detected(self):
+    async def test_changed_chunks_detected(self):
         self.chunks.write_text("changed\n", encoding="utf-8")
-        ok, why = self._check(_Client(count=491))
+        ok, why = await self._check(_Client(count=491))
         self.assertFalse(ok)
         self.assertIn("chunks.jsonl", why)
 
-    def test_missing_meta_detected(self):
+    async def test_missing_meta_detected(self):
         self.meta.unlink()
-        ok, _ = self._check(_Client(count=491))
+        ok, _ = await self._check(_Client(count=491))
         self.assertFalse(ok)
 
 
-class HealthCollectionTests(unittest.TestCase):
+class HealthCollectionTests(unittest.IsolatedAsyncioTestCase):
     """服务自检不能只判非空：残缺集合必须挡住启动。"""
 
     def setUp(self):
@@ -163,27 +163,52 @@ class HealthCollectionTests(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
-    def _check(self, client) -> str:
-        with patch.object(health.vs, "get_client", return_value=client):
-            return health._check_collection()
+    async def _check(self, client) -> str:
+        with patch.object(health.vs, "get_async_client", new=AsyncMock(return_value=client)):
+            return await health._check_collection()
 
-    def test_partial_collection_blocked(self):
+    async def test_partial_collection_blocked(self):
         self.meta.write_text(json.dumps({"count": 491}), encoding="utf-8")
         with self.assertRaises(RuntimeError) as cm:
-            self._check(_Client(count=64))
+            await self._check(_Client(count=64))
         self.assertIn("491", str(cm.exception))
 
-    def test_matching_collection_passes(self):
+    async def test_matching_collection_passes(self):
         self.meta.write_text(json.dumps({"count": 491}), encoding="utf-8")
-        self.assertIn("491", self._check(_Client(count=491)))
+        self.assertIn("491", await self._check(_Client(count=491)))
 
-    def test_empty_collection_blocked(self):
+    async def test_empty_collection_blocked(self):
         with self.assertRaises(RuntimeError):
-            self._check(_Client(count=0))
+            await self._check(_Client(count=0))
 
-    def test_no_meta_falls_back_to_nonempty(self):
+    async def test_no_meta_falls_back_to_nonempty(self):
         # 无元数据时不阻断（例如手工建的集合），保持原行为
-        self.assertIn("491", self._check(_Client(count=491)))
+        self.assertIn("491", await self._check(_Client(count=491)))
+
+
+class DuplicateImpactTests(unittest.TestCase):
+    """M8：占用统计不得把探针自身算进 top-k。
+
+    旧实现 `argsort(-scores)[:topk]` 里探针 i 必然入选，同组占用恒定多 1 席，
+    于是在没有任何重复的语料上也能报出「满额 5/5」。用两组正交向量构造
+    可判定场景：同组 5 块、异组 5 块，剔除自身后同组最多只能占 4 席。
+    """
+
+    @staticmethod
+    def _corpus() -> tuple[np.ndarray, list[dict]]:
+        """5 块同组 + 5 块无组，两组向量正交。"""
+        v = np.zeros((10, 2), dtype=np.float32)
+        v[0:5] = [1.0, 0.0]
+        v[5:10] = [0.0, 1.0]
+        chunks = [{"chunk_id": f"c{i:02d}", "dup_group": "g1" if i < 5 else ""} for i in range(10)]
+        return v, chunks
+
+    def test_self_match_excluded_from_occupancy(self):
+        v, chunks = self._corpus()
+        out = checks.duplicate_impact(v, chunks, topk=5)
+        self.assertEqual(out["worst"], 4, "同组共 5 块，剔除探针自身后最多 4 席")
+        self.assertEqual(out["full_occupied"], 0, "旧实现下同组探针会全部报满额")
+        self.assertLess(out["avg_occupied"], 2.5, "旧实现均值 2.75（多算 1 席）")
 
 
 if __name__ == "__main__":

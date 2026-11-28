@@ -61,6 +61,8 @@ function hydrateIcons() {
 const STATUS_LABEL = {
   ok: "已完成", degraded: "证据不足·降级", citation_invalid: "引用越界",
   empty_query: "需补充问题", retrieval_error: "检索故障", generate_error: "生成失败",
+  // 模型驱动编排新增的终态
+  no_retrieval: "未检索", no_evidence: "无相关证据", out_of_scope: "超出范围",
 };
 const EXAMPLES = [
   "企业开立基本存款账户需要哪些材料？",
@@ -229,9 +231,49 @@ async function refreshSessions() {
   if (!list.length) { els.sessions.append(el("div", "sessions-empty", "暂无历史会话")); return; }
   for (const s of list) {
     const item = el("div", "session-item" + (s.thread_id === currentThreadId ? " active" : ""));
-    item.append(el("div", "q", s.last_question || "（空）"));
+    // 有标题就显示标题（可重命名）；没有标题（升级前的历史会话）退回最后一问
+    const label = el("div", "q", s.title || s.last_question || "（空会话）");
+    label.title = "双击重命名";
+    // 单击延迟一点再切会话：双击是「重命名」，不延迟的话 dblclick 会先触发两次 click，
+    // 界面先闪一下重铺历史、再弹改名框
+    let clickTimer = null;
+    label.addEventListener("dblclick", async (e) => {
+      e.stopPropagation();
+      clearTimeout(clickTimer);
+      const next = prompt("重命名会话", s.title || "");
+      if (next === null) return;
+      const text = next.trim();
+      if (!text || text === s.title) return;
+      const resp = await fetch("/api/sessions/" + encodeURIComponent(s.thread_id), {
+        method: "PATCH", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: text }),
+      });
+      if (!resp.ok) { const b = await resp.json().catch(() => ({})); alert(b.message || "重命名失败"); }
+      refreshSessions();
+    });
+    item.append(label);
     item.append(el("div", "t", relTime(s.updated_at)));
-    item.addEventListener("click", () => openSession(s.thread_id));
+    const del = el("button", "session-del", "×");
+    del.type = "button";
+    del.title = "删除会话";
+    del.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      if (!confirm("删除这个会话？历史消息会一并清除。")) return;
+      const resp = await fetch("/api/sessions/" + encodeURIComponent(s.thread_id), { method: "DELETE" });
+      if (!resp.ok && resp.status !== 204) {
+        const b = await resp.json().catch(() => ({}));
+        alert(b.message || "删除失败");
+        return;
+      }
+      // 删的正好是当前会话：先开一条新的（它自己会刷列表），别再刷一遍旧列表
+      if (s.thread_id === currentThreadId) await newSession();
+      else refreshSessions();
+    });
+    item.append(del);
+    item.addEventListener("click", () => {
+      clearTimeout(clickTimer);
+      clickTimer = setTimeout(() => openSession(s.thread_id), 220);
+    });
     els.sessions.append(item);
   }
 }
@@ -255,9 +297,21 @@ async function openSession(threadId) {
   scrollBottom();
 }
 
-function newSession() {
+async function newSession() {
   if (streaming) return;
-  currentThreadId = newId();
+  // 先向服务端登记会话：这样侧栏立刻有一条带标题的记录，而不是等首问之后才出现
+  let id = newId();
+  try {
+    const r = await fetch("/api/sessions", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+    });
+    if (r.ok) {
+      id = (await r.json()).session.thread_id;
+      // 服务端给的 id 才该被记住；newId() 刚才写进 localStorage 的那个要覆盖掉
+      localStorage.setItem("thread_id", id);
+    }
+  } catch { /* 服务端不可用时退回本地 UUID，首问会自动补登记 */ }
+  currentThreadId = id;
   els.chatInner.replaceChildren();
   showEmptyState();
   closeSidebar();
@@ -549,7 +603,12 @@ async function send() {
     const resp = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     if (!resp.ok) {
       let msg = "请求失败（" + resp.status + "）";
-      try { const j = await resp.json(); if (j.detail) msg = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail); } catch { /* ignore */ }
+      try {
+        const j = await resp.json();
+        // 统一异常信封是 {code, message, request_id}；detail 只留给非本服务的响应
+        if (j.message) msg = j.message;
+        else if (j.detail) msg = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail);
+      } catch { /* ignore */ }
       finalizeError(refs, msg);
       return;
     }
@@ -598,8 +657,17 @@ async function init() {
   await loadModels();
   loadHealth();
   let history = [];
-  try { const r = await fetch("/api/sessions/" + encodeURIComponent(currentThreadId)); if (r.ok) history = (await r.json()).history || []; }
-  catch { history = []; }
+  try {
+    const r = await fetch("/api/sessions/" + encodeURIComponent(currentThreadId));
+    if (r.ok) history = (await r.json()).history || [];
+    else if (r.status === 404) {
+      // 上次记住的会话已经不存在（被删 / 换了用户）：直接开一条新的。
+      // 不处理的话，用户接着提问会让后端 touch 把它「复活」，删除等于没删。
+      await newSession();
+      updateSendBtn();
+      return;
+    }
+  } catch { history = []; }
   if (history.length) {
     for (const h of history) renderTurn({ question: h.question, answer: h.answer, sources: h.sources || [], status: null, evidence: null, trace: null, errors: null, meta: null, restored: true });
     scrollBottom();

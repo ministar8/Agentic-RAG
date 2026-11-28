@@ -1,19 +1,21 @@
 """索引自检：向量层与集合层两组断言，结果由 `indexer` 汇总进构建报告。
 
-`vector_checks` 只看内存里的矩阵（归一化、自得分），`collection_checks` 只看落库后的
+`avector_checks` 只看内存里的矩阵（归一化、自得分），`acollection_checks` 只看落库后的
 集合（点数、payload、HNSW）。两者都只读不改：自检只回答「这份索引能不能信」，
 修复动作留给重建流程，避免自检顺手改数据导致两份结论无法对照。
 """
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
-from qdrant_client import QdrantClient
+from qdrant_client import AsyncQdrantClient
 from qdrant_client.models import CollectionInfo
 
 from src.infra import settings as C
 from src.infra import vectorstore as vs
-from src.infra.embeddings import embed_texts
+from src.infra.embeddings import aembed_texts
 
 # 断言三元组：(断言名, 是否通过, 实测值)。实测值只用于报告表格，不参与判定逻辑。
 Check = tuple[str, bool, str]
@@ -102,7 +104,7 @@ def duplicate_impact(vectors: np.ndarray, chunks: list[dict], topk: int = 5) -> 
     }
 
 
-def vector_checks(vectors: np.ndarray, chunks: list[dict], texts: list[str]) -> list[Check]:
+async def avector_checks(vectors: np.ndarray, chunks: list[dict], texts: list[str]) -> list[Check]:
     """对内存里的向量矩阵做 I1–I7 断言（形状、维度、归一化、有限值、稳定性）。
 
     I6 用同一句文本连编两次取余弦：TEI 侧若因批处理切分或 float16 引入抖动，这一项会
@@ -111,23 +113,30 @@ def vector_checks(vectors: np.ndarray, chunks: list[dict], texts: list[str]) -> 
     Args:
         vectors: `(n, dim)` 的归一化向量矩阵，行序须与 `chunks` 一致。
         chunks: 块字典列表，供自检索断言比对 `dup_group`。
-        texts: 块正文列表，只取首条做重编码探针，因此**不能为空**——空列表会抛
-            `IndexError`，这是调用方（`indexer` 先读块）负责的前置条件。
+        texts: 块正文列表，只取首条做重编码探针，因此**不能为空**。
 
     Returns:
         断言三元组列表；任一项失败都意味着这份向量不可落库。
     """
+    # 只探一句：每句要打两次 TEI，逐块探会让构建耗时翻倍；这里只是查抖动的冒烟测试。
+    probe = texts[0]
+    v1 = (await aembed_texts([probe]))[0]
+    v2 = (await aembed_texts([probe]))[0]
+    return _assert_vectors(vectors, chunks, float(v1 @ v2))
+    probe = texts[0]
+    v1 = (await aembed_texts([probe]))[0]
+    v2 = (await aembed_texts([probe]))[0]
+    return _assert_vectors(vectors, chunks, float(v1 @ v2))
+
+
+def _assert_vectors(vectors: np.ndarray, chunks: list[dict], stability: float) -> list[Check]:
+    """I1–I7 的判定本体；稳定性得分由调用方按各自传输方式取得。"""
     norms = np.linalg.norm(vectors, axis=1)
     # 容差 1e-5 而非要求严格等于 1：float32 归一化后的范数自带 1e-7 量级误差，
     # 不同 BLAS 实现还会再放大一个量级，卡死会把正常矩阵误判成失败。
     norm_dev = float(np.abs(norms - 1.0).max())
     finite = bool(np.isfinite(vectors).all())
     selfcheck = self_retrieval_check(vectors, chunks)
-
-    # 只探一句：每句要打两次 TEI，逐块探会让构建耗时翻倍；这里只是查抖动的冒烟测试。
-    probe = texts[0]
-    v1, v2 = embed_texts([probe])[0], embed_texts([probe])[0]
-    stability = float(v1 @ v2)
 
     return [
         (
@@ -153,8 +162,8 @@ def vector_checks(vectors: np.ndarray, chunks: list[dict], texts: list[str]) -> 
     ]
 
 
-def collection_checks(
-    client: QdrantClient,
+async def acollection_checks(
+    client: AsyncQdrantClient,
     col: CollectionInfo,
     chunks: list[dict],
     dim: int,
@@ -165,11 +174,12 @@ def collection_checks(
     """对已落库的集合做 Q1–Q5 断言（点数、维度/距离、payload、HNSW）。
 
     从服务端按点 ID 回捞抽样块，逐条比对正文与必填 payload。点 ID 直接取块下标
-    （见 `vectorstore.rebuild_collection`），所以抽样下标可以当点 ID 用，不必另建映射。
+    （见 `vectorstore.arebuild_collection`），所以抽样下标可以当点 ID 用，
+    不必另建映射。
 
     Args:
-        client: 已连通的 Qdrant 客户端。
-        col: 集合信息快照，取自 `client.get_collection`。
+        client: 已连通的异步 Qdrant 客户端。
+        col: 集合信息快照，取自 `await client.get_collection`。
         chunks: 块字典列表，行序须与建库写入顺序一致。
         dim: 期望维度，取自实际矩阵而非配置，避免配置漂移掩盖真实维度。
         idx_ok: HNSW 是否在建库等待窗口内建成；未建成时 Q5 记失败。
@@ -178,14 +188,27 @@ def collection_checks(
 
     Returns:
         断言三元组列表。Q5 失败不影响数据正确性，只说明 ANN 对照会退化成全扫描，
-        这一点在报告里必须说清，否则容易被当成召回损失。
+        这一点在报告里必须说清，否则容易被当成召回率损失。
     """
-    vec_cfg = col.config.params.vectors
-
     ids = np.linspace(0, len(chunks) - 1, sample).astype(int)
-    fetched = client.retrieve(
+    fetched = await client.retrieve(
         vs.COLLECTION, ids=[int(i) for i in ids], with_payload=True, with_vectors=False
     )
+    return _assert_collection(fetched, col, chunks, dim, idx_ok, idx_n, ids, sample)
+
+
+def _assert_collection(
+    fetched: list[Any],
+    col: CollectionInfo,
+    chunks: list[dict],
+    dim: int,
+    idx_ok: bool,
+    idx_n: int,
+    ids: np.ndarray,
+    sample: int,
+) -> list[Check]:
+    """Q1–Q5 的判定本体；回捞方式由调用方决定。"""
+    vec_cfg = col.config.params.vectors
     by_id = {p.id: p.payload for p in fetched}
     # 这 7 个是检索与排序的最小依赖面：少任何一个，在线链路都会静默取到空值，
     # 而不会报错——所以只能在这里显式查。

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import statistics
 import time
@@ -16,8 +17,8 @@ from evals.metrics import EVAL_K as K
 from evals.metrics import score_case
 from src.infra import settings as C
 from src.infra import vectorstore as vs
-from src.infra.embeddings import embed_texts
-from src.ingestion.chunks import load_chunks
+from src.infra.embeddings import aembed_texts
+from src.ingestion.contract import load_chunks
 
 EF_LIST = (4, 8, 16, 32, 64, 128)
 
@@ -136,34 +137,36 @@ def render_report(d: dict) -> str:
     return "\n".join(L)
 
 
-def main() -> int:
+async def main() -> int:
     """命令行入口。"""
     _, chunks = load_chunks()
     cases = [json.loads(x) for x in C.BENCH.read_text(encoding="utf-8").splitlines() if x.strip()]
     by_chunk = {c["chunk_id"]: i for i, c in enumerate(chunks)}
-    client = vs.get_client()
+    client = await vs.get_async_client()
 
-    col = client.get_collection(vs.COLLECTION)
+    col = await client.get_collection(vs.COLLECTION)
     indexed = col.indexed_vectors_count or 0
     print(f"点 {col.points_count}，已索引 {indexed}")
 
-    qvecs = embed_texts([C.QUERY_PREFIXES[C.QUERY_PREFIX_MODE] + c["question"] for c in cases])
+    qvecs = await aembed_texts(
+        [C.QUERY_PREFIXES[C.QUERY_PREFIX_MODE] + c["question"] for c in cases]
+    )
 
-    def run_ann(ef: int) -> tuple[float, float]:
+    async def run_ann(ef: int) -> tuple[float, float]:
         recs, ts = [], []
         for qv, case in zip(qvecs, cases):
             t0 = time.perf_counter()
-            hits = vs.search(client, qv, top_k=K, exact=False, hnsw_ef=ef)
+            hits = await vs.asearch(qv, top_k=K, exact=False, hnsw_ef=ef)
             ts.append((time.perf_counter() - t0) * 1000)
             order = np.asarray([by_chunk[h["chunk_id"]] for h in hits])
             recs.append(score_case(order, chunks, case, K)[0])
         return sum(recs) / len(recs), statistics.median(ts)
 
-    def run_exact() -> tuple[float, float]:
+    async def run_exact() -> tuple[float, float]:
         recs, ts = [], []
         for qv, case in zip(qvecs, cases):
             t0 = time.perf_counter()
-            hits = vs.search(client, qv, top_k=K, exact=True)
+            hits = await vs.asearch(qv, top_k=K, exact=True)
             ts.append((time.perf_counter() - t0) * 1000)
             order = np.asarray([by_chunk[h["chunk_id"]] for h in hits])
             recs.append(score_case(order, chunks, case, K)[0])
@@ -171,11 +174,11 @@ def main() -> int:
 
     rows = []
     for ef in EF_LIST:
-        r, t = run_ann(ef)
+        r, t = await run_ann(ef)
         rows.append({"ef": ef, "recall": r, "p50": t})
         print(f"  ef={ef:>4}  recall {r:.4f}  p50 {t:.2f} ms")
 
-    r_ex, t_ex = run_exact()
+    r_ex, t_ex = await run_exact()
     print(f"  exact    recall {r_ex:.4f}  p50 {t_ex:.2f} ms")
 
     saturated = next((r["ef"] for r in rows if abs(r["recall"] - r_ex) < SAT_TOL), None)
@@ -212,4 +215,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(asyncio.run(main()))

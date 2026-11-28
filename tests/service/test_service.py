@@ -2,17 +2,22 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 import threading
 import unittest
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from unittest.mock import patch
+from typing import Any
+from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
 
+from src.service import routes
 from src.service.app import create_app
 from src.service.health import Check
+from src.service.store import SessionStore
 
 FAKE_PACK = {
     "evidence": [
@@ -68,23 +73,32 @@ def req(question: str = "企业开立基本存款账户需要什么材料", **kw
 
 class ServiceTests(unittest.TestCase):
     def setUp(self):
-        self._pf_app = patch("src.service.app.preflight", return_value=[])
+        self._pf_app = patch("src.service.app.preflight", new=AsyncMock(return_value=[]))
         self._pf_app.start()
-        self._tool = patch("src.workflow.nodes.retrieve.rag_search")
-        self.tool = self._tool.start()
+        # 会话表换成内存库：每个用例一份，互不污染，也不往仓库的 data/ 里写文件。
+        self._store = patch(
+            "src.service.app.build_session_store", return_value=SessionStore(":memory:")
+        )
+        self._store.start()
+        # 编排层是模型驱动：打桩点放在工具的检索实现上，而不是工具本身——这样
+        # 「工具是否被模型调用、调用几次」仍由真实链路决定，测试只替换检索结果。
+        # 工具只有一个异步入口（coroutine → aretrieve），不再有同步打桩点。
+        self._atool = patch("src.tools.agent_tools.aretrieve")
+        self.aretrieve = self._atool.start()
 
-        def fake_invoke(args):
-            if not (args.get("query") or "").strip():
+        async def fake_aretrieve(query, *args, **kwargs):
+            if not (query or "").strip():
                 return {"evidence": [], "sources": [], "query_status": "empty_query", "stats": {}}
             return FAKE_PACK
 
-        self.tool.invoke.side_effect = fake_invoke
+        self.aretrieve.side_effect = fake_aretrieve
         self.client = TestClient(create_app())
         self.client.__enter__()
 
     def tearDown(self):
         self.client.__exit__(None, None, None)
-        self._tool.stop()
+        self._atool.stop()
+        self._store.stop()
         self._pf_app.stop()
 
     def test_chat_sse_frames(self):
@@ -100,6 +114,11 @@ class ServiceTests(unittest.TestCase):
         self.assertTrue(done["answer"])
         self.assertIn("thread_id", done)
         self.assertEqual(len(done["evidence"]), 2)
+
+    def test_sse_path_uses_async_retrieval(self):
+        """SSE 路径必须走 `aretrieve`：工具的 coroutine 是唯一检索入口。"""
+        self.client.post("/api/chat", json=req())
+        self.assertGreaterEqual(self.aretrieve.await_count, 1)
 
     def test_chat_empty_query_canned(self):
         r = self.client.post("/api/chat", json=req(question=""))
@@ -125,15 +144,34 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(r.status_code, 400)
 
     def test_chat_error_frame(self):
-        def boom(*a, **k):
+        async def boom(question: str, **kw: Any):
             yield "token", "x"
             raise RuntimeError("模拟节点异常")
 
-        with patch("src.service.routes.stream", boom):
+        with patch("src.service.routes.astream", boom):
             r = self.client.post("/api/chat", json=req())
         events = parse_sse(r.text)
         self.assertEqual(events[-1]["event"], "error")
-        self.assertEqual(events[-1]["data"]["type"], "RuntimeError")
+        # 内置异常不回类名/原文：帧里只有通用文案，能修的是日志
+        self.assertEqual(events[-1]["data"]["type"], "INTERNAL_ERROR")
+        self.assertEqual(events[-1]["data"]["message"], "服务器内部错误")
+        self.assertNotIn("模拟节点异常", events[-1]["data"]["message"])
+        self.assertEqual(events[-1]["data"]["request_id"], r.headers.get("X-Request-ID"))
+
+    def test_chat_astream_raises_before_any_frame(self):
+        """起手就抛：也要先给 error 帧、再释放占用，不能留一个永久占位的会话。"""
+
+        async def boom(question: str, **kw: Any):
+            raise RuntimeError("开局就炸")
+            yield  # pragma: no cover - 让函数成为异步生成器
+
+        tid = str(uuid.uuid4())
+        with patch("src.service.routes.astream", boom):
+            r = self.client.post("/api/chat", json=req(thread_id=tid))
+        self.assertEqual([e["event"] for e in parse_sse(r.text)], ["error"])
+        self.assertNotIn(tid, routes._busy_threads)
+        r2 = self.client.post("/api/chat", json=req(thread_id=tid, question="重试"))
+        self.assertEqual(parse_sse(r2.text)[-1]["event"], "done")
 
     def test_chat_sse_headers(self):
         r = self.client.post("/api/chat", json=req())
@@ -152,80 +190,85 @@ class ServiceTests(unittest.TestCase):
         hist = self.client.get(f"/api/sessions/{tid}").json()["history"]
         self.assertEqual(len(hist) + busy, 2, f"history={len(hist)} busy={busy}")
 
-    def _slow_stream(self, started, release, finished):
-        """可控时长的假 stream：worker 卡在 release 上，用于制造断连重叠窗口。"""
+    @staticmethod
+    def _pending_stream(started: threading.Event, cancelled: threading.Event):
+        """可控的假 astream：出一帧后永久挂起，只能被取消（用于断连语义）。"""
 
-        def slow(question, **kw):
-            started.set()
-            release.wait(10)
-            yield "token", "x"
-            yield (
-                "done",
-                {
-                    "answer": "a",
-                    "status": "ok",
-                    "pack": FAKE_PACK,
-                    "trace": [],
-                    "errors": [],
-                    "meta": {},
-                    "verdict": {},
-                    "turn": 1,
-                },
-            )
-            finished.set()
+        async def pending(question: str, **kw: Any):
+            try:
+                started.set()
+                yield "token", "x"
+                await asyncio.Event().wait()  # 永不返回，只能被取消
+            finally:
+                cancelled.set()
 
-        return slow
+        return pending
 
-    def test_disconnect_holds_lock_until_worker_done(self):
-        """C3 回归：断连后 worker 仍在跑图，锁不能提前释放。
+    def test_disconnect_cancels_run_and_releases_claim(self):
+        """断连 = 取消图运行 + 释放占用，**不**再是「孤儿任务继续写盘」。
 
-        提前放锁会让同会话新请求与孤儿 worker 并发写 checkpoint，静默丢轮次
-        （实测断连后 history 只剩后一轮）。本用例在修复前失败：worker 未结束
-        时第二个请求竟能拿到锁并正常返回 done。
+        旧实现把图放在线程里跑，断连后线程仍写 checkpoint，所以锁必须持有到跑完；
+        新实现取消会一路传到 `astream`，因此不存在与孤儿并发覆盖 state 的窗口，
+        占用标记可以随生成器一起收。
         """
         tid = str(uuid.uuid4())
-        started, release, finished = (threading.Event() for _ in range(3))
-        try:
-            with patch(
-                "src.service.routes.stream",
-                side_effect=self._slow_stream(started, release, finished),
-            ):
-                with self.client.stream("POST", "/api/chat", json=req(thread_id=tid)) as r:
-                    self.assertEqual(r.status_code, 200)
-                self.assertTrue(started.is_set(), "worker 应已启动")
-                self.assertFalse(finished.is_set(), "worker 应仍在跑图")
-                rb = self.client.post("/api/chat", json=req(thread_id=tid, question="第二问"))
-                ev = parse_sse(rb.text)[-1]
-                self.assertEqual(ev["event"], "error")
-                self.assertEqual(ev["data"]["type"], "ThreadBusy")
-        finally:
-            release.set()
-        self.assertTrue(finished.wait(5), "worker 应最终跑完")
+        started, cancelled = threading.Event(), threading.Event()
+        frame_req = routes.ChatRequest(question="断连测试", thread_id=tid, channel_id="stub")
 
-    def test_lock_released_after_worker_finishes(self):
-        """worker 跑完后必须放锁，否则该会话永久 ThreadBusy。"""
-        tid = str(uuid.uuid4())
-        started, release, finished = (threading.Event() for _ in range(3))
-        with patch(
-            "src.service.routes.stream",
-            side_effect=self._slow_stream(started, release, finished),
-        ):
-            with self.client.stream("POST", "/api/chat", json=req(thread_id=tid)):
-                pass
-            release.set()
-            self.assertTrue(finished.wait(5))
-        r = self.client.post("/api/chat", json=req(thread_id=tid, question="第二问"))
+        async def drive() -> None:
+            async def consume() -> None:
+                async for _ in routes.stream_frames(frame_req, None):
+                    pass
+
+            task = asyncio.create_task(consume())
+            for _ in range(100):
+                if started.is_set():
+                    break
+                await asyncio.sleep(0.01)
+            self.assertTrue(started.is_set(), "假流应已开始")
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+        with patch("src.service.routes.astream", self._pending_stream(started, cancelled)):
+            asyncio.run(drive())
+        self.assertTrue(cancelled.is_set(), "取消必须传到被包装的图运行")
+        self.assertNotIn(tid, routes._busy_threads, "断连后占用必须释放")
+        r = self.client.post("/api/chat", json=req(thread_id=tid, question="重试"))
         self.assertEqual(parse_sse(r.text)[-1]["event"], "done")
 
-    def test_thread_start_failure_releases_lock(self):
-        """线程起不来时也要放锁，否则该会话永久 ThreadBusy。"""
+    def test_claim_released_after_stream_finishes(self):
+        """正常跑完必须释放占用，否则该会话永久 ThreadBusy。"""
         tid = str(uuid.uuid4())
-        with patch("src.service.routes.threading") as th:
-            th.Event = threading.Event
-            th.Thread.return_value.start.side_effect = RuntimeError("cannot start")
-            with self.assertRaises(RuntimeError):
-                self.client.post("/api/chat", json=req(thread_id=tid))
-        r = self.client.post("/api/chat", json=req(thread_id=tid, question="重试"))
+
+        async def ok(question: str, **kw: Any):
+            yield "token", "a"
+            yield "done", {"answer": "a", "status": "ok", "pack": FAKE_PACK}
+
+        with patch("src.service.routes.astream", ok):
+            r = self.client.post("/api/chat", json=req(thread_id=tid))
+        self.assertEqual(parse_sse(r.text)[-1]["event"], "done")
+        self.assertNotIn(tid, routes._busy_threads)
+
+    def test_framework_keepalive_ping(self):
+        """保活由框架给：慢流超过 ping 间隔时插 `: ping`，且**不**取消生成器。
+
+        这条替换掉旧实现里手写的 `_PING` 心跳：框架在路由层用内存流把生成器
+        推进与保活计时解耦（`fastapi/routing.py` 的 `_keepalive_inserter`），
+        所以慢 await 只被插入注释帧，不会收到 CancelledError。
+        """
+
+        async def slow(question: str, **kw: Any):
+            await asyncio.sleep(0.30)
+            yield "token", "x"
+            yield "done", {"answer": "x", "status": "ok", "pack": FAKE_PACK}
+
+        with (
+            patch("src.service.routes.astream", slow),
+            patch("fastapi.routing._PING_INTERVAL", 0.05),
+        ):
+            r = self.client.post("/api/chat", json=req())
+        self.assertIn(": ping", r.text)
         self.assertEqual(parse_sse(r.text)[-1]["event"], "done")
 
     def test_lifespan_validates_prompts(self):
@@ -256,7 +299,7 @@ class ServiceTests(unittest.TestCase):
 
     def test_health(self):
         checks = [Check(name="qdrant", ok=True, detail="可达", elapsed_ms=1.0)]
-        with patch("src.service.routes.preflight", return_value=checks):
+        with patch("src.service.routes.preflight", new=AsyncMock(return_value=checks)):
             r = self.client.get("/api/health")
         self.assertEqual(r.status_code, 200)
         self.assertTrue(r.json()["ok"])

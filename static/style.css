@@ -86,7 +86,7 @@ button { font-family: inherit; }
 .sessions { flex: 1; overflow-y: auto; padding: var(--sp-1) var(--sp-3) var(--sp-3); min-height: 0; }
 .session-item {
   padding: var(--sp-2) var(--sp-3); border-radius: var(--r-control); cursor: pointer;
-  margin-bottom: var(--sp-1); border: 1px solid transparent;
+  margin-bottom: var(--sp-1); border: 1px solid transparent; position: relative;
   transition: background var(--t-hover) var(--ease);
 }
 .session-item:hover { background: var(--surface-2); }
@@ -94,6 +94,14 @@ button { font-family: inherit; }
 .session-item .q { font-size: var(--fs-small); color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .session-item.active .q { color: var(--accent); font-weight: var(--w-medium); }
 .session-item .t { font-size: var(--fs-micro); color: var(--text-3); margin-top: 2px; }
+/* 删除按钮：默认透明，hover/聚焦时才可见——侧栏不做成「一排叉号」 */
+.session-del {
+  position: absolute; top: 6px; right: 6px; width: 20px; height: 20px; line-height: 1;
+  border: none; border-radius: 50%; background: transparent; color: var(--text-3);
+  font-size: 13px; cursor: pointer; opacity: 0; transition: opacity var(--t-hover) var(--ease), color var(--t-hover) var(--ease);
+}
+.session-item:hover .session-del, .session-del:focus-visible { opacity: 1; }
+.session-del:hover { color: var(--danger); background: var(--surface-2); }
 .sessions-empty { color: var(--text-3); font-size: var(--fs-micro); padding: var(--sp-3); text-align: center; }
 
 .side-foot { padding: var(--sp-3) var(--sp-5); border-top: 1px solid var(--border); display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-micro); color: var(--text-2); }

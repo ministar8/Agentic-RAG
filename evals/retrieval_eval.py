@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import sys
 import time
@@ -18,8 +19,8 @@ import numpy as np
 
 from evals.metrics import EVAL_K, score_case
 from src.infra import settings as C
-from src.ingestion.chunks import load_chunks
-from src.retrieval.pipeline import DOWNWEIGHT_LAM, run_chain
+from src.ingestion.contract import load_chunks
+from src.retrieval.pipeline import DOWNWEIGHT_LAM, arun_chain
 
 QTYPE_ORDER = ("基础事实", "相似文档", "版本更新", "多跳检索", "逻辑推理与边界")
 
@@ -171,7 +172,7 @@ def render_report(d: dict) -> str:
     return "\n".join(L)
 
 
-def main(argv: list[str] | None = None) -> int:
+async def main(argv: list[str] | None = None) -> int:
     """命令行入口。"""
     import argparse
 
@@ -203,7 +204,9 @@ def main(argv: list[str] | None = None) -> int:
         attr_counter: Counter = Counter()
         final_lists[tier] = []
         for ci, case in enumerate(cases):
-            out = run_chain(case["question"], tier=tier, top_k=EVAL_K, exact=True, measure=True)
+            out = await arun_chain(
+                case["question"], tier=tier, top_k=EVAL_K, exact=True, measure=True
+            )
             tr = out["trace"]
             final_lists[tier].append((case, [(x["chunk_id"], x["score"]) for x in tr["rerank"]]))
             order = np.array([idx_of[c] for c in tr["top5"] if c in idx_of], dtype=np.int64)
@@ -289,4 +292,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(asyncio.run(main()))

@@ -1,0 +1,156 @@
+"""意图路由：只回答「这一轮进哪个分支」，不做检索、不做生成。
+
+两层判定：
+
+1. **规则先行**——寒暄是封闭小集合，正则命中即短路，省一次模型调用，
+   也避免「你好」被判成 `policy_qa` 后跑一趟检索。
+2. **模型兜底**——结构化判定（要求输出 JSON），把「制度问答 / 闲聊 / 超出范围」
+   三分类交给模型；解析失败一律落到 `policy_qa`。
+
+**失败方向必须是升格而不是降级**：路由出错时把问题送进检索分支，最坏结果是
+「答不好」；若落到 `out_of_scope` 直接拒答，用户会看到一次无法解释的失败。
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+from typing import Any, Literal
+
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import HumanMessage, SystemMessage
+
+from .schemas import RouteResult
+
+logger = logging.getLogger(__name__)
+
+ROUTE_PROMPT = """
+你是对公账户运营制度问答系统的意图路由节点。判断用户本轮消息属于哪一类，只输出 JSON。
+
+intent 只能取以下三个值：
+- policy_qa：制度条款、账户类型、办理材料、流程、时限、审批权限、版本有效性等业务问题
+- chitchat：寒暄、感谢、告别，或与制度业务无关的闲聊
+- out_of_scope：明确属于其他专业领域（医疗、法律咨询、投资建议、编程等）的请求
+
+输出格式：{"intent": "policy_qa", "reason": "一句话理由"}
+不要输出 JSON 之外的任何内容。
+""".strip()
+
+SocialIntent = Literal["greeting", "thanks", "goodbye"]
+
+SOCIAL_PATTERNS: dict[str, tuple[str, ...]] = {
+    "greeting": (r"(你|您)?好(呀|啊|哦)?", r"嗨", r"哈喽", r"hello", r"hi", r"在吗"),
+    "thanks": (r"谢谢(你|您)?", r"多谢(你|您)?", r"感谢(你|您)?", r"辛苦了"),
+    "goodbye": (r"再见", r"拜拜", r"先这样", r"没事了"),
+}
+
+# 路由调用单独限时：模型默认 60s（`OpenAICompatibleChat.timeout`），
+# 一段 JSON 不该让整轮问答先卡一分钟。超时即升格，降级路径本来就可用。
+ROUTE_TIMEOUT = 8
+
+# 归一时清掉所有非词字符：空白、标点、引号、破折号、emoji。
+# CJK 算 `\w`，不会被误删；连 `_` 一起删，避免「你_好」逃过整句匹配。
+_NON_WORD_RE = re.compile(r"[\W_]+")
+
+
+def _normalize(message: str) -> str:
+    """清掉所有非词字符后小写：寒暄判定只认「纯寒暄」，不做子串匹配。
+
+    子串匹配会把「你好，开立基本户要什么材料」判成寒暄并短路掉检索，
+    这是最容易复现的一类误判。清非词字符（而不是只维护一张标点表）是为了让
+    `你好🙂` / `「你好」` / `你好——` 也能命中规则，不必为此多调一次模型。
+    """
+    return _NON_WORD_RE.sub("", message or "").lower()
+
+
+def match_social(message: str) -> SocialIntent | None:
+    """整句匹配寒暄；命中返回类型，否则 None。"""
+    normalized = _normalize(message)
+    if not normalized:
+        return None
+    for intent, patterns in SOCIAL_PATTERNS.items():
+        if any(re.fullmatch(p, normalized) for p in patterns):
+            return intent  # type: ignore[return-value]
+    return None
+
+
+def _first_json_object(text: str) -> dict[str, Any] | None:
+    r"""取输出里第一个能解析的 JSON 对象。
+
+    不用贪婪 `\\{.*\\}`：模型偶发吐出两段 JSON、或 reason 里带花括号时，
+    贪婪匹配会把整段吞进去，`json.loads` 失败 → 白多查一次库。
+    这里从每个 `{` 的位置试 `raw_decode`，第一个解得开的对象就是判定结果。
+    """
+    if not text:
+        return None
+    decoder = json.JSONDecoder()
+    for m in re.finditer(r"\{", text):
+        try:
+            obj, _ = decoder.raw_decode(text, m.start())
+        except ValueError:
+            continue
+        if isinstance(obj, dict):
+            return obj
+    return None
+
+
+def _parse_route(text: str) -> RouteResult | None:
+    """从模型输出里取第一个 JSON 对象；字段不合法即返回 None（交给兜底）。
+
+    `reason` 会被写进响应的 `verdict`，截到 120 字并压成单行，避免模型偶尔
+    吐一大段说明把响应撑开。
+    """
+    data = _first_json_object(text or "")
+    if data is None:
+        return None
+    intent = data.get("intent")
+    if intent not in ("policy_qa", "chitchat", "out_of_scope"):
+        return None
+    reason = data.get("reason")
+    reason = reason.strip().replace("\n", " ")[:120] if isinstance(reason, str) else ""
+    return RouteResult(intent=intent, reason=reason)
+
+
+def _route_model(model: BaseChatModel) -> BaseChatModel:
+    """路由专用模型副本：超时压到 `ROUTE_TIMEOUT`。
+
+    只对 `int/float` 的 `timeout` 生效——别的渠道（或 stub）的超时字段可能
+    另有名字甚至没有，猜错会直接抛错，把一次本可降级的调用变成硬失败。
+    副本失败就退回原实例：限时是优化，不是路由成立的前提。
+    """
+    if not isinstance(getattr(model, "timeout", None), (int, float)):
+        return model
+    try:
+        return model.model_copy(update={"timeout": ROUTE_TIMEOUT})
+    except Exception:  # noqa: BLE001 - 拿不到副本不影响判定，只是不限时
+        return model
+
+
+async def route(question: str, model: BaseChatModel) -> RouteResult:
+    """判定本轮意图。模型异常或输出不可解析时升格到 `policy_qa`。
+
+    `source` 记录判定来自哪一层（rule / model / fallback）：没有它，规则层
+    命中率、规则与模型的冲突率都统计不出来，也就无从判断规则层该不该留。
+    """
+    social = match_social(question)
+    if social is not None:
+        return RouteResult(intent="chitchat", reason=f"规则命中寒暄:{social}", source="rule")
+    try:
+        # tags=nostream：路由调用的 token 不能混进答案流，否则用户会先看到一段 JSON
+        message = await (
+            _route_model(model)
+            .with_config({"tags": ["nostream"]})
+            .ainvoke([SystemMessage(content=ROUTE_PROMPT), HumanMessage(content=question)])
+        )
+    except Exception as e:  # noqa: BLE001 - 路由失败不该让整轮问答失败
+        logger.warning("意图路由调用失败，升格为 policy_qa：%s", e)
+        return RouteResult(
+            intent="policy_qa", reason=f"路由异常升格:{type(e).__name__}", source="fallback"
+        )
+    text = message.text if hasattr(message, "text") else str(message.content)
+    parsed = _parse_route(text)
+    if parsed is None:
+        return RouteResult(intent="policy_qa", reason="路由输出不可解析，升格", source="fallback")
+    logger.info("意图路由完成：intent=%s reason=%s", parsed.intent, parsed.reason)
+    return parsed

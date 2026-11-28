@@ -76,8 +76,12 @@ class BM25Index:
             self._doc_len.append(len(toks))
             df.update(tf.keys())
         self._avgdl = (sum(self._doc_len) / self._n) if self._n else 0.0
-        # BM25+ 非负 IDF：ln((N - df + 0.5) / (df + 0.5) + 1)
-        self._idf = {t: math.log((self._n - d + 0.5) / (d + 0.5) + 1.0) for t, d in df.items()}
+        # Lucene 式非负 IDF：ln(1 + (N − df + 0.5)/(df + 0.5))，恒 ≥ 0。
+        # 标准 BM25 的 ln((N − df + 0.5)/(df + 0.5)) 在 df > N/2 时变负，
+        # 含常见词（材料 / 账户 / 申请）的块反而被扣分，而制度语料这类词遍地。
+        # 注意：这是 Lucene `BM25Similarity` 的写法，**不是** Lv & Zhai (2011) 的
+        # BM25+（后者在每个 term 的分数上加 δ），两者不等价，勿混称。
+        self._idf = {t: math.log(1.0 + (self._n - d + 0.5) / (d + 0.5)) for t, d in df.items()}
 
     def search(self, query: str, top_k: int = 20) -> list[dict]:
         """返回 [{chunk_id, score, rank}]，按 (-score, chunk_id) 确定性排序。"""

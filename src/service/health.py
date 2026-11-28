@@ -14,17 +14,18 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from src.infra import settings as C
 from src.infra import vectorstore as vs
-from src.infra.embeddings import embed_query
+from src.infra.embeddings import aembed_query
 from src.infra.llm import build_chat_model
-from src.infra.reranker import rerank_scores
-from src.retrieval.pipeline import warmup as warm_corpus
+from src.infra.reranker import arerank_scores
+from src.retrieval.pipeline import awarmup as warm_corpus
 
 PROBE = "自检探针：单位银行结算账户开立材料"
 
@@ -50,11 +51,11 @@ class StartupError(RuntimeError):
         super().__init__(f"启动自检失败（{len(failed)} 项）：\n{lines}")
 
 
-def _timed(name: str, fn: Callable[[], str], *, blocking: bool = True) -> Check:
+async def _timed(name: str, fn: Callable[[], Awaitable[str]], *, blocking: bool = True) -> Check:
     """跑一项检查并计时；任何异常都翻译成可读结论，不向外抛。"""
     t0 = time.perf_counter()
     try:
-        detail = fn()
+        detail = await fn()
         ok = True
     except Exception as e:  # noqa: BLE001 - 自检要把任何异常翻译成可读结论
         detail = f"{type(e).__name__}: {str(e)[:200]}"
@@ -62,16 +63,16 @@ def _timed(name: str, fn: Callable[[], str], *, blocking: bool = True) -> Check:
     return Check(name, ok, str(detail), round((time.perf_counter() - t0) * 1000, 1), blocking)
 
 
-def _check_qdrant() -> str:
-    cols = vs.get_client().get_collections().collections
+async def _check_qdrant() -> str:
+    cols = (await (await vs.get_async_client()).get_collections()).collections
     return f"{C.QDRANT_HOST}:{C.QDRANT_PORT} 可达（{len(cols)} 个集合）"
 
 
-def _check_collection() -> str:
-    client = vs.get_client()
-    if not client.collection_exists(vs.COLLECTION):
+async def _check_collection() -> str:
+    client = await vs.get_async_client()
+    if not await client.collection_exists(vs.COLLECTION):
         raise RuntimeError(f"集合 {vs.COLLECTION} 不存在，先跑 python -m src.ingestion.indexer")
-    n = client.count(vs.COLLECTION, exact=True).count
+    n = (await client.count(vs.COLLECTION, exact=True)).count
     if n == 0:
         raise RuntimeError(f"集合 {vs.COLLECTION} 为空")
     # 只判非空会放过残缺集合：rebuild 是 drop → 分批 upsert，中断后可能只剩几十点。
@@ -86,37 +87,37 @@ def _check_collection() -> str:
     return f"{vs.COLLECTION}：{n} 点"
 
 
-def _check_embedding() -> str:
-    vec = embed_query(PROBE)
+async def _check_embedding() -> str:
+    vec = await aembed_query(PROBE)
     if vec.shape != (C.EMBEDDING_DIM,):
         raise RuntimeError(f"维度 {vec.shape} 与配置 {C.EMBEDDING_DIM} 不符")
     return f"{C.EMBEDDING_URL} 可用（{C.EMBEDDING_DIM} 维）"
 
 
-def _check_rerank() -> str:
-    scores = rerank_scores(PROBE, ["单位银行结算账户开立需提交材料", "无关文本"])
+async def _check_rerank() -> str:
+    scores = await arerank_scores(PROBE, ["单位银行结算账户开立需提交材料", "无关文本"])
     if len(scores) != 2:
         raise RuntimeError(f"返回 {len(scores)} 个分数，期望 2")
     return f"{C.RERANK_URL} 可用"
 
 
-def _check_llm(*, probe: bool = False) -> str:
+async def _check_llm(*, probe: bool = False) -> str:
     model = build_chat_model()
     if model._llm_type == "stub":
         return "stub（不联网，仅用于验证图）"
     detail = f"{model.model} @ {model.base_url}"
     if not probe:
         return f"{detail}（仅配置校验；--probe-llm 才发真实请求）"
-    answer = model.invoke("只回复 OK。").content
+    answer = (await model.ainvoke("只回复 OK。")).content
     return f"{detail}（真实请求成功，响应 {len(answer)} 字）"
 
 
-def _check_warmup() -> str:
-    r = warm_corpus()
+async def _check_warmup() -> str:
+    r = await warm_corpus()
     return f"{r['n_chunks']} 块语料已预热（{r['elapsed_ms']} ms）"
 
 
-def preflight(
+async def preflight(
     *,
     warmup: bool = True,
     strict: bool = True,
@@ -128,14 +129,14 @@ def preflight(
     ——预热会把 491 块全扫进内存，前面已经失败时没必要付这个成本。
     """
     checks = [
-        _timed("qdrant", _check_qdrant),
-        _timed("collection", _check_collection),
-        _timed("embedding", _check_embedding),
-        _timed("rerank", _check_rerank),
-        _timed("llm", lambda: _check_llm(probe=probe_llm)),
+        await _timed("qdrant", _check_qdrant),
+        await _timed("collection", _check_collection),
+        await _timed("embedding", _check_embedding),
+        await _timed("rerank", _check_rerank),
+        await _timed("llm", lambda: _check_llm(probe=probe_llm)),
     ]
     if warmup:
-        checks.append(_timed("warmup", _check_warmup))
+        checks.append(await _timed("warmup", _check_warmup))
 
     failed = [c for c in checks if not c.ok and c.blocking]
     if strict and failed:
@@ -153,7 +154,7 @@ def report(checks: list[Check]) -> str:
     return "\n".join(lines)
 
 
-def main(argv: list[str] | None = None) -> int:
+async def main(argv: list[str] | None = None) -> int:
     """命令行入口：跑自检并打印报告，有阻断项失败则退出码 1。"""
     import argparse
 
@@ -167,7 +168,7 @@ def main(argv: list[str] | None = None) -> int:
 
     setup_logging()
     try:
-        checks = preflight(
+        checks = await preflight(
             warmup=not args.no_warmup,
             strict=not args.no_strict,
             probe_llm=args.probe_llm,
@@ -180,4 +181,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(asyncio.run(main()))

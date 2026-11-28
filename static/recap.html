@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>去塑复盘 · 制度问答</title>
+<style>
+  :root{
+    --ink:#1c1b18; --paper:#f7f6f3; --surface:#fff; --line:#e5e2da;
+    --text2:#57534a; --text3:#8a857a; --accent:#1e40af; --accent-soft:#edf0fa;
+    --red:#d1342f; --ok:#1a7f4b;
+    --serif:Georgia,"Times New Roman","Songti SC",serif;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;
+    --mono:Consolas,"Courier New",monospace;
+    --ease:cubic-bezier(.2,0,0,1);
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;background:#0e1116;font-family:var(--sans);color:var(--ink);
+    display:grid;place-items:center;min-height:100vh;padding:24px;}
+  .frame{width:960px;max-width:100%;aspect-ratio:16/9;background:var(--paper);
+    border-radius:12px;overflow:hidden;position:relative;box-shadow:0 20px 60px rgba(0,0,0,.5);}
+  /* 顶栏 */
+  .head{position:absolute;top:0;left:0;right:0;height:56px;display:flex;align-items:center;
+    gap:12px;padding:0 24px;background:var(--surface);border-bottom:1px solid var(--line);z-index:5;}
+  .head .mark{width:28px;height:28px;border-radius:6px;background:var(--accent);color:#fff;
+    font-family:var(--serif);display:grid;place-items:center;font-size:15px;}
+  .head .ttl{font-family:var(--serif);font-size:17px;font-weight:500;}
+  .head .act{margin-left:auto;font-size:13px;color:var(--text2);font-weight:500;}
+  .head .act b{color:var(--accent);font-weight:500;}
+  .progress{position:absolute;top:56px;left:0;height:3px;background:var(--accent);width:100%;
+    transform:scaleX(0);transform-origin:left;z-index:6;}
+  /* 场景 */
+  .stage{position:absolute;inset:59px 0 0 0;}
+  .scene{position:absolute;inset:0;padding:32px 40px;opacity:0;visibility:hidden;
+    transition:opacity .3s var(--ease);}
+  .scene.on{opacity:1;visibility:visible;}
+  .scene h2{font-family:var(--serif);font-size:26px;font-weight:500;margin:0 0 4px;}
+  .scene .sub{font-size:13px;color:var(--text3);margin:0 0 24px;}
+  .num{font-family:var(--serif);color:var(--accent);font-size:15px;font-weight:500;}
+  /* 红线标注 */
+  .strike{position:relative;display:inline-block;}
+  .strike::after{content:"";position:absolute;left:-2%;right:-2%;top:52%;height:2px;
+    background:var(--red);transform:scaleX(0);transform-origin:left;border-radius:2px;}
+  .scene.on .strike::after{animation:draw .4s var(--ease) forwards;}
+  @keyframes draw{to{transform:scaleX(1);}}
+  .tag{display:inline-block;font-size:12px;color:var(--red);border:1px solid var(--red);
+    border-radius:4px;padding:1px 7px;margin-left:8px;opacity:0;transform:translateY(4px);
+    font-weight:500;vertical-align:middle;}
+  .scene.on .tag{animation:pop .3s var(--ease) forwards;}
+  @keyframes pop{to{opacity:1;transform:none;}}
+  .d1{animation-delay:.3s!important;}.d2{animation-delay:.6s!important;}
+  .d3{animation-delay:.9s!important;}.d4{animation-delay:1.2s!important;}.d5{animation-delay:1.5s!important;}
+  /* before 卡片 */
+  .before-card{background:var(--surface);border:1px solid var(--line);border-radius:8px;
+    padding:20px 24px;max-width:560px;display:flex;flex-direction:column;gap:14px;}
+  .grad-btn{align-self:flex-start;padding:8px 18px;border-radius:10px;color:#fff;font-size:14px;
+    background:linear-gradient(145deg,#169a8a,#0c5f57);font-weight:700;}
+  .emoji-row{font-size:20px;letter-spacing:8px;color:var(--text2);}
+  .micro{font-size:11px;color:var(--text3);}
+  .w700{font-weight:700;font-size:14px;}
+  .radii-row{display:flex;gap:8px;}
+  .radii-row span{width:34px;height:24px;background:var(--accent-soft);border:1px solid var(--line);}
+  .r4{border-radius:4px;}.r7{border-radius:7px;}.r9{border-radius:9px;}.r12{border-radius:12px;}.r20{border-radius:20px;}
+  /* 配色幕 */
+  .color-row{display:flex;align-items:center;gap:28px;}
+  .grad-strip{width:280px;height:64px;border-radius:8px;
+    background:linear-gradient(120deg,#169a8a,#cf9b32,#1c3350,#169a8a);}
+  .arrow{font-size:28px;color:var(--text3);}
+  .accent-chip{width:120px;height:64px;border-radius:8px;background:var(--accent);
+    display:grid;place-items:center;color:#fff;font-family:var(--mono);font-size:13px;}
+  .meta-list{margin-top:24px;display:flex;flex-direction:column;gap:10px;font-size:14px;color:var(--text2);}
+  .meta-list .ok{color:var(--ok);font-weight:500;}
+  .aa{display:inline-block;font-size:12px;background:var(--ok);color:#fff;border-radius:4px;padding:1px 8px;margin-left:8px;}
+  /* 文案幕 */
+  .copy-before{font-size:15px;color:var(--text2);margin-bottom:18px;}
+  .copy-after{font-size:16px;color:var(--ink);padding:14px 18px;background:var(--surface);
+    border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:6px;max-width:600px;}
+  .icon-swap{display:flex;align-items:center;gap:16px;margin-top:24px;font-size:14px;color:var(--text2);}
+  .old-ico{font-size:22px;}
+  .new-ico{width:36px;height:36px;border-radius:6px;background:var(--accent);color:#fff;display:grid;place-items:center;}
+  /* 细节幕 */
+  .detail-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px 32px;max-width:640px;}
+  .drow{display:flex;align-items:center;gap:12px;font-size:14px;background:var(--surface);
+    border:1px solid var(--line);border-radius:6px;padding:12px 16px;}
+  .drow .lab{color:var(--text3);font-size:12px;width:64px;flex:0 0 64px;}
+  .drow .old{font-family:var(--mono);color:var(--text3);text-decoration:line-through;text-decoration-color:var(--red);}
+  .drow .new{font-family:var(--mono);color:var(--accent);font-weight:500;}
+  .drow .ar{color:var(--text3);}
+  /* 控制 */
+  .ctrl{position:absolute;bottom:16px;right:20px;display:flex;gap:8px;z-index:7;}
+  .ctrl button{width:34px;height:34px;border-radius:6px;border:1px solid var(--line);
+    background:var(--surface);cursor:pointer;display:grid;place-items:center;color:var(--text2);}
+  .ctrl button:hover{border-color:var(--accent);color:var(--accent);}
+  .hint{position:absolute;bottom:18px;left:24px;font-size:12px;color:var(--text3);z-index:7;}
+  svg{display:block;}
+</style>
+</head>
+<body>
+  <div class="frame">
+    <div class="head">
+      <div class="mark">制</div>
+      <div class="ttl">制度问答 · 去塑复盘</div>
+      <div class="act" id="actLabel"><b>01</b> / 04 · 问题</div>
+    </div>
+    <div class="progress" id="progress"></div>
+
+    <div class="stage">
+      <!-- 幕 1：问题 -->
+      <section class="scene" data-name="问题">
+        <h2><span class="num">01</span> 找出塑料感</h2>
+        <p class="sub">重构前的界面元素 · 逐条标注</p>
+        <div class="before-card">
+          <div><span class="strike grad-btn">新建会话</span><span class="tag d1">渐变按钮</span></div>
+          <div><span class="strike emoji-row">＋ ➤ ☰ ▸</span><span class="tag d2">emoji 图标</span></div>
+          <div><span class="strike micro">11px 微文字 · letter-spacing 1.5px</span><span class="tag d3">微文字 / 装饰字距</span></div>
+          <div><span class="strike w700">font-weight: 700 / 600 混用</span><span class="tag d4">字重漂移</span></div>
+          <div class="radii-row">
+            <span class="r4"></span><span class="r7"></span><span class="r9"></span><span class="r12"></span><span class="r20"></span>
+            <span class="tag d5">圆角散乱</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- 幕 2：配色 -->
+      <section class="scene" data-name="配色">
+        <h2><span class="num">02</span> 收敛为单一 accent</h2>
+        <p class="sub">10+ 渐变 / 彩色阴影 → 一个靛青</p>
+        <div class="color-row">
+          <div class="strike grad-strip"></div>
+          <div class="arrow">→</div>
+          <div class="accent-chip">#1e40af</div>
+        </div>
+        <div class="meta-list">
+          <div class="strike">linear-gradient · radial-gradient · 彩色 glow</div>
+          <div class="ok">单一 accent #1e40af · 白底对比 ≈ 9:1<span class="aa">AA</span></div>
+          <div class="ok">语义色仅用于状态徽章 · 阴影只留中性</div>
+        </div>
+      </section>
+
+      <!-- 幕 3：文案 -->
+      <section class="scene" data-name="文案">
+        <h2><span class="num">03</span> 去营销腔 · 换图标</h2>
+        <p class="sub">本地语言 · 动词开头 · lucide 16px</p>
+        <div class="strike copy-before">基于制度知识库的自纠正检索增强生成 · 回答有据可查，来源逐条标注</div>
+        <div class="copy-after">输入问题，系统检索制度条文，给出带来源编号的回答。</div>
+        <div class="icon-swap">
+          <span class="strike old-ico">➤</span>
+          <span class="arrow">→</span>
+          <span class="new-ico">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+          </span>
+          <span>emoji → 内联 lucide（stroke 1.5）</span>
+        </div>
+      </section>
+
+      <!-- 幕 4：细节 -->
+      <section class="scene" data-name="细节">
+        <h2><span class="num">04</span> 排版归一</h2>
+        <p class="sub">4px 间距 · 两档字重 · 圆角嵌套 · 微文字 ≥12px</p>
+        <div class="detail-grid">
+          <div class="drow"><span class="lab">圆角</span><span class="old">4·7·9·12·20</span><span class="ar">→</span><span class="new">4·6·8</span></div>
+          <div class="drow"><span class="lab">字重</span><span class="old">600·700</span><span class="ar">→</span><span class="new">400·500</span></div>
+          <div class="drow"><span class="lab">间距</span><span class="old">9·11·13·18</span><span class="ar">→</span><span class="new">4px 体系</span></div>
+          <div class="drow"><span class="lab">微文字</span><span class="old">11px</span><span class="ar">→</span><span class="new">≥12px</span></div>
+          <div class="drow"><span class="lab">字距</span><span class="old">1.5px</span><span class="ar">→</span><span class="new">0</span></div>
+          <div class="drow"><span class="lab">动效</span><span class="old">blink 闪烁</span><span class="ar">→</span><span class="new">一条曲线</span></div>
+        </div>
+      </section>
+    </div>
+
+    <div class="hint">自动循环 · 可录屏导出 ≤10s 视频</div>
+    <div class="ctrl">
+      <button id="playPause" aria-label="暂停/播放"></button>
+      <button id="replay" aria-label="重播">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+      </button>
+    </div>
+  </div>
+
+<script>
+"use strict";
+const scenes=[...document.querySelectorAll(".scene")];
+const actLabel=document.getElementById("actLabel");
+const progress=document.getElementById("progress");
+const playPause=document.getElementById("playPause");
+const replay=document.getElementById("replay");
+const ACT_MS=2400, TOTAL=ACT_MS*scenes.length, STEP=50;
+const pauseIco='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M10 4H6v16h4z"/><path d="M18 4h-4v16h4z"/></svg>';
+const playIco='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M6 4l14 8-14 8z"/></svg>';
+let idx=-1, playing=true, timer=null, elapsed=0, last=performance.now();
+
+function show(i){
+  scenes.forEach((s,k)=>s.classList.toggle("on",k===i));
+  actLabel.innerHTML="<b>0"+(i+1)+"</b> / 04 · "+scenes[i].dataset.name;
+}
+function tick(){
+  const now=performance.now();
+  elapsed+=now-last; last=now;
+  const loop=elapsed%TOTAL;
+  const i=Math.floor(loop/ACT_MS);
+  if(i!==idx){ idx=i; show(idx); }
+  progress.style.transform="scaleX("+(loop/TOTAL)+")";
+}
+function play(){
+  playing=true; playPause.innerHTML=pauseIco;
+  last=performance.now();
+  if(!timer) timer=setInterval(tick,STEP);
+}
+function pause(){
+  playing=false; playPause.innerHTML=playIco;
+  clearInterval(timer); timer=null;
+}
+function restart(){
+  clearInterval(timer); timer=null;
+  elapsed=0; idx=-1;
+  show(0); idx=0;
+  progress.style.transform="scaleX(0)";
+  play();
+}
+playPause.addEventListener("click",()=>{ playing?pause():play(); });
+replay.addEventListener("click",restart);
+restart();
+</script>
+</body>
+</html>

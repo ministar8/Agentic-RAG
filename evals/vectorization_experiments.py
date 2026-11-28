@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import statistics
 import time
@@ -17,8 +18,8 @@ from evals.metrics import EVAL_K as K
 from evals.metrics import aggregate, score_case
 from src.infra import settings as C
 from src.infra import vectorstore as vs
-from src.infra.embeddings import embed_texts
-from src.ingestion.chunks import load_chunks
+from src.infra.embeddings import aembed_texts
+from src.ingestion.contract import load_chunks
 
 
 def evaluate(
@@ -63,11 +64,11 @@ def evaluate(
 
 
 # ------------------------------------------------------------------ 主流程
-def main() -> int:
+async def main() -> int:
     """命令行入口。"""
     _, chunks = load_chunks()
-    client = vs.get_client()
-    vectors = vs.dump_vectors(client)
+    client = await vs.get_async_client()
+    vectors = await vs.adump_vectors(client)
     cases = [json.loads(x) for x in C.BENCH.read_text(encoding="utf-8").splitlines() if x.strip()]
 
     print(f"索引 {vectors.shape}，评测 {len(cases)} 题")
@@ -78,7 +79,7 @@ def main() -> int:
         label = {"": "A 裸查询", "instruction": "B 指令前缀", "short": "C 短前缀"}[mode]
         texts = [C.QUERY_PREFIXES[mode] + c["question"] for c in cases]
         print(f"编码 {label} …")
-        qv = embed_texts(texts)
+        qv = await aembed_texts(texts)
         prefix_results[label] = evaluate(qv, vectors, chunks, cases)
         r = prefix_results[label]
         print(f"  → recall@5 {r['recall']:.4f}  strict {r['strict']:.4f}  mrr {r['mrr']:.4f}")
@@ -86,7 +87,7 @@ def main() -> int:
     # ---- V4：维度截断（用 A 组 query，索引与 query 同时截断并重新归一化）----
     dim_results: dict[int, dict] = {}
     base_texts = [c["question"] for c in cases]
-    base_qv = embed_texts(base_texts)
+    base_qv = await aembed_texts(base_texts)
     for dim in (1024, 512, 256):
         v = vectors[:, :dim]
         q = base_qv[:, :dim]
@@ -219,4 +220,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(asyncio.run(main()))

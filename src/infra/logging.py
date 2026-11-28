@@ -1,6 +1,6 @@
 """日志配置：全项目**唯一**的 `basicConfig` 入口。
 
-库代码（`infra/` `retrieval/` `workflow/` `tools/`）只
+库代码（`infra/` `retrieval/` `agents/` `tools/`）只
 `logging.getLogger(__name__)`，不配置 handler、不设 level——否则模块被 import
 一次就会污染宿主进程的日志，CLI、服务、评测脚本会互相打架。
 

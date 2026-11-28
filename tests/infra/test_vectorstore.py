@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import unittest
 
 import numpy as np
@@ -30,13 +31,15 @@ class _Client:
         self._points = points
         self.kwargs: dict = {}
 
-    def query_points(self, **kwargs):
+    async def query_points(self, **kwargs):
         self.kwargs = kwargs
         return _Result(self._points)
 
 
 def _search(points):
-    return vs.search(_Client(points), np.zeros(4, dtype=np.float32), exact=True, top_k=20)
+    return asyncio.run(
+        vs.asearch(np.zeros(4, dtype=np.float32), exact=True, top_k=20, client=_Client(points))
+    )
 
 
 class TieBreakTests(unittest.TestCase):

@@ -80,7 +80,7 @@ class MergeEvidenceTests(unittest.TestCase):
         self.assertEqual(merge_evidence([], 5), [])
         self.assertEqual(merge_evidence([{"evidence": []}], 5), [])
 
-    def test_order_independent_of_pack_order(self):
+    def test_deterministic_for_same_input(self):
         a = {"evidence": [_ev("A#1", 1), _ev("A#2", 2)]}
         b = {"evidence": [_ev("B#1", 1), _ev("B#2", 2)]}
         # 轮转对「哪个子查询在前」敏感是预期的（配额法更敏感），
@@ -106,7 +106,22 @@ ROWS = [
 ]
 
 
-class RetrieveIntegrationTests(unittest.TestCase):
+async def _aembed(query, **kwargs):
+    return np.zeros(4, dtype=np.float32)
+
+
+async def _arerank(query, texts):
+    return [0.9] * len(texts)
+
+
+def _hits_async(hits):
+    async def inner(*args, **kwargs):
+        return hits
+
+    return inner
+
+
+class RetrieveIntegrationTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         by_id = {r["chunk_id"]: r for r in ROWS}
         hits = [
@@ -123,22 +138,21 @@ class RetrieveIntegrationTests(unittest.TestCase):
             patch.object(P, "_by_id_cache", by_id),
             # BM25 索引必须随语料重建，否则跨测试文件残留旧索引 → KeyError
             patch.object(P, "_bm25_cache", None),
-            patch.object(P, "embed_query", lambda q, **k: np.zeros(4, dtype=np.float32)),
-            patch.object(P.vs, "get_client", lambda *a, **k: object()),
-            patch.object(P.vs, "search", lambda *a, **k: hits),
-            patch.object(P, "rerank_scores", lambda q, texts: [0.9] * len(texts)),
+            patch.object(P, "aembed_query", _aembed),
+            patch.object(P.vs, "asearch", _hits_async(hits)),
+            patch.object(P, "arerank_scores", _arerank),
         ):
             p.start()
             self.addCleanup(p.stop)
 
-    def test_single_intent_has_no_sub_queries(self):
-        pack = P.retrieve("基本存款账户开立需要什么材料")
+    async def test_single_intent_has_no_sub_queries(self):
+        pack = await P.aretrieve("基本存款账户开立需要什么材料")
         self.assertNotIn("sub_queries", pack["query"])
         self.assertEqual(pack["query_status"], "ok")
         self.assertLessEqual(len(pack["evidence"]), 5)
 
-    def test_multi_intent_records_sub_queries_and_budget(self):
-        pack = P.retrieve("基本户要什么材料，另外，一般户要什么证明")
+    async def test_multi_intent_records_sub_queries_and_budget(self):
+        pack = await P.aretrieve("基本户要什么材料，另外，一般户要什么证明")
         self.assertEqual(len(pack["query"]["sub_queries"]), 2)
         self.assertLessEqual(len(pack["evidence"]), 5)
         self.assertEqual(pack["query_status"], "ok")
@@ -147,21 +161,21 @@ class RetrieveIntegrationTests(unittest.TestCase):
             pack["sources"], list(dict.fromkeys(e["doc_id"] for e in pack["evidence"]))
         )
 
-    def test_multi_intent_ranks_contiguous(self):
-        pack = P.retrieve("基本户要什么材料，另外，一般户要什么证明")
+    async def test_multi_intent_ranks_contiguous(self):
+        pack = await P.aretrieve("基本户要什么材料，另外，一般户要什么证明")
         self.assertEqual(
             [e["rank"] for e in pack["evidence"]], list(range(1, len(pack["evidence"]) + 1))
         )
 
-    def test_contract_fields_match_single_path(self):
-        single = P.retrieve("基本存款账户开立需要什么材料")
-        multi = P.retrieve("基本户要什么材料，另外，一般户要什么证明")
+    async def test_contract_fields_match_single_path(self):
+        single = await P.aretrieve("基本存款账户开立需要什么材料")
+        multi = await P.aretrieve("基本户要什么材料，另外，一般户要什么证明")
         self.assertEqual(set(single), set(multi))
         self.assertEqual(set(single["stats"]), set(multi["stats"]))
         self.assertEqual(set(single["query"]) | {"sub_queries"}, set(multi["query"]))
 
-    def test_empty_query_still_empty(self):
-        pack = P.retrieve("请问一下")
+    async def test_empty_query_still_empty(self):
+        pack = await P.aretrieve("请问一下")
         self.assertEqual(pack["query_status"], "empty_query")
         self.assertEqual(pack["evidence"], [])
 

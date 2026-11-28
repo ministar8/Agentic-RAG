@@ -5,37 +5,24 @@
 
 from __future__ import annotations
 
-import io
+import asyncio
 import json
 import unittest
-import urllib.error
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
+
+import httpx
 
 from src.infra import embeddings as emb
 from src.infra import reranker as rr
-
-
-def _resp(payload: bytes) -> MagicMock:
-    """构造 urlopen 的返回值（上下文管理器，read() 给出 payload）。"""
-    m = MagicMock()
-    m.__enter__.return_value.read.return_value = payload
-    return m
-
-
-def _http_error(code: int) -> urllib.error.HTTPError:
-    return urllib.error.HTTPError("http://x", code, "err", {}, io.BytesIO(b'{"error":"boom"}'))
-
-
-def _rerank_payload(items: list[dict]) -> bytes:
-    return json.dumps(items).encode("utf-8")
 
 
 class RerankIndexTests(unittest.TestCase):
     """index 必须是 0..n-1 的排列，否则静默污染排序。"""
 
     def _run(self, items: list[dict]) -> list[float]:
-        with patch.object(rr.urllib.request, "urlopen", return_value=_resp(_rerank_payload(items))):
-            return rr.rerank_scores("q", ["a", "b", "c"])
+        fake = _FakeAsyncClient(_FakeResponse(payload=items))
+        with patch.object(rr.httpx, "AsyncClient", return_value=fake):
+            return asyncio.run(rr.arerank_scores("q", ["a", "b", "c"]))
 
     def test_valid_permutation(self):
         self.assertEqual(
@@ -106,81 +93,125 @@ class RerankIndexTests(unittest.TestCase):
                 )
 
     def test_empty_texts_short_circuits(self):
-        self.assertEqual(rr.rerank_scores("q", []), [])
+        self.assertEqual(asyncio.run(rr.arerank_scores("q", [])), [])
+
+
+class _FakeResponse:
+    """足够的 httpx.Response 替身：`_apost` 只读 status_code / text / json()。"""
+
+    def __init__(self, status_code: int = 200, body: bytes = b"", payload=None) -> None:
+        self.status_code = status_code
+        self.content = body
+        self.text = body.decode("utf-8", "replace")
+        self._payload = payload
+
+    def json(self):
+        if self._payload is None:
+            raise json.JSONDecodeError("not json", self.text, 0)
+        return self._payload
+
+
+class _FakeAsyncClient:
+    """只实现 `post()` 与 async 上下文协议：重试循环在 `aembed_texts`，分类在 `_apost`。"""
+
+    def __init__(self, side_effect) -> None:
+        self._side_effect = side_effect
+        self.calls = 0
+
+    async def __aenter__(self) -> _FakeAsyncClient:
+        return self
+
+    async def __aexit__(self, *exc) -> None:
+        return None
+
+    async def post(self, url: str, json: dict | None = None) -> _FakeResponse:
+        self.calls += 1
+        item = self._side_effect
+        if isinstance(item, list):
+            item = item[min(self.calls - 1, len(item) - 1)]
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+
+def _ok_body() -> _FakeResponse:
+    return _FakeResponse(payload=[[0.1] * emb.C.EMBEDDING_DIM])
 
 
 class EmbeddingRetryTests(unittest.TestCase):
     """4xx 不重试、429/5xx/网络错误重试；一切失败都翻译成 EmbeddingError。"""
 
     def setUp(self):
-        p = patch.object(emb.time, "sleep", return_value=None)
+        p = patch.object(emb.asyncio, "sleep", new=unittest.mock.AsyncMock())
         p.start()
         self.addCleanup(p.stop)
 
-    def _call(self, side_effect, texts=None):
-        with patch.object(emb.urllib.request, "urlopen", side_effect=side_effect) as m:
+    def _call(self, side_effect, texts=None, *, probe: bool = False):
+        fake = _FakeAsyncClient(side_effect)
+        with patch.object(emb.httpx, "AsyncClient", return_value=fake):
             try:
-                emb.embed_texts(texts or ["a"], retries=2)
+                if probe:
+                    asyncio.run(emb.aserved_norm_probe())
+                else:
+                    asyncio.run(emb.aembed_texts(texts or ["a"], retries=2))
             finally:
-                self.calls = m.call_count
+                self.calls = fake.calls
 
     def test_400_not_retried(self):
         with self.assertRaises(emb.EmbeddingError):
-            self._call(_http_error(400))
+            self._call(_FakeResponse(status_code=400, body=b"bad request"))
         self.assertEqual(self.calls, 1, "4xx 属配置/请求错误，重试只是白等")
 
     def test_404_not_retried(self):
         with self.assertRaises(emb.EmbeddingError):
-            self._call(_http_error(404))
+            self._call(_FakeResponse(status_code=404, body=b"missing"))
         self.assertEqual(self.calls, 1)
 
     def test_429_retried(self):
         with self.assertRaises(emb.EmbeddingError):
-            self._call(_http_error(429))
+            self._call(_FakeResponse(status_code=429, body=b"rate limit"))
         self.assertEqual(self.calls, 3)
 
     def test_500_retried(self):
         with self.assertRaises(emb.EmbeddingError):
-            self._call(_http_error(503))
+            self._call(_FakeResponse(status_code=503, body=b"unavailable"))
         self.assertEqual(self.calls, 3)
 
     def test_network_error_retried(self):
         with self.assertRaises(emb.EmbeddingError):
-            self._call(urllib.error.URLError("refused"))
+            self._call(httpx.ConnectError("refused"))
         self.assertEqual(self.calls, 3)
 
     def test_read_timeout_translated_not_bare(self):
-        # 旧实现读阶段抛裸 TimeoutError，绕过错误契约且不重试
         with self.assertRaises(emb.EmbeddingError):
-            self._call(TimeoutError("read timed out"))
+            self._call(httpx.ReadTimeout("read timed out"))
         self.assertEqual(self.calls, 3)
 
     def test_non_json_body_translated(self):
         with self.assertRaises(emb.EmbeddingError):
-            self._call(lambda *a, **k: _resp(b"<html>not json</html>"))
+            self._call(_FakeResponse(body=b"<html>not json</html>"))
         self.assertEqual(self.calls, 1)
 
     def test_ragged_rows_translated(self):
         with self.assertRaises(emb.EmbeddingError):
-            self._call(lambda *a, **k: _resp(json.dumps([[0.1, 0.2], [0.3]]).encode()))
+            self._call(_FakeResponse(payload=[[0.1, 0.2], [0.3]]))
         self.assertEqual(self.calls, 1)
 
     def test_non_list_row_translated(self):
         with self.assertRaises(emb.EmbeddingError):
-            self._call(lambda *a, **k: _resp(json.dumps([{"vec": [0.1]}]).encode()))
+            self._call(_FakeResponse(payload=[{"vec": [0.1]}]))
         self.assertEqual(self.calls, 1)
 
     def test_transient_then_success(self):
-        ok = _resp(json.dumps([[0.1] * emb.C.EMBEDDING_DIM]).encode())
-        with patch.object(emb.urllib.request, "urlopen", side_effect=[_http_error(503), ok]) as m:
-            out = emb.embed_texts(["a"], retries=2)
-        self.assertEqual(m.call_count, 2)
+        fake = _FakeAsyncClient([_FakeResponse(status_code=503, body=b"busy"), _ok_body()])
+        with patch.object(emb.httpx, "AsyncClient", return_value=fake):
+            out = asyncio.run(emb.aembed_texts(["a"], retries=2))
+        self.assertEqual(fake.calls, 2)
         self.assertEqual(out.shape, (1, emb.C.EMBEDDING_DIM))
 
     def test_probe_translates_transient(self):
-        with patch.object(emb.urllib.request, "urlopen", side_effect=_http_error(503)):
-            with self.assertRaises(emb.EmbeddingError):
-                emb.served_norm_probe()
+        with self.assertRaises(emb.EmbeddingError):
+            self._call(_FakeResponse(status_code=503, body=b"busy"), probe=True)
 
 
 if __name__ == "__main__":

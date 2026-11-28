@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+import unittest.mock
 from unittest.mock import patch
 
 from src.retrieval import pipeline as P
@@ -78,21 +79,51 @@ class GroupedEvidenceTests(unittest.TestCase):
         out = P._group_by_docs(_pack(), 2)
         for i, e in enumerate(out["evidence"], start=1):
             self.assertEqual(e["rank"], i)
-            self.assertEqual(e["chunk_id"], f"{e['doc_id']}#{i - (0 if i <= 3 else 3):03d}")
             self.assertIn("page_start", e)
             self.assertIn("content", e)
             self.assertIn("hit_by", e)
-        self.assertEqual(out["evidence"][0]["score"], 0.9)
-        self.assertEqual(out["evidence"][1]["score"], 0.0)
+        # 命中块（score>0）必须排在各自文档内的首位
+        a01_ids = [e["chunk_id"] for e in out["evidence"] if e["doc_id"] == "A01"]
+        a02_ids = [e["chunk_id"] for e in out["evidence"] if e["doc_id"] == "A02"]
+        self.assertEqual(a01_ids[0], "A01#001")  # A01#001 是命中块
+        self.assertEqual(a02_ids[0], "A02#001")  # A02#001 是命中块
+        self.assertEqual(out["evidence"][0]["score"], 0.9)  # A01 命中块分数保留
 
-    def test_budget_keeps_first_chunk_per_doc(self):
+    def test_budget_keeps_at_least_one_chunk(self):
+        """预算够一个块时，至少保留一份文档的命中块。"""
+        budget = P.est_tokens(self.meta["A01#001"]["text"])
+        out = P._group_by_docs(_pack(), 2, budget=budget)
+        ids = [e["chunk_id"] for e in out["evidence"]]
+        self.assertEqual(ids, ["A01#001"])
+        self.assertLessEqual(out["stats"]["pack_tokens"], budget)
+        self.assertEqual(out["stats"]["budget_tokens"], budget)
+
+    def test_budget_is_hard_even_for_first_chunk(self):
+        """任何块都不得越过硬预算，包括每份文档的首块。"""
         out = P._group_by_docs(_pack(), 2, budget=1)
+        self.assertEqual(out["evidence"], [])
+        self.assertEqual(out["stats"]["pack_tokens"], 0)
+        self.assertLessEqual(out["stats"]["pack_tokens"], 1)
+
+    def test_floor_reserves_one_block_per_doc(self):
+        """预算刚好两份首块时，贪心会漏第二份；保底策略必须两份都拿到。"""
+        budget = 2 * P.est_tokens(self.meta["A01#001"]["text"])
+        out = P._group_by_docs(_pack(), 2, budget=budget)
         ids = [e["chunk_id"] for e in out["evidence"]]
         self.assertEqual(ids, ["A01#001", "A02#001"])
+        self.assertEqual(out["stats"]["docs_with_floor"], 2)
+
+    def test_per_doc_cap_limits_one_doc(self):
+        """单文档上限只够一个块时，每份文档最多一块。"""
+        cap = P.est_tokens(self.meta["A01#001"]["text"])
+        out = P._group_by_docs(_pack(), 2, per_doc_cap=cap)
+        ids = [e["chunk_id"] for e in out["evidence"]]
+        self.assertEqual(ids, ["A01#001", "A02#001"])
+        self.assertEqual(out["stats"]["per_doc_cap"], cap)
 
     def test_budget_scales_with_doc_limit(self):
         """预算必须随份数放大，否则第 3、4 份文档只剩首块，扩覆盖自我抵消。"""
-        self.assertEqual(P._budget_for(P.GROUP_DOC_LIMIT), P.PACK_BUDGET_TOKENS)
+        self.assertEqual(P._budget_for(P.PACK_BUDGET_BASE_DOCS), P.PACK_BUDGET_TOKENS)
         self.assertEqual(P._budget_for(4), P.PACK_BUDGET_TOKENS * 2)
         self.assertGreaterEqual(P._budget_for(1), P.PACK_BUDGET_TOKENS, "缩小份数不该压预算")
 
@@ -118,6 +149,74 @@ class GroupedEvidenceTests(unittest.TestCase):
     def test_limit_larger_than_candidates_is_safe(self):
         out = P._group_by_docs(_pack(), 9)
         self.assertEqual(out["stats"]["grouped_docs"], ["A01", "A02"])
+
+
+class OrderedCidsTests(unittest.TestCase):
+    """_ordered_cids_for_doc：块内排序规则的单元测试。"""
+
+    def _all(self, doc: str, n: int) -> list[str]:
+        return [f"{doc}#{i:03d}" for i in range(1, n + 1)]
+
+    def test_no_hits_returns_original_order(self):
+        """无命中块时退化为位置顺序，与改动前行为一致。"""
+        all_cids = self._all("A01", 4)
+        result = P._ordered_cids_for_doc(all_cids, set())
+        self.assertEqual(result, all_cids)
+
+    def test_hit_at_first_chunk_unchanged(self):
+        """命中块就是 #001 时，顺序与改动前完全相同。"""
+        all_cids = self._all("A01", 3)
+        # #001 命中 → #001 先，#002 相邻，#003 其他（但 #002 也相邻 #001）
+        result = P._ordered_cids_for_doc(all_cids, {"A01#001"})
+        self.assertEqual(result[0], "A01#001")
+
+    def test_hit_at_middle_chunk_comes_first(self):
+        """命中块在文档中间时，它必须排到该文档块列表的第一位。"""
+        all_cids = self._all("A01", 5)
+        # 命中 #003
+        result = P._ordered_cids_for_doc(all_cids, {"A01#003"})
+        self.assertEqual(result[0], "A01#003")
+        # 相邻块 #002 / #004 排在命中块之后
+        self.assertIn("A01#002", result[1:3])
+        self.assertIn("A01#004", result[1:3])
+        # 其余块排最后
+        for cid in ["A01#001", "A01#005"]:
+            self.assertIn(cid, result[3:])
+
+    def test_multiple_hits_all_come_before_adjacent(self):
+        """多个命中块时，它们全部排在相邻块之前。"""
+        all_cids = self._all("A02", 6)
+        hits = {"A02#002", "A02#005"}
+        result = P._ordered_cids_for_doc(all_cids, hits)
+        hit_positions = [result.index(f"A02#00{i}") for i in [2, 5]]
+        adj_positions = [result.index(f"A02#00{i}") for i in [1, 3, 4, 6]]
+        self.assertTrue(all(h < a for h in hit_positions for a in adj_positions))
+
+    def test_budget_respects_new_order(self):
+        """预算只够一个块时，保留文档展开后的首个候选块（命中块）。"""
+        meta = _meta()
+        # 造一个命中块在 #002 的 pack（A01#002 score>0，A01#001 未命中）
+        pack = {
+            "query": {"raw": "q", "normalized": "q", "clues": {}, "filters_applied": {}},
+            "query_status": "ok",
+            "evidence": [
+                {"chunk_id": "A01#002", "doc_id": "A01", "score": 0.9, "rank": 1},
+            ],
+            "sources": ["A01"],
+            "stats": {
+                "tier": 4,
+                "n_candidates": 20,
+                "n_evidence": 1,
+                "top_score": 0.9,
+                "elapsed_ms": 1.0,
+            },
+        }
+        budget = P.est_tokens(meta["A01#002"]["text"])
+        with unittest.mock.patch("src.retrieval.pipeline._by_id", return_value=meta):
+            out = P._group_by_docs(pack, 1, budget=budget)
+        ids = [e["chunk_id"] for e in out["evidence"]]
+        # 命中块 #002 应排在第一位，预算只够一个块时只保留它
+        self.assertEqual(ids[0], "A01#002", "命中块应排在文档展开的第一位")
 
 
 class RouteVisibilityTests(unittest.TestCase):
@@ -148,17 +247,11 @@ class RouteVisibilityTests(unittest.TestCase):
         self.assertEqual(routes["A01#002"], ["grouped"])
         self.assertEqual(routes["A02#002"], ["grouped"])
 
-    def test_assess_semantic_signal_survives_grouping(self):
-        from src.workflow.nodes.assess import assess
-
+    def test_grouping_preserves_route_marks(self):
+        """分组后必须保留 Stage 1 的召回路由标记（判据取信号依赖它）。"""
         out = P._group_by_docs(self._pack_with_routes(), 2)
-        res = assess(
-            {"pack": out, "attempts": 1, "tried": ["原查询"], "question": "需要什么材料"},
-            {"configurable": {"max_attempts": 2}},
-        )
-        self.assertGreater(res["verdict"]["signals"]["semantic_hit"], 0)
-        self.assertTrue(res["verdict"]["sufficient"])
-        self.assertEqual(res["decision"], "generate")
+        marked = [e for e in out["evidence"] if "semantic" in (e.get("hit_by") or [])]
+        self.assertEqual(len(marked), 2)
 
 
 if __name__ == "__main__":

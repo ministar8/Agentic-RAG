@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import statistics
 import time
@@ -16,8 +17,8 @@ from evals.metrics import EVAL_K as K
 from evals.metrics import aggregate_cases
 from src.infra import settings as C
 from src.infra import vectorstore as vs
-from src.infra.embeddings import embed_texts
-from src.ingestion.chunks import load_chunks
+from src.infra.embeddings import aembed_texts
+from src.ingestion.contract import load_chunks
 from src.ingestion.indexer import check_fresh
 
 
@@ -171,20 +172,22 @@ def render_report(d: dict) -> str:
     return "\n".join(L)
 
 
-def main() -> int:
+async def main() -> int:
     """命令行入口。"""
     _, chunks = load_chunks()
-    client = vs.get_client()
-    vectors = vs.dump_vectors(client)
+    client = await vs.get_async_client()
+    vectors = await vs.adump_vectors(client)
     cases = [json.loads(x) for x in C.BENCH.read_text(encoding="utf-8").splitlines() if x.strip()]
     by_chunk = {c["chunk_id"]: i for i, c in enumerate(chunks)}
 
-    ok, reason = check_fresh()
+    ok, reason = await check_fresh()
     if not ok:
         raise SystemExit(f"{reason}，先跑 python -m src.ingestion.indexer")
 
     print(f"Qdrant 就绪，{len(cases)} 题，开始编码 query")
-    qvecs = embed_texts([C.QUERY_PREFIXES[C.QUERY_PREFIX_MODE] + c["question"] for c in cases])
+    qvecs = await aembed_texts(
+        [C.QUERY_PREFIXES[C.QUERY_PREFIX_MODE] + c["question"] for c in cases]
+    )
 
     # ---- Q2 / Q3：exact 与 numpy 的一致性 ----
     print("对齐 exact 模式与 numpy …")
@@ -209,11 +212,11 @@ def main() -> int:
         t_np.append((time.perf_counter() - t0) * 1000)
 
         t0 = time.perf_counter()
-        hits_exact = vs.search(client, qv, top_k=K, exact=True)
+        hits_exact = await vs.asearch(qv, top_k=K, exact=True)
         t_exact.append((time.perf_counter() - t0) * 1000)
 
         t0 = time.perf_counter()
-        hits_ann = vs.search(client, qv, top_k=K, exact=False)
+        hits_ann = await vs.asearch(qv, top_k=K, exact=False)
         t_ann.append((time.perf_counter() - t0) * 1000)
 
         np_ids = [chunks[i]["chunk_id"] for i in np_order]
@@ -272,7 +275,7 @@ def main() -> int:
 
     filt_orders = []
     for qv in ver_vecs:
-        hits = vs.search(client, qv, top_k=K, exact=True, query_filter=flt)
+        hits = await vs.asearch(qv, top_k=K, exact=True, query_filter=flt)
         filt_orders.append(to_order(hits, by_chunk) if hits else np.asarray([], dtype=int))
 
     status_of = {c["doc_id"]: c.get("status", "") for c in chunks}
@@ -374,4 +377,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(asyncio.run(main()))

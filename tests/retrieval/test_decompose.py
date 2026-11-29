@@ -7,7 +7,10 @@ from unittest.mock import patch
 
 import numpy as np
 
+from src.retrieval import chain as CH
+from src.retrieval import corpus as PC
 from src.retrieval import pipeline as P
+from src.retrieval.context import RetrievalContext
 from src.retrieval.decompose import merge_evidence, split_intents
 
 
@@ -40,6 +43,25 @@ class SplitIntentsTests(unittest.TestCase):
         for sep in ("；", ";", ","):
             q = f"基本户要什么材料{sep}另外一般户要什么证明"
             self.assertEqual(len(split_intents(q)), 2, sep)
+
+    def test_explicit_multi_region_comparison_splits_by_region(self):
+        q = "成都、上海、苏州的工程那个户，地方上各自最容易漏掉的材料是什么呢？"
+        parts = split_intents(q)
+        self.assertEqual(len(parts), 3)
+        for part, region in zip(parts, ("成都", "上海", "苏州")):
+            self.assertIn(region, part)
+            for other in ("成都", "上海", "苏州"):
+                if other != region:
+                    self.assertNotIn(other, part)
+
+    def test_multi_region_without_comparison_marker_still_splits(self):
+        q = "成都和上海的企业都能开基本户吗"
+        parts = split_intents(q)
+        self.assertEqual(len(parts), 2)
+        self.assertIn("成都", parts[0])
+        self.assertNotIn("上海", parts[0])
+        self.assertIn("上海", parts[1])
+        self.assertNotIn("成都", parts[1])
 
 
 def _ev(cid: str, rank: int) -> dict:
@@ -114,16 +136,32 @@ async def _arerank(query, texts):
     return [0.9] * len(texts)
 
 
-def _hits_async(hits):
-    async def inner(*args, **kwargs):
-        return hits
+class FakeEmbedder:
+    async def embed_query(self, text):
+        return await _aembed(text)
 
-    return inner
+
+class FakeVectorStore:
+    def __init__(self, hits):
+        self.hits = hits
+
+    def build_filter(self, **eq_fields):
+        return None
+
+    async def search(self, *args, **kwargs):
+        return self.hits
+
+    async def scan(self):
+        return ROWS
+
+
+class FakeReranker:
+    async def rerank(self, query, texts):
+        return await _arerank(query, texts)
 
 
 class RetrieveIntegrationTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        by_id = {r["chunk_id"]: r for r in ROWS}
         hits = [
             {
                 "chunk_id": r["chunk_id"],
@@ -133,17 +171,15 @@ class RetrieveIntegrationTests(unittest.IsolatedAsyncioTestCase):
             }
             for i, r in enumerate(ROWS)
         ]
-        for p in (
-            patch.object(P, "_corpus_cache", ROWS),
-            patch.object(P, "_by_id_cache", by_id),
-            # BM25 索引必须随语料重建，否则跨测试文件残留旧索引 → KeyError
-            patch.object(P, "_bm25_cache", None),
-            patch.object(P, "aembed_query", _aembed),
-            patch.object(P.vs, "asearch", _hits_async(hits)),
-            patch.object(P, "arerank_scores", _arerank),
-        ):
-            p.start()
-            self.addCleanup(p.stop)
+        context = RetrievalContext(
+            store=PC.CorpusStore(ROWS),
+            embedder=FakeEmbedder(),
+            vectorstore=FakeVectorStore(hits),
+            reranker=FakeReranker(),
+        )
+        patcher = patch.object(CH, "DEFAULT_CONTEXT", context)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     async def test_single_intent_has_no_sub_queries(self):
         pack = await P.aretrieve("基本存款账户开立需要什么材料")
@@ -160,6 +196,13 @@ class RetrieveIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             pack["sources"], list(dict.fromkeys(e["doc_id"] for e in pack["evidence"]))
         )
+
+    async def test_multi_region_records_sub_queries_and_budget(self):
+        pack = await P.aretrieve("成都、上海、苏州工程款专户材料分别是什么")
+        self.assertEqual(len(pack["query"]["sub_queries"]), 3)
+        self.assertLessEqual(len(pack["evidence"]), 5)
+        self.assertEqual(pack["query_status"], "ok")
+        self.assertEqual(pack["stats"]["n_evidence"], len(pack["evidence"]))
 
     async def test_multi_intent_ranks_contiguous(self):
         pack = await P.aretrieve("基本户要什么材料，另外，一般户要什么证明")

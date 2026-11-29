@@ -20,6 +20,8 @@ from __future__ import annotations
 import re
 import unicodedata
 
+from src.retrieval.contracts import NormalizedQuery, QueryClues, TimeMode
+
 # 口语填充：去掉不损失检索信息
 _FILLERS = (
     "请问",
@@ -131,6 +133,7 @@ _REGIONS = (
     "广东",
     "深圳",
     "江苏",
+    "苏州",
     "浙江",
     "四川",
     "成都",
@@ -351,6 +354,11 @@ def _replace_aliases(text: str) -> tuple[str, list[str]]:
     return text, list(dict.fromkeys(expansions))
 
 
+def explicit_regions(text: str) -> list[str]:
+    """按出现顺序返回文本中显式提到的地域词。"""
+    return sorted((region for region in _REGIONS if region in text), key=text.index)
+
+
 def has_content(text: str) -> bool:
     """归一后的文本是否还有检索价值（空查询护栏的判据）。
 
@@ -369,7 +377,7 @@ def has_content(text: str) -> bool:
     return bool(_CONTENT_RE.search(rest))
 
 
-def normalize(query: str) -> dict:
+def normalize(query: str) -> NormalizedQuery:
     """归一化查询并抽线索。纯规则、确定性、不调 LLM。"""
     raw = query
     text = unicodedata.normalize("NFKC", query)
@@ -389,19 +397,22 @@ def normalize(query: str) -> dict:
     #   version_conflict — 新旧对照题，新旧文档都要，不施加过滤（优先级最高）
     #   historical — 问历史时点的规定，需要旧版，不施加过滤
     #   current — 问现行（默认），tier 4 才施加 status=现行有效（D25 条件化）
-    date_hint = None
+    date_hint: str | None = None
     m = _DATE_RE.search(raw)
     if m:
         date_hint = m.group(0).strip()
 
+    time_mode: TimeMode
     if any(x in raw for x in _CONFLICT_MARKERS):
         time_mode = "version_conflict"
     else:
         hist = any(x in raw for x in _HISTORICAL_MARKERS)
         if "历史" in raw and not _NEG_HISTORY_RE.search(raw):
             hist = True
-        if date_hint and not any(
-            v in raw[max(0, m.start() - 6) : m.end() + 6] for v in _EVENT_VERBS
+        if (
+            date_hint
+            and m is not None
+            and not any(v in raw[max(0, m.start() - 6) : m.end() + 6] for v in _EVENT_VERBS)
         ):
             hist = True  # 日期指向规则时点；事件日期（受理/开户…）不据此判历史
         time_mode = "historical" if hist else "current"
@@ -411,15 +422,16 @@ def normalize(query: str) -> dict:
     if time_mode == "current":
         filters["status"] = "现行有效"
 
+    clues: QueryClues = {
+        "account_type": account_type,
+        "region": region,
+        "time_mode": time_mode,
+        "date_hint": date_hint,
+    }
     return {
         "raw": raw,
         "normalized": text,
         "expanded_terms": expansions,
-        "clues": {
-            "account_type": account_type,
-            "region": region,
-            "time_mode": time_mode,
-            "date_hint": date_hint,
-        },
+        "clues": clues,
         "filters": filters,
     }

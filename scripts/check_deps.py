@@ -1,4 +1,4 @@
-"""检查四条边界：分层方向、检索链零框架、infra 不反向依赖、共用能力归位。
+"""检查五条边界：分层方向、检索链零框架、infra 不反向依赖、共用能力归位、注入边界。
 
 用法：python scripts/check_deps.py
 退出码 0 = 无违规，1 = 发现违规（可直接接进 CI 或提交前检查）。
@@ -7,7 +7,8 @@
 1. 在线链（infra/retrieval/tools/agents/service/memory）不得 import `ingestion/`；
 2. `retrieval/` 零框架（R20），且不得向上 import 任何上层包或 infra 的框架模块；
 3. `infra/` 是底座，不得 import 任何上层包（会成环）；
-4. 共用客户端（embeddings / vectorstore）必须留在 `infra/`。
+4. 共用客户端（embeddings / vectorstore）必须留在 `infra/`；
+5. `retrieval/` 策略模块不得直接 import `infra/`，具体实现只在 bootstrap / pipeline 组合。
 
 历史编排 `src/workflow/` 已于 2026-11-28 删除，原来的「两套编排互斥」规则
 随代码一起下线；`agents/` 仍不得 import `service/`（编排不反向依赖接入层）。
@@ -130,6 +131,13 @@ def main() -> int:
             violations.append(
                 f"{f.relative_to(ROOT)} → {mod} (该模块依赖框架，检索链 import 它会绕过 R20)"
             )
+        if f.name not in {"bootstrap.py", "pipeline.py"}:
+            for mod in imported_modules(tree):
+                if mod == "src.infra" or mod.startswith("src.infra."):
+                    violations.append(
+                        f"{f.relative_to(ROOT)} → {mod} "
+                        "(检索策略必须依赖端口，不得直接 import infra)"
+                    )
 
     # infra 是底座：向上 import 会成环
     for f in sorted((SRC / "infra").rglob("*.py")):
@@ -156,7 +164,7 @@ def main() -> int:
             print(f"  VIOLATION  {v}")
         return 1
     print("依赖方向 OK：在线链不依赖离线链，infra 不依赖上层")
-    print(f"检索链 OK：{len(retrieval_files)} 个文件零框架 import")
+    print(f"检索链 OK：{len(retrieval_files)} 个文件零框架 import，策略模块无直接 infra import")
     return 0
 
 

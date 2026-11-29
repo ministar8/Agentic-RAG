@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import unittest
-import unittest.mock
-from unittest.mock import patch
 
 from src.retrieval import pipeline as P
+from src.retrieval.corpus import CorpusStore
 
 
 def _meta() -> dict:
@@ -26,6 +25,13 @@ def _meta() -> dict:
                 "text": f"{doc} 第 {i} 块正文" + "材料" * 20,
             }
     return out
+
+
+STORE = CorpusStore(list(_meta().values()))
+
+
+def _group(pack: dict, limit: int, **kwargs) -> dict:
+    return P._group_by_docs(pack, limit, store=STORE, **kwargs)
 
 
 def _pack() -> dict:
@@ -55,19 +61,16 @@ def _pack() -> dict:
 class GroupedEvidenceTests(unittest.TestCase):
     def setUp(self) -> None:
         self.meta = _meta()
-        self.patcher = patch("src.retrieval.pipeline._by_id", return_value=self.meta)
-        self.patcher.start()
-        self.addCleanup(self.patcher.stop)
 
     def test_disabled_returns_original_object(self):
         pack = _pack()
-        out = P._group_by_docs(pack, 0)
+        out = _group(pack, 0)
         self.assertIs(out, pack)
         self.assertEqual(len(out["evidence"]), 2)
         self.assertNotIn("group_docs", out["query"])
 
     def test_expands_all_chunks_of_top_docs(self):
-        out = P._group_by_docs(_pack(), 2)
+        out = _group(_pack(), 2)
         ids = [e["chunk_id"] for e in out["evidence"]]
         self.assertEqual(ids, ["A01#001", "A01#002", "A01#003", "A02#001", "A02#002"])
         self.assertEqual(out["sources"], ["A01", "A02"])
@@ -76,7 +79,7 @@ class GroupedEvidenceTests(unittest.TestCase):
         self.assertEqual(out["stats"]["n_evidence"], 5)
 
     def test_evidence_fields_and_ranks(self):
-        out = P._group_by_docs(_pack(), 2)
+        out = _group(_pack(), 2)
         for i, e in enumerate(out["evidence"], start=1):
             self.assertEqual(e["rank"], i)
             self.assertIn("page_start", e)
@@ -92,7 +95,7 @@ class GroupedEvidenceTests(unittest.TestCase):
     def test_budget_keeps_at_least_one_chunk(self):
         """预算够一个块时，至少保留一份文档的命中块。"""
         budget = P.est_tokens(self.meta["A01#001"]["text"])
-        out = P._group_by_docs(_pack(), 2, budget=budget)
+        out = _group(_pack(), 2, budget=budget)
         ids = [e["chunk_id"] for e in out["evidence"]]
         self.assertEqual(ids, ["A01#001"])
         self.assertLessEqual(out["stats"]["pack_tokens"], budget)
@@ -100,7 +103,7 @@ class GroupedEvidenceTests(unittest.TestCase):
 
     def test_budget_is_hard_even_for_first_chunk(self):
         """任何块都不得越过硬预算，包括每份文档的首块。"""
-        out = P._group_by_docs(_pack(), 2, budget=1)
+        out = _group(_pack(), 2, budget=1)
         self.assertEqual(out["evidence"], [])
         self.assertEqual(out["stats"]["pack_tokens"], 0)
         self.assertLessEqual(out["stats"]["pack_tokens"], 1)
@@ -108,7 +111,7 @@ class GroupedEvidenceTests(unittest.TestCase):
     def test_floor_reserves_one_block_per_doc(self):
         """预算刚好两份首块时，贪心会漏第二份；保底策略必须两份都拿到。"""
         budget = 2 * P.est_tokens(self.meta["A01#001"]["text"])
-        out = P._group_by_docs(_pack(), 2, budget=budget)
+        out = _group(_pack(), 2, budget=budget)
         ids = [e["chunk_id"] for e in out["evidence"]]
         self.assertEqual(ids, ["A01#001", "A02#001"])
         self.assertEqual(out["stats"]["docs_with_floor"], 2)
@@ -116,7 +119,7 @@ class GroupedEvidenceTests(unittest.TestCase):
     def test_per_doc_cap_limits_one_doc(self):
         """单文档上限只够一个块时，每份文档最多一块。"""
         cap = P.est_tokens(self.meta["A01#001"]["text"])
-        out = P._group_by_docs(_pack(), 2, per_doc_cap=cap)
+        out = _group(_pack(), 2, per_doc_cap=cap)
         ids = [e["chunk_id"] for e in out["evidence"]]
         self.assertEqual(ids, ["A01#001", "A02#001"])
         self.assertEqual(out["stats"]["per_doc_cap"], cap)
@@ -134,8 +137,8 @@ class GroupedEvidenceTests(unittest.TestCase):
             {"chunk_id": "A03#001", "doc_id": "A03", "score": 0.7, "rank": 3},
             {"chunk_id": "A04#001", "doc_id": "A04", "score": 0.6, "rank": 4},
         ]
-        two = P._group_by_docs(pack, 2)
-        four = P._group_by_docs(pack, 4)
+        two = _group(pack, 2)
+        four = _group(pack, 4)
         self.assertGreater(len(four["evidence"]), len(two["evidence"]))
         self.assertEqual(four["stats"]["grouped_docs"], ["A01", "A02", "A03", "A04"])
 
@@ -143,11 +146,53 @@ class GroupedEvidenceTests(unittest.TestCase):
         pack = _pack()
         pack["query_status"] = "empty_query"
         pack["evidence"] = []
-        out = P._group_by_docs(pack, 2)
+        out = _group(pack, 2)
         self.assertIs(out, pack)
 
+    def test_supplement_notification_inserts_referenced_primary_doc(self):
+        meta = self.meta
+        meta["A22#001"] = {
+            "chunk_id": "A22#001",
+            "doc_id": "A22",
+            "doc_title": "成都工程款专用账户补充通知",
+            "version": "V1.0",
+            "status": "现行有效",
+            "section": "一、适用范围",
+            "page_start": 1,
+            "text": "本通知只补充A02，不替代A02。回答时必须合并A02基础要求。",
+        }
+        store = CorpusStore(list(meta.values()))
+        pack = _pack()
+        pack["evidence"] = [
+            {"chunk_id": "A22#001", "doc_id": "A22", "score": 0.9, "rank": 1},
+            {"chunk_id": "A03#001", "doc_id": "A03", "score": 0.8, "rank": 2},
+            {"chunk_id": "A04#001", "doc_id": "A04", "score": 0.7, "rank": 3},
+        ]
+        out = P._group_by_docs(pack, 3, store=store)
+        ids = [e["chunk_id"] for e in out["evidence"]]
+        self.assertEqual(out["stats"]["grouped_docs"], ["A22", "A02", "A03", "A04"])
+        self.assertEqual(out["query"]["group_docs"], 3)
+        self.assertIn("A02#002", ids)
+        self.assertIn("A02", out["sources"])
+        self.assertTrue(
+            all(e["hit_by"] == ["grouped"] for e in out["evidence"] if e["doc_id"] == "A02")
+        )
+
+    def test_ordinary_doc_reference_does_not_expand_primary(self):
+        meta = self.meta
+        meta["A03#001"]["text"] = "办理时应同时核对A02规程。"
+        store = CorpusStore(list(meta.values()))
+        pack = _pack()
+        pack["evidence"] = [
+            {"chunk_id": "A03#001", "doc_id": "A03", "score": 0.9, "rank": 1},
+            {"chunk_id": "A04#001", "doc_id": "A04", "score": 0.8, "rank": 2},
+        ]
+        out = P._group_by_docs(pack, 2, store=store)
+        self.assertEqual(out["stats"]["grouped_docs"], ["A03", "A04"])
+        self.assertNotIn("A02", out["sources"])
+
     def test_limit_larger_than_candidates_is_safe(self):
-        out = P._group_by_docs(_pack(), 9)
+        out = _group(_pack(), 9)
         self.assertEqual(out["stats"]["grouped_docs"], ["A01", "A02"])
 
 
@@ -212,8 +257,7 @@ class OrderedCidsTests(unittest.TestCase):
             },
         }
         budget = P.est_tokens(meta["A01#002"]["text"])
-        with unittest.mock.patch("src.retrieval.pipeline._by_id", return_value=meta):
-            out = P._group_by_docs(pack, 1, budget=budget)
+        out = _group(pack, 1, budget=budget)
         ids = [e["chunk_id"] for e in out["evidence"]]
         # 命中块 #002 应排在第一位，预算只够一个块时只保留它
         self.assertEqual(ids[0], "A01#002", "命中块应排在文档展开的第一位")
@@ -227,12 +271,6 @@ class RouteVisibilityTests(unittest.TestCase):
     并触发改写（触发率从 0% 翻成 100%）。这两个测试在旧实现下都会失败。
     """
 
-    def setUp(self) -> None:
-        self.meta = _meta()
-        self.patcher = patch("src.retrieval.pipeline._by_id", return_value=self.meta)
-        self.patcher.start()
-        self.addCleanup(self.patcher.stop)
-
     def _pack_with_routes(self) -> dict:
         pack = _pack()
         pack["evidence"][0]["hit_by"] = ["semantic", "keyword"]
@@ -240,7 +278,7 @@ class RouteVisibilityTests(unittest.TestCase):
         return pack
 
     def test_stage1_hits_keep_route_expanded_marked(self):
-        out = P._group_by_docs(self._pack_with_routes(), 2)
+        out = _group(self._pack_with_routes(), 2)
         routes = {e["chunk_id"]: e["hit_by"] for e in out["evidence"]}
         self.assertEqual(routes["A01#001"], ["semantic", "keyword"])
         self.assertEqual(routes["A02#001"], ["semantic"])
@@ -249,7 +287,7 @@ class RouteVisibilityTests(unittest.TestCase):
 
     def test_grouping_preserves_route_marks(self):
         """分组后必须保留 Stage 1 的召回路由标记（判据取信号依赖它）。"""
-        out = P._group_by_docs(self._pack_with_routes(), 2)
+        out = _group(self._pack_with_routes(), 2)
         marked = [e for e in out["evidence"] if "semantic" in (e.get("hit_by") or [])]
         self.assertEqual(len(marked), 2)
 

@@ -14,6 +14,8 @@ import math
 import re
 from collections import Counter
 
+from src.retrieval.contracts import BM25Hit
+
 # ASCII 整词 / 单个 CJK 字符（成串后再合成 bigram）
 _TOKEN_RE = re.compile(r"[A-Za-z0-9_]+|[一-鿿]")
 
@@ -67,8 +69,8 @@ class BM25Index:
         self._ids = [cid for cid, _ in corpus]
         self._n = len(corpus)
         self._doc_len: list[int] = []
-        self._tf: list[Counter] = []
-        df: Counter = Counter()
+        self._tf: list[Counter[str]] = []
+        df: Counter[str] = Counter()
         for _, text in corpus:
             toks = tokenize(text)
             tf = Counter(toks)
@@ -83,7 +85,7 @@ class BM25Index:
         # BM25+（后者在每个 term 的分数上加 δ），两者不等价，勿混称。
         self._idf = {t: math.log(1.0 + (self._n - d + 0.5) / (d + 0.5)) for t, d in df.items()}
 
-    def search(self, query: str, top_k: int = 20) -> list[dict]:
+    def search(self, query: str, top_k: int = 20) -> list[BM25Hit]:
         """返回 [{chunk_id, score, rank}]，按 (-score, chunk_id) 确定性排序。"""
         q_toks = tokenize(query, drop_query_stop=True)
         scores: list[tuple[str, float]] = []

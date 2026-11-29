@@ -7,17 +7,28 @@ service 路由消费，前端侧栏渲染。短期会话语义见 `state.history
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TypedDict, cast
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
+
+from src.agents.contracts import AgentConfigurable, HistoryItem
+from src.agents.messages import last_human_text
 
 # 侧栏默认看到的会话数。它是「最近活跃」视图，不是全量导出。
 DEFAULT_SESSION_LIMIT = 50
 
 
+class SessionProjection(TypedDict):
+    """checkpoint 投影出的会话列表字段。"""
+
+    thread_id: str
+    last_question: str
+    updated_at: str
+
+
 async def list_sessions(
     cp: BaseCheckpointSaver[str], limit: int | None = DEFAULT_SESSION_LIMIT
-) -> list[dict[str, str]]:
+) -> list[SessionProjection]:
     """按 thread 去重取最新 checkpoint，投影 {thread_id, last_question, updated_at}。
 
     `alist(None)` 枚举全部步骤级 checkpoint（每轮多条），按 ts 显式比较取每 thread
@@ -27,17 +38,19 @@ async def list_sessions(
     全表。传 None 表示不限。真正的降本需要「先取 thread 列表、再按 thread 取
     尾部」的两段式查询，等会话规模上来再做。
     """
-    latest: dict[str, tuple[str, dict[str, str]]] = {}
+    if limit is not None and limit < 1:
+        raise ValueError("limit 必须大于 0，或显式传 None")
+    latest: dict[str, tuple[str, SessionProjection]] = {}
     async for tup in cp.alist(None):
-        cfg = tup.config.get("configurable") or {}
+        cfg = cast(AgentConfigurable, tup.config.get("configurable") or {})
         thread_id = cfg.get("thread_id")
         if not thread_id:
             continue
         ts = tup.checkpoint.get("ts") or ""
         cv = tup.checkpoint["channel_values"]
-        row = {
+        row: SessionProjection = {
             "thread_id": thread_id,
-            "last_question": cv.get("question") or "",
+            "last_question": last_human_text(cv.get("messages") or []),
             "updated_at": ts,
         }
         if thread_id not in latest or ts > latest[thread_id][0]:
@@ -46,9 +59,10 @@ async def list_sessions(
     return rows if limit is None else rows[:limit]
 
 
-async def session_history(cp: BaseCheckpointSaver[str], thread_id: str) -> list[dict[str, Any]]:
+async def session_history(cp: BaseCheckpointSaver[str], thread_id: str) -> list[HistoryItem]:
     """取该会话最新 state 的 history（3 轮滑窗后的快照）；无会话返回空列表。"""
-    tup = await cp.aget_tuple({"configurable": {"thread_id": thread_id}})
+    configurable: AgentConfigurable = {"thread_id": thread_id}
+    tup = await cp.aget_tuple({"configurable": dict(configurable)})
     if tup is None:
         return []
     return list(tup.checkpoint["channel_values"].get("history") or [])

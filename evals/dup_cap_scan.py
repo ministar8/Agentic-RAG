@@ -26,7 +26,8 @@ from evals.metrics import EVAL_K, score_case
 from src.infra import settings as C
 from src.ingestion.chunking import DUP_GRAM_FREQ_CAP, mark_duplicates
 from src.ingestion.contract import load_chunks
-from src.retrieval.pipeline import DOWNWEIGHT_LAM, arun_chain
+from src.retrieval.chain import arun_chain
+from src.retrieval.pack import DOWNWEIGHT_LAM
 
 # 扫描取值：None = 不限频次（语义正确的判据）
 CAPS: tuple[int | None, ...] = (40, 60, 80, 100, 150, 250, None)

@@ -25,7 +25,7 @@ from src.infra import vectorstore as vs
 from src.infra.embeddings import aembed_query
 from src.infra.llm import build_chat_model
 from src.infra.reranker import arerank_scores
-from src.retrieval.pipeline import awarmup as warm_corpus
+from src.retrieval.bootstrap import awarmup as warm_corpus
 
 PROBE = "自检探针：单位银行结算账户开立材料"
 

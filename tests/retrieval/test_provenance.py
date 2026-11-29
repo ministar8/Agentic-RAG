@@ -14,7 +14,6 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from src.agents.response import to_response
 from src.retrieval import chain as CH
 from src.retrieval import corpus as PC
-from src.retrieval import pipeline as P
 from src.retrieval.context import RetrievalContext
 
 ROWS = [
@@ -93,7 +92,7 @@ class EvidenceAnchorTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(patcher.stop)
 
     async def test_product_evidence_has_chunk_id_and_page(self):
-        pack = await P.aretrieve("基本存款账户开立需要什么材料")
+        pack = await CH.aretrieve("基本存款账户开立需要什么材料")
         self.assertEqual(pack["query_status"], "ok")
         self.assertTrue(pack["evidence"])
         for e in pack["evidence"]:
@@ -103,13 +102,13 @@ class EvidenceAnchorTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsInstance(e["page_start"], int)
 
     async def test_chunk_id_matches_by_id_table(self):
-        pack = await P.aretrieve("基本存款账户开立需要什么材料")
+        pack = await CH.aretrieve("基本存款账户开立需要什么材料")
         ids = {e["chunk_id"] for e in pack["evidence"]}
         self.assertTrue(ids <= {r["chunk_id"] for r in ROWS})
 
     async def test_measure_flag_no_longer_gates_chunk_id(self):
-        a = await P.arun_chain("基本存款账户开立材料", tier=4, measure=False)
-        b = await P.arun_chain("基本存款账户开立材料", tier=4, measure=True)
+        a = await CH.arun_chain("基本存款账户开立材料", tier=4, measure=False)
+        b = await CH.arun_chain("基本存款账户开立材料", tier=4, measure=True)
         self.assertIn("chunk_id", a["evidence"][0])
         self.assertIn("chunk_id", b["evidence"][0])
 
@@ -125,7 +124,7 @@ class ResponseQueryTests(unittest.TestCase):
                 ToolMessage(content="证据", tool_call_id="c", name="rag_search", artifact=pack)
             )
         messages.append(AIMessage(content="a"))
-        return {"messages": messages, "status": "ok"}
+        return {"messages": messages, "last_pack": pack, "status": "ok"}
 
     def test_query_projected_from_pack(self):
         pack = {
@@ -167,8 +166,10 @@ class MetaTierTests(unittest.IsolatedAsyncioTestCase):
         patcher = patch.object(CH, "DEFAULT_CONTEXT", _context())
         patcher.start()
         self.addCleanup(patcher.stop)
-        pack = await P.aretrieve("基本存款账户开立需要什么材料")
-        self.assertEqual(pack["stats"]["tier"], P.PRODUCT_TIER, "产品入口档位必须等于 PRODUCT_TIER")
+        pack = await CH.aretrieve("基本存款账户开立需要什么材料")
+        self.assertEqual(
+            pack["stats"]["tier"], CH.PRODUCT_TIER, "产品入口档位必须等于 PRODUCT_TIER"
+        )
 
 
 if __name__ == "__main__":

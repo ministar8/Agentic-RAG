@@ -43,7 +43,7 @@ from src.infra import settings as C
 from src.infra.llm import LLMError, build_chat_model
 from src.ingestion.contract import load_chunks
 from src.prompts import load as load_prompt
-from src.retrieval.pipeline import aretrieve
+from src.retrieval.chain import aretrieve
 
 # 模型自认证据不足的表述（hedging）。命中说明它意识到答不了，是候选判据信号。
 _HEDGE_RE = re.compile(

@@ -11,7 +11,7 @@
 **当前状态（2026-11-28）**：离线链、六步检索链、基础设施层、模型驱动编排层、工具封装、
 提示词体系、会话记忆、FastAPI 服务与前端、单元测试**均已实现**；两套评测题库已生成。
 **编排已收敛为 `src/agents/`**：意图路由 + `create_agent`，模型自主决定是否检索、检索几次；
-历史五节点判据编排已删除，其评测逻辑以 `evals/_legacy.py` 保留，只用于已否证路线的复现。
+历史五节点判据编排已删除，相关实验报告保留为历史证据，复现脚本不再保留。
 **默认仍为 stub**，但**真模型路径已实测打通**：端到端 40 题（经服务与 SSE）零错误、
 引用越界 1/40、平均 32.0s（TTFT 13.6s，p90 46.9s）、覆盖率 0.622，
 生成侧 100 题引用合法率 100%、引用覆盖率留出集 0.600。
@@ -42,8 +42,8 @@
 | 生成（真模型） | 请求带 `channel_id` + `model`，或 `LLM_PROVIDER=openai` + `.env.local` | ✅ 三渠道可用（aliyun / deepseek / xiaomi）；默认 provider 仍 stub |
 | 生成侧评测 | `evals/graph_eval.py`：引用合法率 / 无引用断言 / hedging / 答案长度 | ✅ 100 题实测（10 试点 + 20 开发 + 80 留出），引用合法率 100%、覆盖率 0.553/0.617/0.600 |
 | 端到端真模型 | `evals/e2e_probe.py`：FastAPI + LangGraph + SSE 全链路 | ✅ 40 题零错误、越界 1/40、32.0s / TTFT 13.6s（`graph_eval_end_to_end.md`） |
-| 自纠正 | 历史判据（heuristic / llm）+ `expand` 回边 | ⛔ **已随 workflow 删除**；评测逻辑移入 `evals/_legacy.py`，仅用于复现已否证路线 |
-| 自纠正判据研究 | 检索侧 `assess_criterion.py` + 生成侧 `graph_eval.py` | ⛔ **启发式两条路线均被否证**（改写干预亦被否证，见下） |
+| 自纠正 | 历史判据（heuristic / llm）+ `expand` 回边 | ⛔ **已随 workflow 删除**；实验报告保留，复现脚本已清理 |
+| 自纠正判据研究 | 检索侧历史实验 + 生成侧 `graph_eval.py` | ⛔ **启发式两条路线均被否证**；历史报告保留，一次性脚本已清理 |
 | 多意图分解 | `retrieval/decompose.py` + `evals/decomposition_eval.py` | ✅ **已接线**：合并题 +6.40pp、难集 +1.60pp、450 题零回归 |
 
 ---
@@ -142,7 +142,7 @@ evals/ ──→ infra + retrieval + ingestion（开发期，单向）
 
 **分档验证，每档只改一处**（R02，已实现）：语义路 → +关键词路+RRF → +混合重排 → +条件化版本过滤，产品配置再叠模板降权。450 题实测 **0.7653 → 0.7911 → 0.8003 → 0.8197 → 0.8335**，每档均为正增益（可复现值见 `data/eval/reports/retrieval_eval.md` / `.json`）。
 
-被证伪的方案也留记录、不删：重排接管排序 **−0.4pp**、相对阈值 **−3.9pp**（出处：`src/retrieval/pipeline.py` 的 `RERANK_BLEND_ALPHA` 与 `rerank_stage` 注释）；一刀切版本过滤 −3.5pp、关键词路加宽召回 −0.21pp（⚠️ 这两项目前**只记在本机 `docs/01`，已提交文件里无留痕**，待补进评测报告）。
+被证伪的方案也留记录、不删：重排接管排序 **−0.4pp**、相对阈值 **−3.9pp**（出处：`src/retrieval/fuse.py` 的 `RERANK_BLEND_ALPHA` 与 `arerank_stage` 注释）；一刀切版本过滤 −3.5pp、关键词路加宽召回 −0.21pp（⚠️ 这两项目前**只记在本机 `docs/01`，已提交文件里无留痕**，待补进评测报告）。
 
 **失败可归因**（已实现）：每个失败题落到一个互斥标签——`QUERY_LOST` / `RECALL_MISS` / `WRONG_VERSION` / `FUSE_LOST` / `RERANK_LOST` / `PACK_LOST`。档 4 的剩余瓶颈：`RERANK_LOST` **167**、`RECALL_MISS` 60、`WRONG_VERSION` 15、`QUERY_LOST` 3（2026-11-12 重跑值）。
 
@@ -270,8 +270,8 @@ token 过滤只放行 `AIMessageChunk.text`——`ToolMessage` 与带 `tool_call
 `finalize` 单独成节点：三条分支都在那里写 `answer` / `status` / history，保证终态非空；
 `sources` / `evidence` 是 `pack` 的出口投影、不进 state。
 旧的四节点 workflow（`prepare → retrieve → assess` + `expand`/`rewrite` 两条补救边）
-**已于 2026-11-28 连同测试一起删除**；判据与生成节点的评测逻辑迁到 `evals/_legacy.py`，
-只用于复现已否证路线，不在请求路径上。
+**已于 2026-11-28 连同测试一起删除**；判据与生成节点的复现脚本已清理，
+相关实验报告保留为历史证据，不在请求路径上。
 
 **服务与会话**（已实现）：8 个路由——`POST /api/chat`（SSE）、`GET /api/models`、`/api/health`，以及会话 CRUD：`POST /api/sessions`（建，可带标题/已有 UUID）、`GET /api/sessions`（列表，带 `title`/`last_question`/时间）、`GET|PATCH|DELETE /api/sessions/{thread_id}`（详情/重命名/删除）。SSE 走 FastAPI 的 `EventSourceResponse`：端点是异步生成器，逐帧 yield `ServerSentEvent`；保活由路由层负责（`anyio.fail_after(15s)` 只在生成器没吐帧时插 `: ping`，慢 await 不会被取消），不再手写心跳与搬运线程。同一 `thread_id` 用「占用集合 + 短锁」非阻塞串行化，抢不到回 `SESSION_BUSY`；客户端断连 = 取消图运行 + 立刻释放占用，没有孤儿任务。
 
@@ -304,7 +304,7 @@ bank-rag-benchmark-test-cases.xlsx         450 条案例（问题 / 类型 / 难
 ```
 
 来源 `https://github.com/sjtu-suzhou-ai-zhiwei-tech/bank-rag-benchmark`（CC BY 4.0）。
-下载后跑 `python scripts/probe_dataset.py` 核对：100 份 / 265 页 / 251,317 字 / 450 条。
+下载后跑 `python -m evals.convert_cases` 重新转换并校验题库。
 **抽取后的 chunk 清单要进仓库**，原始 PDF 不入库。评测目录的分工见 `data/eval/README.md`。
 
 ## 快速开始
@@ -334,7 +334,7 @@ python -m src.ingestion.chunking
 python -m src.ingestion.indexer
 
 # 检索链独立验证（不经图、不经模型；闸门 1）
-python -m src.retrieval.pipeline "企业开立基本存款账户需要什么材料？" --tier 4 --measure
+python -m src.retrieval.chain "企业开立基本存款账户需要什么材料？" --tier 4 --measure
 
 # 编排层（stub 假模型，闸门 2a）
 LLM_PROVIDER=stub python -m src.agents.run "企业开立基本存款账户需要什么材料？" --stream
@@ -352,16 +352,16 @@ mypy src                                      # 存量 128 项未清，不在提
 # 评测：450 题分档，约 8 分钟；会覆写 data/eval/reports/retrieval_eval.{json,md}
 python -m evals.retrieval_eval
 
-# 难查询集：生成 100 题（固定 seed）+ 诊断首轮退化与判据敏感度
+# 难查询集：生成 100 题（固定 seed）
 python -m evals.make_hard_set
-python -m evals.hard_set_diagnose
+# 历史难集诊断脚本已清理，报告见 data/eval/reports/hard_set_diagnosis.md
 
-# 自纠正①：oracle 改写上界重测（免费，约 1 分钟）→ rewrite_ceiling.md
-python -m evals.rewrite_ceiling
+# 历史 oracle 改写上界脚本已清理，报告见 data/eval/reports/rewrite_ceiling.md
+# 历史 LLM 判据试点脚本已清理，报告见 data/eval/reports/assess_llm.md
 
-# 自纠正②：LLM 判据判别力试点（**会产生 API 费用**，30 题）
-python -m evals.assess_llm_eval --channel-id X --model Y --limit 30
-python -m evals.assess_llm_eval --label-only   # 只跑免费部分，核对 9/100 缺失
+# 端到端真模型探针（会产生 API 费用）
+python -m evals.e2e_probe --cases HM003,HC006 --timeout 600 --tag <run-id>
+python -m evals.e2e_probe --reeval                    # 重算已有报告汇总，不产生费用
 ```
 
 接真模型：在 `.env.local` 写 `LLM_PROVIDER=openai` / `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL`，

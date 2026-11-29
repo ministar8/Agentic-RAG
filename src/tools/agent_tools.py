@@ -1,7 +1,7 @@
 """检索工具：Agent 可见的唯一能力面。
 
 **签名里只有 `query`**。`top_k` / `group_docs` / 分档 / 降权系数全部封在
-`retrieval.pipeline.aretrieve()` 的默认值里——它们是**实验条件**，一旦暴露给
+`retrieval.chain.aretrieve()` 的默认值里——它们是**实验条件**，一旦暴露给
 模型，模型就会用它调参，450 题的指标立刻不可比。参照项目把 `k` 作为工具参数
 让模型传，正是这一类失败（召回量随模型心情变化，且无法复现）。
 
@@ -23,7 +23,7 @@ from typing import Any
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import StructuredTool
 
-from src.retrieval.pipeline import aretrieve
+from src.retrieval.chain import aretrieve
 
 _DESCRIPTION = """在制度知识库中检索证据块，返回 EvidencePack。
 

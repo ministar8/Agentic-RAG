@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import unittest
 
-from src.retrieval import pipeline as P
-from src.retrieval.corpus import CorpusStore
+from src.retrieval import pack as P
+from src.retrieval.corpus import CorpusStore, est_tokens
 
 
 def _meta() -> dict:
@@ -94,7 +94,7 @@ class GroupedEvidenceTests(unittest.TestCase):
 
     def test_budget_keeps_at_least_one_chunk(self):
         """预算够一个块时，至少保留一份文档的命中块。"""
-        budget = P.est_tokens(self.meta["A01#001"]["text"])
+        budget = est_tokens(self.meta["A01#001"]["text"])
         out = _group(_pack(), 2, budget=budget)
         ids = [e["chunk_id"] for e in out["evidence"]]
         self.assertEqual(ids, ["A01#001"])
@@ -110,7 +110,7 @@ class GroupedEvidenceTests(unittest.TestCase):
 
     def test_floor_reserves_one_block_per_doc(self):
         """预算刚好两份首块时，贪心会漏第二份；保底策略必须两份都拿到。"""
-        budget = 2 * P.est_tokens(self.meta["A01#001"]["text"])
+        budget = 2 * est_tokens(self.meta["A01#001"]["text"])
         out = _group(_pack(), 2, budget=budget)
         ids = [e["chunk_id"] for e in out["evidence"]]
         self.assertEqual(ids, ["A01#001", "A02#001"])
@@ -118,7 +118,7 @@ class GroupedEvidenceTests(unittest.TestCase):
 
     def test_per_doc_cap_limits_one_doc(self):
         """单文档上限只够一个块时，每份文档最多一块。"""
-        cap = P.est_tokens(self.meta["A01#001"]["text"])
+        cap = est_tokens(self.meta["A01#001"]["text"])
         out = _group(_pack(), 2, per_doc_cap=cap)
         ids = [e["chunk_id"] for e in out["evidence"]]
         self.assertEqual(ids, ["A01#001", "A02#001"])
@@ -256,7 +256,7 @@ class OrderedCidsTests(unittest.TestCase):
                 "elapsed_ms": 1.0,
             },
         }
-        budget = P.est_tokens(meta["A01#002"]["text"])
+        budget = est_tokens(meta["A01#002"]["text"])
         out = _group(pack, 1, budget=budget)
         ids = [e["chunk_id"] for e in out["evidence"]]
         # 命中块 #002 应排在第一位，预算只够一个块时只保留它

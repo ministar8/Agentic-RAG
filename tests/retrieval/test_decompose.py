@@ -9,7 +9,6 @@ import numpy as np
 
 from src.retrieval import chain as CH
 from src.retrieval import corpus as PC
-from src.retrieval import pipeline as P
 from src.retrieval.context import RetrievalContext
 from src.retrieval.decompose import merge_evidence, split_intents
 
@@ -182,13 +181,13 @@ class RetrieveIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(patcher.stop)
 
     async def test_single_intent_has_no_sub_queries(self):
-        pack = await P.aretrieve("基本存款账户开立需要什么材料")
+        pack = await CH.aretrieve("基本存款账户开立需要什么材料")
         self.assertNotIn("sub_queries", pack["query"])
         self.assertEqual(pack["query_status"], "ok")
         self.assertLessEqual(len(pack["evidence"]), 5)
 
     async def test_multi_intent_records_sub_queries_and_budget(self):
-        pack = await P.aretrieve("基本户要什么材料，另外，一般户要什么证明")
+        pack = await CH.aretrieve("基本户要什么材料，另外，一般户要什么证明")
         self.assertEqual(len(pack["query"]["sub_queries"]), 2)
         self.assertLessEqual(len(pack["evidence"]), 5)
         self.assertEqual(pack["query_status"], "ok")
@@ -198,27 +197,27 @@ class RetrieveIntegrationTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_multi_region_records_sub_queries_and_budget(self):
-        pack = await P.aretrieve("成都、上海、苏州工程款专户材料分别是什么")
+        pack = await CH.aretrieve("成都、上海、苏州工程款专户材料分别是什么")
         self.assertEqual(len(pack["query"]["sub_queries"]), 3)
         self.assertLessEqual(len(pack["evidence"]), 5)
         self.assertEqual(pack["query_status"], "ok")
         self.assertEqual(pack["stats"]["n_evidence"], len(pack["evidence"]))
 
     async def test_multi_intent_ranks_contiguous(self):
-        pack = await P.aretrieve("基本户要什么材料，另外，一般户要什么证明")
+        pack = await CH.aretrieve("基本户要什么材料，另外，一般户要什么证明")
         self.assertEqual(
             [e["rank"] for e in pack["evidence"]], list(range(1, len(pack["evidence"]) + 1))
         )
 
     async def test_contract_fields_match_single_path(self):
-        single = await P.aretrieve("基本存款账户开立需要什么材料")
-        multi = await P.aretrieve("基本户要什么材料，另外，一般户要什么证明")
+        single = await CH.aretrieve("基本存款账户开立需要什么材料")
+        multi = await CH.aretrieve("基本户要什么材料，另外，一般户要什么证明")
         self.assertEqual(set(single), set(multi))
         self.assertEqual(set(single["stats"]), set(multi["stats"]))
         self.assertEqual(set(single["query"]) | {"sub_queries"}, set(multi["query"]))
 
     async def test_empty_query_still_empty(self):
-        pack = await P.aretrieve("请问一下")
+        pack = await CH.aretrieve("请问一下")
         self.assertEqual(pack["query_status"], "empty_query")
         self.assertEqual(pack["evidence"], [])
 

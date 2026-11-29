@@ -32,8 +32,10 @@ import numpy as np
 from evals.metrics import EVAL_K, score_case
 from src.infra import settings as C
 from src.ingestion.contract import load_chunks
+from src.retrieval.chain import arun_chain
 from src.retrieval.decompose import merge_evidence
-from src.retrieval.pipeline import DOWNWEIGHT_LAM, RRF_K, arun_chain
+from src.retrieval.fuse import RRF_K
+from src.retrieval.pack import DOWNWEIGHT_LAM
 
 # 题库构造常量（make_hard_set._MERGE_JOIN）。**用它当触发器是信息泄漏**，仅作对照。
 BENCH_JOINERS = ("，另外，", "；还有，", "，顺带问下，")

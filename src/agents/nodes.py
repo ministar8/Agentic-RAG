@@ -16,7 +16,7 @@ from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.runnables import RunnableConfig
 
 from src.prompts import prompt_sha
-from src.retrieval.pipeline import PRODUCT_TIER
+from src.retrieval.chain import PRODUCT_TIER
 
 from .router import route
 from .schemas import AgentState, Status

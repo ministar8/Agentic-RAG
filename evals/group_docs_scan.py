@@ -12,7 +12,8 @@ import json
 import pathlib
 from collections import defaultdict
 
-from src.retrieval import pipeline as P
+from src.retrieval import bootstrap, chain
+from src.retrieval import pack as packing
 
 BENCH = pathlib.Path("data/eval/benches/bench_450.jsonl")
 OUT_MD = pathlib.Path("data/eval/reports/group_docs_scan.md")
@@ -50,7 +51,7 @@ def doc_metrics(chunk_ids: list[str], expected: set[str]) -> dict:
 
 def budget_for(limit: int) -> int:
     """取该文档份数对应的 token 预算。"""
-    return P._budget_for(limit)
+    return packing._budget_for(limit)
 
 
 def pack_metrics(pack: dict, expected: set[str], limit: int) -> dict:
@@ -75,12 +76,12 @@ async def run_one(case: dict) -> dict:
     """跑一题的 top5 与 group 2/3/4/5 指标。"""
     q = case["question"]
     expected = set(case["expected_doc_ids"])
-    pack = await P.arun_chain(
+    pack = await chain.arun_chain(
         q,
-        tier=P.PRODUCT_TIER,
+        tier=chain.PRODUCT_TIER,
         top_k=5,
         measure=True,
-        downweight_lam=P.DOWNWEIGHT_LAM,
+        downweight_lam=packing.DOWNWEIGHT_LAM,
     )
     out = {
         "case_id": case["case_id"],
@@ -89,7 +90,11 @@ async def run_one(case: dict) -> dict:
         "top5": doc_metrics(pack["trace"]["top5"], expected),
     }
     for limit in GROUP_LIMITS:
-        out[f"g{limit}"] = pack_metrics(P._group_by_docs(pack, limit), expected, limit)
+        out[f"g{limit}"] = pack_metrics(
+            packing._group_by_docs(pack, limit, store=bootstrap.DEFAULT_CONTEXT.store),
+            expected,
+            limit,
+        )
     return out
 
 
@@ -155,7 +160,7 @@ def render(s: dict) -> str:
         "# group_docs 2/3/4/5 文档覆盖扫描",
         "",
         f"- 题数：{s['n']}",
-        f"- tier={P.PRODUCT_TIER}，top_k=5，无 top-5 配额，降权 λ={P.DOWNWEIGHT_LAM}",
+        f"- tier={chain.PRODUCT_TIER}，top_k=5，无 top-5 配额，降权 λ={packing.DOWNWEIGHT_LAM}",
         "- 只调用检索链，不调用生成模型；只评价文档覆盖、evidence 条数和 token。",
         "",
         "## 总表",

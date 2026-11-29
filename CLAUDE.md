@@ -12,8 +12,8 @@
 
 **一句话**：本科毕业设计，面向银行对公账户运营制度的问答系统。编排是**模型驱动**
 （意图路由 + `create_agent`，模型自主决定是否检索、检索几次），检索链零框架、可独立评测。
-历史编排（五节点判据驱动 workflow）**已于 2026-11-28 删除**，其评测逻辑以
-`evals/_legacy.py` 的形式保留，仅供已否证路线的复现，不参与在线链。
+历史编排（五节点判据驱动 workflow）与评测复现脚本已删除，
+相关实验报告保留为历史证据，不参与在线链。
 
 **数据现状**
 
@@ -92,7 +92,7 @@ python -m src.ingestion.indexer             # 编码 → drop 并重建 Qdrant �
 
 ```powershell
 # 闸门 1：只验检索，不经图、不经模型
-python -m src.retrieval.pipeline "企业开立基本存款账户需要什么材料？" --tier 4 --measure
+python -m src.retrieval.chain "企业开立基本存款账户需要什么材料？" --tier 4 --measure
 
 # 闸门 2：只验编排，不经服务、不经前端
 $env:LLM_PROVIDER = "stub"
@@ -104,9 +104,9 @@ python -m src.agents.run "企业开立基本存款账户需要什么材料？" -
 ```powershell
 python -m evals.retrieval_eval               # 450 题分档，约 8 分钟
 python -m evals.decomposition_eval           # 多意图分解，免费
-python -m evals.chunk_attribution            # 块级归因，免费
-python -m evals.rewrite_ceiling              # 改写上界，免费
-python -m evals.assess_llm_eval --channel-id X --model Y --limit 30   # 会产生 API 费用
+# 历史块级归因、改写上界与 LLM 判据脚本已清理，报告见 data/eval/reports/
+python -m evals.e2e_probe --cases HM003,HC006 --timeout 600 --tag <run-id>  # 完整 trace/evidence，付费
+python -m evals.e2e_probe --reeval                    # 重算已有报告汇总，不产生费用
 ```
 
 ## 3. 目录结构与核心架构

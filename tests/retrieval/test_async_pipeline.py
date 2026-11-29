@@ -16,11 +16,12 @@ from unittest.mock import AsyncMock, patch
 
 import numpy as np
 
+from src.infra import vectorstore as vs
 from src.infra.adapters import HttpEmbedder, HttpReranker, QdrantVectorStore
 from src.retrieval import bootstrap as BOOT
 from src.retrieval import chain as CH
 from src.retrieval import corpus as PC
-from src.retrieval import pipeline as P
+from src.retrieval import decompose
 from src.retrieval.context import RetrievalContext
 from src.retrieval.contracts import (
     BM25Hit,
@@ -124,7 +125,7 @@ class PackShapeTests(unittest.IsolatedAsyncioTestCase):
     async def _chain(self, query=QUERY, **kwargs) -> dict:
         with ExitStack() as stack:
             _io(stack)
-            return await P.arun_chain(query, **kwargs)
+            return await CH.arun_chain(query, **kwargs)
 
     async def test_tier1_is_semantic_only(self):
         pack = await self._chain(tier=1, measure=False)
@@ -166,22 +167,22 @@ class PackShapeTests(unittest.IsolatedAsyncioTestCase):
     async def test_product_entry_returns_evidence(self):
         with ExitStack() as stack:
             _io(stack)
-            pack = await P.aretrieve(QUERY)
+            pack = await CH.aretrieve(QUERY)
         self.assertTrue(pack["evidence"])
 
     async def test_group_docs_zero_is_flat_list(self):
         with ExitStack() as stack:
             _io(stack)
-            pack = await P.aretrieve(QUERY, group_docs=0)
+            pack = await CH.aretrieve(QUERY, group_docs=0)
         self.assertTrue(pack["evidence"])
         self.assertNotIn("groups", pack["evidence"][0])
 
     async def test_multi_intent_carries_sub_queries(self):
         # 守住前提：这个查询必须真的被切成两段，否则本测试退化成单意图
-        self.assertEqual(len(P.split_intents(MULTI_QUERY)), 2)
+        self.assertEqual(len(decompose.split_intents(MULTI_QUERY)), 2)
         with ExitStack() as stack:
             _io(stack)
-            pack = await P.aretrieve(MULTI_QUERY)
+            pack = await CH.aretrieve(MULTI_QUERY)
         self.assertIn("sub_queries", pack["query"])
 
 
@@ -191,7 +192,7 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
     async def test_corpus_cache_not_duplicated(self):
         rows = list(ROWS)
         store = PC.CorpusStore(rows)
-        with patch.object(P.vs, "ascan_points", side_effect=AssertionError("不该重复扫描")):
+        with patch.object(vs, "ascan_points", side_effect=AssertionError("不该重复扫描")):
             await store.warmup()
             metadata = store.metadata()
             index = store.bm25_index()
@@ -228,7 +229,7 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
     async def test_explicit_context_overrides_default(self):
         context = _context()
         with patch.object(CH, "DEFAULT_CONTEXT", _context([])):
-            pack = await P.arun_chain(QUERY, tier=4, context=context)
+            pack = await CH.arun_chain(QUERY, tier=4, context=context)
         self.assertTrue(pack["evidence"])
 
     async def test_failed_embed_does_not_poison_cache(self):
@@ -247,13 +248,13 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
         )
         with patch.object(CH, "DEFAULT_CONTEXT", context):
             with self.assertRaises(RuntimeError):
-                await P.arun_chain(QUERY, tier=4, cache=cache)
+                await CH.arun_chain(QUERY, tier=4, cache=cache)
         self.assertNotIn("vec", cache, "失败的编码不得写进缓存")
 
     async def test_cache_hit_skips_io(self):
         cache: dict = {}
         context = _context()
-        await P.arun_chain(QUERY, tier=4, cache=cache, context=context)
+        await CH.arun_chain(QUERY, tier=4, cache=cache, context=context)
 
         class NeverEmbedder:
             async def embed_query(self, text):
@@ -273,7 +274,7 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
             vectorstore=NeverVectorStore(),
             reranker=NeverReranker(),
         )
-        again = await P.arun_chain(QUERY, tier=4, cache=cache, context=cached)
+        again = await CH.arun_chain(QUERY, tier=4, cache=cache, context=cached)
         self.assertTrue(again["evidence"])
 
 
@@ -292,7 +293,7 @@ class RegressionTests(unittest.IsolatedAsyncioTestCase):
             reranker=base.reranker,
         )
         with patch.object(CH, "DEFAULT_CONTEXT", context):
-            pack = await P.arun_chain("请问一下", tier=4)
+            pack = await CH.arun_chain("请问一下", tier=4)
         self.assertEqual(pack["query_status"], "empty_query")
         scan.assert_not_awaited()
 
@@ -324,14 +325,14 @@ class RegressionTests(unittest.IsolatedAsyncioTestCase):
         )
         with patch.object(CH, "DEFAULT_CONTEXT", context):
             with self.assertRaises(RuntimeError):
-                await P.aretrieve(MULTI_QUERY)
+                await CH.aretrieve(MULTI_QUERY)
         self.assertEqual(cancelled, [True], "兄弟任务必须被取消")
         pending = [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
         self.assertFalse(pending, "失败后不得留下未完成的孤儿任务")
 
     async def test_concurrent_cold_start_closes_loser_client(self):
         """B3：两个协程同时冷启动，落败的客户端必须被关闭，不泄漏连接。"""
-        VS = P.vs
+        VS = vs
         closed: list[int] = []
         made: list[object] = []
 
@@ -389,11 +390,11 @@ class GuardTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_bad_tier_rejected(self):
         with self.assertRaises(ValueError):
-            await P.arun_chain("q", tier=9)
+            await CH.arun_chain("q", tier=9)
 
     async def test_bad_top_k_rejected(self):
         with self.assertRaises(ValueError):
-            await P.arun_chain("q", top_k=0)
+            await CH.arun_chain("q", top_k=0)
 
 
 if __name__ == "__main__":

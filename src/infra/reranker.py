@@ -5,7 +5,7 @@
 
 与检索层的分工：
 - 本模块（infra）：HTTP、分批、顺序保持、错误翻译；
-- `retrieval/pipeline.py` 的 `arerank_stage()`：混合 α、池大小、min-max 归一、
+- `retrieval/fuse.py` 的 `arerank_stage()`：混合 α、池大小、min-max 归一、
   确定性排序——**策略留在检索链里**，因为它属于本文研究的检索策略。
 
 **只有 httpx 异步传输**：index 排列校验抽成 `_scores_from_items` 单点实现——

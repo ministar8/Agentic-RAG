@@ -20,7 +20,8 @@ import numpy as np
 from evals.metrics import EVAL_K, score_case
 from src.infra import settings as C
 from src.ingestion.contract import load_chunks
-from src.retrieval.pipeline import DOWNWEIGHT_LAM, arun_chain
+from src.retrieval.chain import arun_chain
+from src.retrieval.pack import DOWNWEIGHT_LAM
 
 QTYPE_ORDER = ("基础事实", "相似文档", "版本更新", "多跳检索", "逻辑推理与边界")
 

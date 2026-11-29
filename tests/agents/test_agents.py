@@ -21,7 +21,7 @@ from src.agents.response import to_response
 from src.agents.router import match_social, route
 from src.agents.run import arun, astream
 from src.infra.llm import LLMError, OpenAICompatibleChat, StubChat, _payload_messages
-from src.retrieval.pipeline import PRODUCT_TIER
+from src.retrieval.chain import PRODUCT_TIER
 
 PACK = {
     "evidence": [

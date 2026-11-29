@@ -46,8 +46,8 @@
 3. **失败形态事后归因**——每次工具调用（查询、耗时、返回的 pack）都进 `trace`，
    不靠模型自述「我觉得证据够了」。
 
-代价写在明处：**没有「模型驱动 vs 判据驱动」的对照评测**（旧实现已删除，只剩
-`evals/_legacy.py` 里的复现逻辑），换代的收益与代价缺一组可比数字。
+代价写在明处：**没有「模型驱动 vs 判据驱动」的对照评测**（旧实现与复现脚本已删除，
+相关实验报告保留），换代的收益与代价缺一组可比数字。
 
 ---
 
@@ -182,8 +182,8 @@ START → route ─┬─ policy_qa ──(create_agent: 模型 ⇄ rag_search �
 ### 6.4 与旧编排的关系
 
 旧五节点（`prepare → retrieve → assess → rewrite/expand → generate`）**已删除**（2026-11-28，
-连同 `tests/workflow/`）。判据与生成节点的评测逻辑迁到 `evals/_legacy.py`，仅供
-`assess_llm_eval` / `hard_set_diagnose` / `group_docs_answer_ab` 复现已否证路线。
+连同 `tests/workflow/`）。判据与生成节点的复现脚本已清理，
+相关实验报告保留为历史证据。
 **代价**：没有「模型驱动 vs 判据驱动」的对照评测，换代收益缺一组可比数字。
 
 ---
@@ -218,7 +218,7 @@ START → route ─┬─ policy_qa ──(create_agent: 模型 ⇄ rag_search �
 
 在线只用 `answer.md`（`agents/prompt.py` 取 system 段再拼工具使用规则）+ 3 个共享片段
 （`domain` / `history` / `degraded`）。`assess.md` / `rewrite.md` **随旧编排下线**，
-只有 `evals/_legacy.py` 复现已否证路线时才加载。`prompt_sha` 进 `meta` 做溯源。
+`assess.md` / `rewrite.md` 不在在线路径，仅作历史设计资料。`prompt_sha` 进 `meta` 做溯源。
 
 **`answer.md` 的三条硬约束**（这是「证据约束生成」的落地）；工具使用规则不写在提示词文件里，
 由 `agents/prompt.py` 在 system 段后拼接（4 条硬约束）：
@@ -226,7 +226,7 @@ START → route ─┬─ policy_qa ──(create_agent: 模型 ⇄ rag_search �
 2. 每条结论后标 `[编号]`，编号必须是证据序号，无对应证据的结论不写
 3. 版本冲突时先说明适用哪一版及依据，再给结论
 
-**`assess.md` 曾把语料特性编码进判据**（现在只作论文里的历史设计说明，代码在 `evals/_legacy.py`）：
+**`assess.md` 曾把语料特性编码进判据**（现仅作论文里的历史设计说明，复现脚本已清理）：
 
 > 不要因为证据措辞与问题用词相似就判充分——本知识库模板段多，通用条款常与问句字面
 > 高度相似，却不含答案。
@@ -303,7 +303,7 @@ START → route ─┬─ policy_qa ──(create_agent: 模型 ⇄ rag_search �
 | 单元测试 350 项（3.0 秒）、`check_deps` exit 0、ruff 清零 | ✅ 实测通过 |
 | 真模型三渠道（aliyun / deepseek / xiaomi） | ✅ 打通，端到端 40 题零错误 |
 | 多意图分解 | ✅ 接线，合并题 +6.40pp、难集 +1.60pp、450 题零回归 |
-| **LLM 判据（ISSUP）** | ⛔ 已随 workflow 删除；报告结论保留（cov 通过 / any 不通过），复现走 `evals/_legacy.py` |
+| **LLM 判据（ISSUP）** | ⛔ 已随 workflow 删除；报告结论保留（cov 通过 / any 不通过），复现脚本已清理 |
 | 改写干预 / 启发式判据 / hedging 判据 | ⛔ 均已否证 |
 | 长期记忆 `memory/long_term/` | ❌ 空占位 |
 | **块级可答性指标（C3）** | ❌ 缺失：76 题金块可定位，进 top-5 仅 36 |

@@ -13,14 +13,14 @@
 
 工程已完整：离线链、六步检索链、**模型驱动编排（`agents/`）**、FastAPI+SSE、前端、会话记忆、
 **350 项测试**、18 份报告（`data/eval/reports/*.md`）。**检索侧有扎实正增益**；**自纠正的
-启发式判据与「改写查询」干预均被实测否证**，历史干预逻辑随 workflow 删除、只在
-`evals/_legacy.py` 留作复现。多意图查询分解拿到一条可复现正收益。
+启发式判据与「改写查询」干预均被实测否证**，历史干预逻辑与复现脚本已删除，
+相关实验报告保留为历史证据。多意图查询分解拿到一条可复现正收益。
 
 **编排层收敛（2026-11-28，重大）**：`src/workflow/` 与 `tests/workflow/` **已删除**，
 在线编排只剩 `src/agents/`（意图路由 + `create_agent`，模型自主决定是否检索、检索几次）。
-判据与生成节点的评测逻辑搬到 `evals/_legacy.py`；四个历史评测脚本
-（`assess_llm_eval` / `hard_set_diagnose` / `group_docs_answer_ab` / `graph_eval`）
-改从新位置取函数，import 已验证。`check_deps.py` 第 5 条「两套编排互斥」随代码下线。
+判据与生成节点的复现脚本已清理，相关实验报告保留为历史证据。
+`graph_eval.py` 仍是当前生成侧验收入口，旧判据脚本不再保留。
+`check_deps.py` 第 5 条「两套编排互斥」随代码下线。
 测试 409 → **350 项**（删 59 项 workflow 测试）。**代价**：不再有「模型驱动 vs 判据驱动」
 的对照实现，换代收益缺一组可比数字——论文里必须写明。
 
@@ -72,10 +72,10 @@ CRLF）。改后 **12/12 断言全过**、491 块、492 行记录与改前逐条
 | lint / 格式化 | `ruff check .` / `ruff format .` |
 | 测试（350 项，约 3.0s，全离线） | `python -m unittest discover -s tests -t tests` |
 | 启动自检 | `python -m src.service.health` |
-| 检索链单独验证 | `python -m src.retrieval.pipeline "<query>" --tier 4 --measure` |
+| 检索链单独验证 | `python -m src.retrieval.chain "<query>" --tier 4 --measure` |
 | 编排验证（stub） | `python -m src.agents.run "<query>" --stream` |
 | **450 题评测（约 4.5 分钟）** | `python -m evals.retrieval_eval` |
-| 难集判据研究（免费） | `python -m evals.assess_criterion` |
+| 历史难集判据研究 | 报告保留在 `data/eval/reports/`，复现脚本已清理 |
 | **分解实验（免费，约 3 分钟）** | `python -m evals.decomposition_eval` |
 | 生成侧评测（**会产生 API 费用**） | `python -m evals.graph_eval --channel-id X --model Y --limit N` |
 
@@ -201,8 +201,8 @@ RECALL_MISS 60 / WRONG_VERSION 16 / QUERY_LOST 3。
 
 ### 6.1 LLM 判据（ISSUP）：**代码已随 workflow 删除**，只剩报告结论
 
-`assess` 节点与 `src/prompts/assess.md` 的在线接线已不存在；复现逻辑在 `evals/_legacy.py`，
-`evals/assess_llm_eval.py` 仍可跑（**会产生 API 费用**，需先获批准）。
+`assess` 节点与 `src/prompts/assess.md` 的在线接线已不存在；复现脚本已清理，
+相关实验报告保留在 `data/eval/reports/`。
 **不要**再把判据接回在线链：它属于已否证路线，且模型驱动下「证据够不够」由模型在工具循环里自己决定。
 
 **试点结论（30 题，mimo-v2.6-flash）**：cov 口径精确率 0.739 / 召回率 0.773 → 按预注册

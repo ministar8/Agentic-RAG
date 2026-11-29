@@ -1,9 +1,7 @@
-"""答案侧的引用指标：越界编号与无据断言。
+"""答案侧共享指标：越界引用、无据断言与证据渲染。
 
-这三个函数从旧编排的 `generate` 节点搬来：只依赖正则，不依赖图状态。
-搬出的理由不是「换个地方放」，而是它们本来就不属于编排——「答案里有没有
-编、引用有没有越界」是可复用判定，生产侧做答案质检、生成侧评测
-（`evals/graph_eval.py`）都要用同一份实现，各写一份必然分叉。
+函数只依赖正则和 EvidenceItem，不依赖图状态；当前主要由 `evals/` 复用，
+避免评测脚本各自实现一套引用口径。它们不在线阻断生成，也不写入 AgentState。
 
 `render_evidence` 的编号是引用校验的唯一依据：编号必须与 evidence 下标一致，
 否则「合法引用」会系统性地判错。
@@ -12,6 +10,9 @@
 from __future__ import annotations
 
 import re
+
+from src.retrieval.contracts import EvidenceItem
+from src.tools.agent_tools import render_evidence_items
 
 # 引用标记：[1] [12]
 CITE_RE = re.compile(r"\[(\d{1,3})\]")
@@ -32,7 +33,7 @@ _DISCOURSE_RE = re.compile(
 )
 
 
-def render_evidence(evidence: list[dict]) -> str:
+def render_evidence(evidence: list[EvidenceItem]) -> str:
     """把证据渲染成带编号的块。
 
     Args:
@@ -41,16 +42,7 @@ def render_evidence(evidence: list[dict]) -> str:
     Returns:
         逐条形如 `[1] 文档《标题》版本（效力）· 章节` 后接正文的文本；空列表返回「（无）」。
     """
-    if not evidence:
-        return "（无）"
-    blocks = []
-    for i, e in enumerate(evidence, 1):
-        head = (
-            f"[{i}] {e.get('doc_id', '')}《{e.get('doc_title', '')}》"
-            f"{e.get('version', '')}（{e.get('status', '')}）· {e.get('section', '')}"
-        )
-        blocks.append(f"{head}\n{(e.get('content') or '').strip()}")
-    return "\n\n".join(blocks)
+    return render_evidence_items(evidence)
 
 
 def bad_citations(answer: str, n_evidence: int) -> list[int]:
@@ -76,8 +68,8 @@ def uncited_claims(answer: str, max_items: int = 5) -> list[str]:
     属于同一处已引用陈述，只是引用挂在句末。故判据是「本句内该分句**之后**
     还有没有引用」——有则跳过，无才是真正无据的 trailing 断言。
 
-    本函数**不阻断生成**，只把高风险分句记进 trace，供人工只看这些；让它影响
-    status 会把「文风问题」和「事实错误」混成一个标签，反而不可归因。
+    本函数**不阻断生成**，只把高风险分句交给评测侧记录，供人工抽检；
+    让它影响 status 会把「文风问题」和「事实错误」混成一个标签，反而不可归因。
 
     Args:
         answer: 模型答案。

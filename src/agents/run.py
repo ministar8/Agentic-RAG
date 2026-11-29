@@ -1,9 +1,8 @@
 """执行入口：一次问答 → 事件流（token / done）或最终响应。
 
 **流式过滤规则只有一条**：带 `nostream` 标签的调用（意图路由）不产 token。
-路由的输出是一段 JSON，混进答案流会让用户先看到 `{"intent":...}`。
-这与参照项目给路由模型加 `tags=["nostream"]` 的做法一致，但过滤发生在
-消息流的 metadata 上，而不是靠节点顺序猜。
+policy 最终答案使用 AnswerDraft 结构化输出，rank 校验前不推送 token；校验后以完整
+AIMessage 进入 done，避免用户先看到未校验的结构化 JSON 或错误引用。
 
 图按调用现场装配：`channel_id` / `model` 是请求级参数，装配一次约毫秒级，
 换来的是「换模型不重建会话状态」——checkpointer 由外部持有，与图实例解耦。
@@ -17,17 +16,26 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import AsyncIterator
-from typing import Any
+from typing import Any, Literal, cast
 
 from langchain_core.messages import AIMessageChunk, BaseMessage, HumanMessage
+from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
 
 from src.infra.llm import build_chat_model
+from src.retrieval.context import RetrievalContext
+from src.tools.contracts import TraceRecorder
 
+from .contracts import AgentConfigurable, ChatModelFactory
 from .graph import RECURSION_LIMIT, build_graph
-from .response import empty_response, to_response
+from .response import ChatResponse, empty_response, to_response
+from .schemas import AgentState
 
 logger = logging.getLogger(__name__)
+
+AgentToken = tuple[Literal["token"], str]
+AgentDone = tuple[Literal["done"], dict[str, Any]]
+AgentStreamEvent = AgentToken | AgentDone
 
 
 def _is_router_noise(metadata: dict[str, Any]) -> bool:
@@ -37,15 +45,27 @@ def _is_router_noise(metadata: dict[str, Any]) -> bool:
 
 
 def _config(
-    thread_id: str | None, recorder: list[dict], channel_id: str | None = None
-) -> dict[str, Any]:
-    """运行配置：会话 id（可选）+ 观测记录器 + 渠道（供 meta 溯源）+ 递归上限。"""
-    configurable: dict[str, Any] = {"trace_recorder": recorder}
+    thread_id: str | None,
+    recorder: TraceRecorder,
+    channel_id: str | None = None,
+    retrieval_context: RetrievalContext | None = None,
+) -> RunnableConfig:
+    """运行配置：会话 id（可选）+ 观测记录器 + 轮级证据/调用预算 + 渠道与递归上限。"""
+    configurable: AgentConfigurable = {
+        "trace_recorder": recorder,
+        "evidence_recorder": [],
+        "tool_call_budget": {"used": 0},
+    }
     if thread_id:
         configurable["thread_id"] = thread_id
     if channel_id:
         configurable["channel_id"] = channel_id
-    return {"configurable": configurable, "recursion_limit": RECURSION_LIMIT}
+    if retrieval_context is not None:
+        configurable["retrieval_context"] = retrieval_context
+    return {
+        "configurable": cast(dict[str, Any], configurable),
+        "recursion_limit": RECURSION_LIMIT,
+    }
 
 
 def _answer_piece(payload: tuple[BaseMessage, dict[str, Any]]) -> str:
@@ -57,8 +77,7 @@ def _answer_piece(payload: tuple[BaseMessage, dict[str, Any]]) -> str:
     chunk, metadata = payload
     if _is_router_noise(metadata or {}):
         return ""
-    # 只放行模型增量：`messages` 模式也会吐出 ToolMessage（工具返回的 JSON）
-    # 与完整 AIMessage，不过滤就会把证据包原文当答案流打到前端。
+    # 只放行模型增量：ToolMessage 的证据文本与完整 AIMessage 都不是答案 token。
     if not isinstance(chunk, AIMessageChunk):
         return ""
     if getattr(chunk, "tool_call_chunks", None):
@@ -73,33 +92,32 @@ async def astream(
     thread_id: str | None = None,
     channel_id: str | None = None,
     model: str | None = None,
-) -> AsyncIterator[tuple[str, Any]]:
-    """产出 `("token", str)` 与末尾 `("done", dict)` 的异步事件流。
+    retrieval_context: RetrievalContext | None = None,
+    model_factory: ChatModelFactory | None = None,
+) -> AsyncIterator[AgentStreamEvent]:
+    """产出 `("token", str)` 与末尾 `("done", AgentState)` 的异步事件流。
 
-    与同步版共用 `_config` / `_answer_piece` / `_is_router_noise`，只在「谁去推
-    图」这一点上不同（`graph.astream` 而非 `graph.stream`）。
-
-    **当前是刻意的中间态**：`OpenAICompatibleChat` 只实现同步 `_stream`，所以
-    `BaseChatModel._astream` 的默认实现会把同步迭代器逐块丢进线程池
-    （`run_in_executor`），token 能逐块流出，但每块一次线程切换。等
-    `OpenAICompatibleChat` 补了 `_astream`（httpx 异步流）之后，这里一行不用改
-    就变成零切换——调用方契约（产出二元组序列）已经定死。
+    路由与答案共用 `_answer_piece` 的 token 过滤规则；当前 policy 结构化答案在校验前
+    不产 token，校验后从 done 返回。模型和工具链均为原生异步路径，不依赖同步回退。
     """
     text = (question or "").strip()
     if not text:
         yield ("done", {"status": "empty_query"})
         return
 
-    chat = build_chat_model(channel_id, model)
-    recorder: list[dict] = []
+    factory = model_factory if model_factory is not None else build_chat_model
+    chat = factory(channel_id, model)
+    recorder: TraceRecorder = []
     graph = build_graph(chat, checkpointer)
-    config = _config(thread_id, recorder, channel_id)
-    final: dict[str, Any] | None = None
+    config = _config(thread_id, recorder, channel_id, retrieval_context)
+    initial: AgentState = {"messages": [HumanMessage(content=text)]}
+    stream_modes: list[Literal["messages", "values"]] = ["messages", "values"]
+    final: AgentState | None = None
 
     async for ns, mode, payload in graph.astream(
-        {"messages": [HumanMessage(content=text)]},
+        initial,
         config,
-        stream_mode=["messages", "values"],
+        stream_mode=stream_modes,
         # 内层 create_agent 是**子图**：不开 subgraphs 时它的 LLM 增量到不了外层，
         # 表现为「SSE 一帧 token 都没有、最后整段答案一次性出现」。
         subgraphs=True,
@@ -107,9 +125,9 @@ async def astream(
         if mode == "values":
             # 子图也会吐 values，但它的 state 只有 messages；只有根命名空间是终态
             if not ns and isinstance(payload, dict):
-                final = payload
+                final = cast(AgentState, payload)
             continue
-        piece = _answer_piece(payload)
+        piece = _answer_piece(cast(tuple[BaseMessage, dict[str, Any]], payload))
         if piece:
             yield ("token", piece)
 
@@ -123,18 +141,22 @@ async def arun(
     thread_id: str | None = None,
     channel_id: str | None = None,
     model: str | None = None,
-) -> dict[str, Any]:
+    retrieval_context: RetrievalContext | None = None,
+    model_factory: ChatModelFactory | None = None,
+) -> ChatResponse:
     """跑一轮并返回最终响应（CLI 与评测用，不需要 token 流）。"""
-    result: dict[str, Any] = empty_response("no_output")
+    result: ChatResponse = empty_response("generate_error")
     async for kind, payload in astream(
         question,
         checkpointer=checkpointer,
         thread_id=thread_id,
         channel_id=channel_id,
         model=model,
+        retrieval_context=retrieval_context,
+        model_factory=model_factory,
     ):
         if kind == "done":
-            result = to_response(payload)
+            result = to_response(cast(AgentState, payload))
     return result
 
 

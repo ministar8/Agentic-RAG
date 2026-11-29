@@ -4,7 +4,7 @@
 
 1. **规则先行**——寒暄是封闭小集合，正则命中即短路，省一次模型调用，
    也避免「你好」被判成 `policy_qa` 后跑一趟检索。
-2. **模型兜底**——结构化判定（要求输出 JSON），把「制度问答 / 闲聊 / 超出范围」
+2. **模型兜底**——结构化判定（Structured Output），把「制度问答 / 闲聊 / 超出范围」
    三分类交给模型；解析失败一律落到 `policy_qa`。
 
 **失败方向必须是升格而不是降级**：路由出错时把问题送进检索分支，最坏结果是
@@ -20,21 +20,32 @@ from typing import Any, Literal
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
+from pydantic import BaseModel
 
-from .schemas import RouteResult
+from .schemas import Intent
 
 logger = logging.getLogger(__name__)
 
+
+class RouteResult(BaseModel):
+    """意图判定结果；`intent` 是封闭集合，不接受自由文本。"""
+
+    intent: Intent
+    reason: str = ""
+    source: Literal["rule", "model", "fallback"] = "model"
+
+
 ROUTE_PROMPT = """
-你是对公账户运营制度问答系统的意图路由节点。判断用户本轮消息属于哪一类，只输出 JSON。
+你是对公账户运营制度问答系统的意图路由节点。判断用户本轮消息属于哪一类。
 
 intent 只能取以下三个值：
 - policy_qa：制度条款、账户类型、办理材料、流程、时限、审批权限、版本有效性等业务问题
 - chitchat：寒暄、感谢、告别，或与制度业务无关的闲聊
 - out_of_scope：明确属于其他专业领域（医疗、法律咨询、投资建议、编程等）的请求
 
-输出格式：{"intent": "policy_qa", "reason": "一句话理由"}
-不要输出 JSON 之外的任何内容。
+reason：用一句话说明判定依据。
+请调用 RouteResult 结构化工具返回结果，只填写 intent 和 reason；source 由程序设置。
+不要在主消息文本中输出 JSON、Markdown 或额外解释。
 """.strip()
 
 SocialIntent = Literal["greeting", "thanks", "goodbye"]
@@ -95,12 +106,13 @@ def _first_json_object(text: str) -> dict[str, Any] | None:
     return None
 
 
-def _parse_route(text: str) -> RouteResult | None:
-    """从模型输出里取第一个 JSON 对象；字段不合法即返回 None（交给兜底）。
+def _normalize_reason(reason: str) -> str:
+    """把路由理由压成单行并限长，避免响应被模型输出撑开。"""
+    return reason.strip().replace("\n", " ")[:120]
 
-    `reason` 会被写进响应的 `verdict`，截到 120 字并压成单行，避免模型偶尔
-    吐一大段说明把响应撑开。
-    """
+
+def _parse_route(text: str) -> RouteResult | None:
+    """从模型输出里取第一个 JSON 对象；字段不合法即返回 None（交给兜底）。"""
     data = _first_json_object(text or "")
     if data is None:
         return None
@@ -108,8 +120,39 @@ def _parse_route(text: str) -> RouteResult | None:
     if intent not in ("policy_qa", "chitchat", "out_of_scope"):
         return None
     reason = data.get("reason")
-    reason = reason.strip().replace("\n", " ")[:120] if isinstance(reason, str) else ""
+    reason = _normalize_reason(reason) if isinstance(reason, str) else ""
     return RouteResult(intent=intent, reason=reason)
+
+
+async def _model_route(
+    question: str, model: BaseChatModel, *, context: str = ""
+) -> RouteResult | None:
+    """用 LangChain Structured Output 判定；解析失败时回退到原始 JSON。"""
+    structured = _route_model(model).with_structured_output(RouteResult, include_raw=True)
+    route_input = (
+        f"最近对话：\n{context.strip()}\n\n本轮问题：{question}" if context.strip() else question
+    )
+    result = await structured.with_config({"tags": ["nostream"]}).ainvoke(
+        [SystemMessage(content=ROUTE_PROMPT), HumanMessage(content=route_input)]
+    )
+    if not isinstance(result, dict):
+        return None
+    parsed = result.get("parsed")
+    if isinstance(parsed, RouteResult):
+        logger.info("路由结构化输出成功：intent=%s", parsed.intent)
+        return parsed.model_copy(
+            update={"reason": _normalize_reason(parsed.reason), "source": "model"}
+        )
+    raw = result.get("raw")
+    text = (
+        raw.text
+        if raw is not None and hasattr(raw, "text")
+        else str(getattr(raw, "content", "") or "")
+    )
+    fallback = _parse_route(text)
+    if fallback is not None:
+        logger.warning("路由结构化输出未解析，回退原始 JSON：intent=%s", fallback.intent)
+    return fallback
 
 
 def _route_model(model: BaseChatModel) -> BaseChatModel:
@@ -127,7 +170,7 @@ def _route_model(model: BaseChatModel) -> BaseChatModel:
         return model
 
 
-async def route(question: str, model: BaseChatModel) -> RouteResult:
+async def route(question: str, model: BaseChatModel, *, context: str = "") -> RouteResult:
     """判定本轮意图。模型异常或输出不可解析时升格到 `policy_qa`。
 
     `source` 记录判定来自哪一层（rule / model / fallback）：没有它，规则层
@@ -137,19 +180,12 @@ async def route(question: str, model: BaseChatModel) -> RouteResult:
     if social is not None:
         return RouteResult(intent="chitchat", reason=f"规则命中寒暄:{social}", source="rule")
     try:
-        # tags=nostream：路由调用的 token 不能混进答案流，否则用户会先看到一段 JSON
-        message = await (
-            _route_model(model)
-            .with_config({"tags": ["nostream"]})
-            .ainvoke([SystemMessage(content=ROUTE_PROMPT), HumanMessage(content=question)])
-        )
+        parsed = await _model_route(question, model, context=context)
     except Exception as e:  # noqa: BLE001 - 路由失败不该让整轮问答失败
         logger.warning("意图路由调用失败，升格为 policy_qa：%s", e)
         return RouteResult(
             intent="policy_qa", reason=f"路由异常升格:{type(e).__name__}", source="fallback"
         )
-    text = message.text if hasattr(message, "text") else str(message.content)
-    parsed = _parse_route(text)
     if parsed is None:
         return RouteResult(intent="policy_qa", reason="路由输出不可解析，升格", source="fallback")
     logger.info("意图路由完成：intent=%s reason=%s", parsed.intent, parsed.reason)

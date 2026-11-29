@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 from src import prompts as P
+from src.agents.prompt import TOOL_GUIDE_VERSION, answer_system_prompt
 
 
 class RenderTests(unittest.TestCase):
@@ -35,6 +36,14 @@ class RenderTests(unittest.TestCase):
         self.assertIn("任务：改写查询", system)
         answer_system = P.load("answer").messages[0].prompt.template
         self.assertNotIn("任务：改写查询", answer_system)
+
+
+class ToolGuideTests(unittest.TestCase):
+    def test_multi_region_query_constraints_are_present(self):
+        guide = answer_system_prompt()
+        self.assertIn("全部显式地域", guide)
+        self.assertIn("多地比较首次查询就要覆盖所有地域", guide)
+        self.assertEqual(TOOL_GUIDE_VERSION, "2026-11-29.3")
 
 
 class IncludeTests(unittest.TestCase):

@@ -149,6 +149,7 @@ button { font-family: inherit; }
 .badge.ok { color: var(--ok); background: var(--ok-bg); }
 .badge.degraded { color: var(--warn); background: var(--warn-bg); }
 .badge.citation_invalid { color: var(--warn); background: var(--warn-bg); }
+.badge.insufficient_evidence { color: var(--warn); background: var(--warn-bg); }
 .badge.empty_query { color: var(--info); background: var(--info-bg); }
 .badge.retrieval_error { color: var(--danger); background: var(--danger-bg); }
 .badge.generate_error { color: var(--danger); background: var(--danger-bg); }

@@ -63,6 +63,7 @@ const STATUS_LABEL = {
   empty_query: "需补充问题", retrieval_error: "检索故障", generate_error: "生成失败",
   // 模型驱动编排新增的终态
   no_retrieval: "未检索", no_evidence: "无相关证据", out_of_scope: "超出范围",
+  insufficient_evidence: "证据不足",
 };
 const EXAMPLES = [
   "企业开立基本存款账户需要哪些材料？",

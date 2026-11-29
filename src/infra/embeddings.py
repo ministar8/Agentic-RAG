@@ -110,7 +110,7 @@ def l2_normalize(matrix: np.ndarray) -> np.ndarray:
     zero_rows = np.where(norms.ravel() == 0)[0]
     if zero_rows.size:
         raise EmbeddingError(f"第 {zero_rows[:5].tolist()} 行范数为 0（文本为空？）")
-    return (matrix / norms).astype(np.float32)
+    return cast(np.ndarray, (matrix / norms).astype(np.float32))
 
 
 # ───────────────────── 传输层与入口 ─────────────────────
@@ -140,8 +140,8 @@ async def _apost(client: httpx.AsyncClient, batch: list[str]) -> list[list[float
 
 async def aembed_texts(
     texts: list[str],
-    batch_size: int = C.EMBED_BATCH_SIZE,
-    retries: int = C.EMBED_RETRIES,
+    batch_size: int | None = None,
+    retries: int | None = None,
 ) -> np.ndarray:
     """把一批文本编码成 (n, dim) 的归一化向量；任一批重试耗尽即整体失败。
 
@@ -149,21 +149,26 @@ async def aembed_texts(
 
     Args:
         texts: 待编码文本；空列表直接返回 (0, EMBEDDING_DIM) 空矩阵，不发请求。
-        batch_size: 每批条数，必须为正。
-        retries: 仅对 429 / 5xx / 网络错误生效，必须非负。
+        batch_size: 每批条数，必须为正；None 取 `settings.EMBED_BATCH_SIZE`。
+        retries: 仅对 429 / 5xx / 网络错误生效，必须非负；None 取 `EMBED_RETRIES`。
+
+    默认值在**调用时**才从 settings 取：写进函数签名会在 import 时冻结，
+    改 `.env` 或测试里 patch `C.EMBED_BATCH_SIZE` 都会静默不生效。
 
     Raises:
         ValueError: `batch_size` 或 `retries` 越界（配置写错，不是运行时故障）。
         EmbeddingError: 任一批重试耗尽，或返回体不合契约。
     """
-    if batch_size <= 0:
-        raise ValueError(f"batch_size 必须为正：{batch_size}")
-    if retries < 0:
-        raise ValueError(f"retries 必须非负：{retries}")
+    size = C.EMBED_BATCH_SIZE if batch_size is None else batch_size
+    tries = C.EMBED_RETRIES if retries is None else retries
+    if size <= 0:
+        raise ValueError(f"batch_size 必须为正：{size}")
+    if tries < 0:
+        raise ValueError(f"retries 必须非负：{tries}")
     if not texts:
         return np.zeros((0, C.EMBEDDING_DIM), dtype=np.float32)
 
-    plan, total = _plan_batches(texts, batch_size)
+    plan, total = _plan_batches(texts, size)
     vectors: list[list[float]] = []
 
     # trust_env=False：在线链只连本机 TEI，不读 shell 的 HTTP_PROXY。
@@ -172,29 +177,34 @@ async def aembed_texts(
     ) as client:
         for bi, (start, batch) in enumerate(plan, start=1):
             last_err: Exception | None = None
-            for attempt in range(retries + 1):
+            for attempt in range(tries + 1):
                 try:
                     vectors.extend(await _apost(client, batch))
                     break
                 except _Transient as e:
                     last_err = e
-                    if attempt < retries:
+                    if attempt < tries:
                         await asyncio.sleep(_BACKOFF_BASE * (attempt + 1))
             else:
                 raise EmbeddingError(
-                    f"第 {bi}/{total} 批（{len(batch)} 条）重试 {retries} 次仍失败：{last_err}"
+                    f"第 {bi}/{total} 批（{len(batch)} 条）重试 {tries} 次仍失败：{last_err}"
                 )
 
-            _log_progress(bi, min(start + batch_size, len(texts)), len(texts), total, batch_size)
+            _log_progress(bi, min(start + size, len(texts)), len(texts), total, size)
 
     return l2_normalize(_check_dim(_to_matrix(vectors)))
 
 
-async def aembed_query(query: str, mode: str = C.QUERY_PREFIX_MODE) -> np.ndarray:
-    """编码单条查询，按 mode 加前缀；mode 不在 `C.QUERY_PREFIXES` 里时抛 ValueError。"""
+async def aembed_query(query: str, mode: str | None = None) -> np.ndarray:
+    """编码单条查询，按 mode 加前缀；mode 不在 `C.QUERY_PREFIXES` 里时抛 ValueError。
+
+    `mode=None` 取 `settings.QUERY_PREFIX_MODE`（同样在调用时解析，理由见
+    `aembed_texts`）。
+    """
+    mode = C.QUERY_PREFIX_MODE if mode is None else mode
     if mode not in C.QUERY_PREFIXES:
         raise ValueError(f"未知前缀方案 {mode!r}，可选 {list(C.QUERY_PREFIXES)}")
-    return (await aembed_texts([C.QUERY_PREFIXES[mode] + query]))[0]
+    return cast(np.ndarray, (await aembed_texts([C.QUERY_PREFIXES[mode] + query]))[0])
 
 
 async def aserved_norm_probe(n: int = 3) -> float:
@@ -209,5 +219,5 @@ async def aserved_norm_probe(n: int = 3) -> float:
             rows = await _apost(client, probes)
         except _Transient as e:
             raise EmbeddingError(f"范数探针失败：{e}") from e
-    vecs = np.asarray(rows, dtype=np.float32)
+    vecs = _check_dim(_to_matrix(rows))
     return float(np.linalg.norm(vecs, axis=1).mean())

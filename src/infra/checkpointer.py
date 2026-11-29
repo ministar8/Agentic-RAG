@@ -11,6 +11,9 @@ Postgres）只改这一处，`memory/` 的语义层不受影响。
 **评测与 CLI 不要挂 checkpointer。** 挂上之后 state 按 `thread_id` 累积：
 同一线程跑第二题会带上一题的 `pack` 与 `trace`（`trace` 是 `operator.add`），
 指标和 trace 长度都会失真。所以 `agents.run.arun()` 默认不挂，服务层才注入。
+
+**关闭由 `aclose_checkpointer()` 统一处理**：抽象里没有 close 方法，调用方不该
+去摸 `saver.conn` 这种实现细节。
 """
 
 from __future__ import annotations
@@ -45,8 +48,24 @@ async def build_checkpointer(kind: str | None = None) -> BaseCheckpointSaver[str
 
         C.SESSION_DB.parent.mkdir(parents=True, exist_ok=True)
         conn = await aiosqlite.connect(str(C.SESSION_DB))
-        await conn.execute("PRAGMA journal_mode=WAL")
-        saver = AsyncSqliteSaver(conn)
-        await saver.setup()
-        return saver
+        try:
+            await conn.execute("PRAGMA journal_mode=WAL")
+            saver = AsyncSqliteSaver(conn)
+            await saver.setup()
+            return saver
+        except BaseException:
+            await conn.close()
+            raise
     raise ValueError(f"未知 checkpointer={name!r}（支持 memory / sqlite）")
+
+
+async def aclose_checkpointer(saver: BaseCheckpointSaver[str]) -> None:
+    """释放 saver 持有的连接。
+
+    `BaseCheckpointSaver` 抽象里**没有**关闭方法：memory 版无资源可放，sqlite 版的
+    连接藏在实现的 `conn` 属性里。把「怎么关」收成这一个入口，调用方（服务关闭钩子、
+    测试）不必自己去摸私有属性；将来换 Postgres saver 只改这里。
+    """
+    conn = getattr(saver, "conn", None)
+    if conn is not None:
+        await conn.close()

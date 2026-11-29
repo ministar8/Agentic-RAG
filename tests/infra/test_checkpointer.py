@@ -7,15 +7,16 @@ import unittest
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import TypedDict
-from unittest.mock import patch
+from types import SimpleNamespace
+from typing import Any, TypedDict
+from unittest.mock import AsyncMock, patch
 
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.graph import END, START, StateGraph
 
 from src.infra import settings as C
-from src.infra.checkpointer import build_checkpointer
+from src.infra.checkpointer import aclose_checkpointer, build_checkpointer
 
 
 class _S(TypedDict):
@@ -60,6 +61,49 @@ class FactoryTests(_SqliteCase):
                 async with self.sqlite() as cp:
                     self.assertIsInstance(cp, AsyncSqliteSaver)
                     self.assertTrue(db.exists())
+
+    async def test_sqlite_setup_failure_closes_connection(self):
+        conn = SimpleNamespace(execute=AsyncMock(), close=AsyncMock())
+        with (
+            tempfile.TemporaryDirectory() as d,
+            patch.object(C, "SESSION_DB", Path(d) / "s.db"),
+            patch("aiosqlite.connect", new=AsyncMock(return_value=conn)),
+            patch(
+                "langgraph.checkpoint.sqlite.aio.AsyncSqliteSaver.setup",
+                new=AsyncMock(side_effect=RuntimeError("setup failed")),
+            ),
+            self.assertRaisesRegex(RuntimeError, "setup failed"),
+        ):
+            await build_checkpointer("sqlite")
+        conn.close.assert_awaited_once()
+
+
+class CloseTests(unittest.IsolatedAsyncioTestCase):
+    """关闭契约：调用方不该自己去摸 `saver.conn`。"""
+
+    async def test_aclose_closes_the_connection(self):
+        class _Conn:
+            def __init__(self) -> None:
+                self.closed = False
+
+            async def close(self) -> None:
+                self.closed = True
+
+        class _Saver:
+            def __init__(self) -> None:
+                self.conn = _Conn()
+
+        saver: Any = _Saver()
+        await aclose_checkpointer(saver)
+        self.assertTrue(saver.conn.closed)
+
+    async def test_aclose_real_sqlite_saver(self):
+        with tempfile.TemporaryDirectory() as d:
+            with patch.object(C, "SESSION_DB", Path(d) / "s.db"):
+                await aclose_checkpointer(await build_checkpointer("sqlite"))
+
+    async def test_aclose_memory_is_noop(self):
+        await aclose_checkpointer(await build_checkpointer("memory"))
 
 
 class PersistenceTests(_SqliteCase):

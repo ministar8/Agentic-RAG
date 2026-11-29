@@ -21,19 +21,39 @@ import asyncio
 import json
 import os
 import re
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from functools import cache
+from typing import Any, cast
 from urllib.parse import urlsplit
 
 import httpx
-from langchain_core.callbacks import CallbackManagerForLLMRun
+from langchain_core.callbacks import AsyncCallbackManagerForLLMRun, CallbackManagerForLLMRun
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
+from langchain_core.tools import BaseTool
 from pydantic import Field, SecretStr
 
 from src.infra import settings as C
+
+ToolInput = Mapping[str, Any] | type | Callable[..., Any] | BaseTool
+JsonDict = dict[str, Any]
+
+
+def _structured_output_requested(kwargs: Mapping[str, object], tools: Iterable[ToolInput]) -> bool:
+    """识别 LangChain 的结构化输出绑定：单一 schema 工具或原生元数据。"""
+    return kwargs.get("ls_structured_output_format") is not None or any(
+        isinstance(tool, BaseTool) and isinstance(getattr(tool, "args_schema", None), dict)
+        for tool in tools
+    )
+
+
+def _tool_name(tool: ToolInput) -> str:
+    """取 LangChain 工具或 Pydantic schema 的可见名称。"""
+    if isinstance(tool, type):
+        return tool.__name__
+    return str(getattr(tool, "name", "rag_search"))
 
 
 class LLMError(RuntimeError):
@@ -87,13 +107,13 @@ class _SSEStep:
     tool_call: bool = False
 
 
-def _payload_messages(messages: list[BaseMessage]) -> list[dict]:
+def _payload_messages(messages: list[BaseMessage]) -> list[JsonDict]:
     """LangChain 消息 → OpenAI chat 格式，含 `tool` 角色与 `assistant.tool_calls`。
 
     `tool` 消息的 `tool_call_id` 是协议硬要求：缺了它 OpenAI 兼容端点会拒绝整条
     请求，且报错信息通常不可读。所以在本地就失败，不带病发请求。
     """
-    out: list[dict] = []
+    out: list[JsonDict] = []
     for m in messages:
         if m.type == "tool":
             call_id = getattr(m, "tool_call_id", "") or ""
@@ -104,7 +124,7 @@ def _payload_messages(messages: list[BaseMessage]) -> list[dict]:
         role = _ROLE.get(m.type)
         if role is None:
             raise LLMError(f"不支持的消息类型 {m.type!r}（支持 system/human/ai/tool）")
-        item: dict = {"role": role, "content": _text_of(m.content)}
+        item: JsonDict = {"role": role, "content": _text_of(m.content)}
         if m.type == "ai":
             calls = list(getattr(m, "tool_calls", None) or [])
             if calls:
@@ -165,10 +185,11 @@ class OpenAICompatibleChat(BaseChatModel):
     timeout: int = 60
     retries: int = 2
     backoff: float = 1.0
-    extra_body: dict = Field(default_factory=dict)
+    extra_body: JsonDict = Field(default_factory=dict)
     # 绑定的工具 schema（OpenAI `tools` 字段）。由 `bind_tools()` 固化进实例，
     # 不放进请求级 body：同一模型实例的工具集在一轮对话内必须稳定。
-    tools_schema: list[dict] | None = None
+    tools_schema: list[JsonDict] | None = None
+    tool_choice: str | None = None
 
     @property
     def _llm_type(self) -> str:
@@ -176,16 +197,16 @@ class OpenAICompatibleChat(BaseChatModel):
 
     def bind_tools(
         self,
-        tools: Iterable[object],
+        tools: Iterable[ToolInput],
         *,
-        tool_choice: object | None = None,
+        tool_choice: str | None = None,
         **kwargs: object,
     ) -> OpenAICompatibleChat:
         """把工具 schema 固化进模型实例，供 `create_agent` 驱动工具循环。
 
-        **刻意不支持 `tool_choice`**：要不要调工具、调几次，必须由模型自己决定——
-        这正是切换编排范式的目的。强制单选等于把决策又收回编排层，且会破坏
-        「调用次数可观测」这一前提。
+        **普通工具调用不支持 `tool_choice`**：要不要调工具、调几次，必须由模型自己决定。
+        LangChain Structured Output 的 schema 工具允许 `tool_choice="any"`，用于路由与
+        policy 最终答案；普通 policy 检索工具仍保持自主决策。
 
         返回同类型实例（`model_copy`）而不是 `bind()` 产生的 RunnableBinding：
         后者在嵌套 graph 里会让 `_generate` 拿不到工具 schema，表现为「模型永远
@@ -193,20 +214,32 @@ class OpenAICompatibleChat(BaseChatModel):
         """
         from langchain_core.utils.function_calling import convert_to_openai_tool
 
-        if tool_choice is not None:
+        tool_list = list(tools)
+        structured = _structured_output_requested(kwargs, tool_list)
+        if tool_choice is not None and not (structured and tool_choice == "any"):
             raise LLMError("不支持 tool_choice：工具选择必须由模型自主决定")
-        schema = [convert_to_openai_tool(t) for t in tools] if tools else None
-        return self.model_copy(update={"tools_schema": schema})
+        schema = [convert_to_openai_tool(t) for t in tool_list] if tool_list else None
+        return self.model_copy(update={"tools_schema": schema, "tool_choice": tool_choice})
 
-    def _body(self, messages: list[BaseMessage], stop: list[str] | None, *, stream: bool) -> dict:
-        body: dict = {
+    def _body(
+        self, messages: list[BaseMessage], stop: list[str] | None, *, stream: bool
+    ) -> JsonDict:
+        body: JsonDict = {
             **self.extra_body,
             "model": self.model,
             "messages": _payload_messages(messages),
-            "temperature": self.temperature,
         }
+        if "temperature" in self.extra_body:
+            # 显式声明了 temperature：唯一合法值是 null，语义是「不要发这个键」。
+            # 部分推理模型对 temperature=0 直接返回 400，而本项目的基线温度恒为 0，
+            # 没有这条出口就只能改代码才能接上它们。
+            body.pop("temperature", None)
+        else:
+            body["temperature"] = self.temperature
         if self.tools_schema:
             body["tools"] = self.tools_schema
+            if self.tool_choice:
+                body["tool_choice"] = self.tool_choice
         if stop:
             body["stop"] = list(stop)
         if stream:
@@ -230,14 +263,14 @@ class OpenAICompatibleChat(BaseChatModel):
             return
         raise LLMError(f"模型未完整生成答案：finish_reason={reason}")
 
-    def _parse_tool_calls(self, raw_calls: object) -> list[dict]:
+    def _parse_tool_calls(self, raw_calls: object) -> list[JsonDict]:
         """OpenAI `message.tool_calls` → LangChain 形状；参数非法就当场失败。
 
         容忍「参数不是 JSON」是最糟的选择：工具会收到一个空 dict 然后静默检索
         空字符串，最终表现为「模型不调工具」。宁可抛错。
         """
-        calls: list[dict] = []
-        for item in raw_calls or []:
+        calls: list[JsonDict] = []
+        for item in cast(Iterable[object], raw_calls or []):
             if not isinstance(item, dict):
                 raise LLMError("tool_calls 结构异常：期望对象")
             fn = item.get("function") or {}
@@ -263,7 +296,7 @@ class OpenAICompatibleChat(BaseChatModel):
             )
         return calls
 
-    def _parse_completion(self, raw: bytes) -> tuple[str, list[dict]]:
+    def _parse_completion(self, raw: bytes) -> tuple[str, list[JsonDict]]:
         """解析非流式响应体：返回 (文本, tool_calls)。
 
         非流式（`_agenerate`）与流式收尾（`_parse_sse_line`）之外只有这一处解码，
@@ -289,7 +322,7 @@ class OpenAICompatibleChat(BaseChatModel):
             raise LLMError("模型返回空内容（reasoning_content 不作为答案）")
         return text.strip(), calls
 
-    async def _aopen(self, body: dict) -> _AsyncConn:
+    async def _aopen(self, body: JsonDict) -> _AsyncConn:
         """建立连接，只在**连接阶段**重试。
 
         流式一旦开始吐字就不再重试——重试会把已经输出过的内容再发一遍。
@@ -298,6 +331,10 @@ class OpenAICompatibleChat(BaseChatModel):
         的事件循环上，跨 loop 复用会直接 RuntimeError（服务层换 loop、测试里的
         `asyncio.run` 都属于这种情形）。一次模型调用只握手一次，按调用创建换来的是
         「不挑 loop」，这笔账在高并发下并不亏——每个请求只多一次 TLS 握手。
+
+        **注意 `trust_env=False` 关闭了代理**：`HTTP_PROXY` / `NO_PROXY` 都不会被读取。
+        本机 TEI 走同样设置是对的，但模型端点是公网地址——需要经代理出网的部署
+        必须改这里（或显式传入 httpx 的 `proxy=`），无法靠环境变量解决。
         """
         url = f"{self.base_url.rstrip('/')}/chat/completions"
         headers = {
@@ -353,7 +390,7 @@ class OpenAICompatibleChat(BaseChatModel):
         self,
         messages: list[BaseMessage],
         stop: list[str] | None = None,
-        run_manager: CallbackManagerForLLMRun | None = None,
+        run_manager: AsyncCallbackManagerForLLMRun | None = None,
         **kwargs: object,
     ) -> ChatResult:
         """异步非流式调用。
@@ -397,10 +434,17 @@ class OpenAICompatibleChat(BaseChatModel):
             if choices == []:
                 return _SSEStep(chunks=[])
             choice = choices[0]
-            self._check_finish(choice.get("finish_reason"), allow_tool_calls=True)
-            done = choice.get("finish_reason") == "stop"
+            reason = choice.get("finish_reason")
+            self._check_finish(reason, allow_tool_calls=True)
+            # `tool_calls` 与 `stop` 都是完整终止：前者把本轮交给工具，不是截断。
+            # 这里若只认 `stop`，不发 `[DONE]` 的端点会在工具循环里被误判成流中断
+            # （`_astream` 末尾会因 `finished=False` 抛错），而两种终止的语义在
+            # `_check_finish` 里早就合并了——判据必须与它一致。
+            done = reason in ("stop", "tool_calls")
             delta = choice.get("delta") or {}
             fragments = delta.get("tool_calls") or []
+            if not isinstance(fragments, list):
+                raise LLMError("流式 tool_calls 不是数组")
             text = delta.get("content")
         except (ValueError, KeyError, IndexError, TypeError, AttributeError) as e:
             raise LLMError("流式响应结构异常") from e
@@ -411,6 +455,20 @@ class OpenAICompatibleChat(BaseChatModel):
             if not isinstance(frag, dict):
                 raise LLMError("流式 tool_calls 结构异常")
             fn = frag.get("function") or {}
+            if not isinstance(fn, dict):
+                raise LLMError("流式 tool_calls.function 结构异常")
+            name = fn.get("name")
+            if name is not None and (not isinstance(name, str) or not name):
+                raise LLMError("流式 tool_calls 函数名无效")
+            arguments = fn.get("arguments")
+            if arguments is not None and not isinstance(arguments, str):
+                raise LLMError("流式 tool_calls 参数片段不是文本")
+            index = frag.get("index", 0)
+            if isinstance(index, bool) or not isinstance(index, int) or index < 0:
+                raise LLMError("流式 tool_calls index 非负整数")
+            call_id = frag.get("id")
+            if call_id is not None and not isinstance(call_id, str):
+                raise LLMError("流式 tool_calls id 不是文本")
             step.tool_call = True
             step.chunks.append(
                 ChatGenerationChunk(
@@ -418,10 +476,10 @@ class OpenAICompatibleChat(BaseChatModel):
                         content="",
                         tool_call_chunks=[
                             {
-                                "name": fn.get("name"),
-                                "args": fn.get("arguments") or "",
-                                "id": frag.get("id"),
-                                "index": frag.get("index", 0),
+                                "name": name,
+                                "args": arguments or "",
+                                "id": call_id,
+                                "index": index,
                             }
                         ],
                     )
@@ -439,7 +497,7 @@ class OpenAICompatibleChat(BaseChatModel):
         self,
         messages: list[BaseMessage],
         stop: list[str] | None = None,
-        run_manager: CallbackManagerForLLMRun | None = None,
+        run_manager: AsyncCallbackManagerForLLMRun | None = None,
         **kwargs: object,
     ) -> AsyncIterator[ChatGenerationChunk]:
         """SSE 流式输出（OpenAI 兼容 `stream: true`）。
@@ -462,7 +520,7 @@ class OpenAICompatibleChat(BaseChatModel):
                 has_tool_call = has_tool_call or step.tool_call
                 for chunk in step.chunks:
                     if run_manager:
-                        run_manager.on_llm_new_token(_chunk_text(chunk), chunk=chunk)
+                        await run_manager.on_llm_new_token(_chunk_text(chunk), chunk=chunk)
                     yield chunk
                 if step.stop_stream:
                     break
@@ -491,7 +549,8 @@ class StubChat(BaseChatModel):
     """
 
     model: str = "stub"
-    tools_schema: list[dict] | None = None
+    tools_schema: list[JsonDict] | None = None
+    tool_choice: str | None = None
 
     @property
     def _llm_type(self) -> str:
@@ -499,24 +558,20 @@ class StubChat(BaseChatModel):
 
     def bind_tools(
         self,
-        tools: Iterable[object],
+        tools: Iterable[ToolInput],
         *,
-        tool_choice: object | None = None,
+        tool_choice: str | None = None,
         **kwargs: object,
     ) -> StubChat:
-        """Stub 只记下可调工具名：真正的剧本在 `_scripted_tool_call` 里。
-
-        `tool_choice` 同样拒绝——与真实模型保持同一份契约，测试才覆盖得到。
-        """
-        if tool_choice is not None:
+        """Stub 记下工具名与选择策略；结构化输出允许强制工具。"""
+        tool_list = list(tools)
+        structured = _structured_output_requested(kwargs, tool_list)
+        if tool_choice is not None and not (structured and tool_choice == "any"):
             raise LLMError("不支持 tool_choice：工具选择必须由模型自主决定")
-        schema = [
-            {"type": "function", "function": {"name": getattr(t, "name", "rag_search")}}
-            for t in tools
-        ]
-        return self.model_copy(update={"tools_schema": schema or None})
+        schema = [{"type": "function", "function": {"name": _tool_name(t)}} for t in tool_list]
+        return self.model_copy(update={"tools_schema": schema or None, "tool_choice": tool_choice})
 
-    def _scripted_tool_call(self, messages: list[BaseMessage]) -> list[dict]:
+    def _scripted_tool_call(self, messages: list[BaseMessage]) -> list[JsonDict]:
         """Stub 的工具剧本：有工具且还没调过，就先调一次检索。
 
         **只在绑了工具时生效**（`tools_schema` 非空）；不绑工具的调用（路由判定）
@@ -524,17 +579,39 @@ class StubChat(BaseChatModel):
         """
         if not self.tools_schema:
             return []
+        names = [(item.get("function") or {}).get("name") or "" for item in self.tools_schema]
         if any(m.type == "tool" for m in messages):
-            return []  # 已经拿到工具结果，收尾出答案
+            if "AnswerDraft" in names:
+                return [
+                    {
+                        "name": "AnswerDraft",
+                        "args": {
+                            "claims": [
+                                {
+                                    "text": "（stub 答案）办理前应完成客户身份识别与材料核验。",
+                                    "evidence_ranks": [1],
+                                }
+                            ]
+                        },
+                        "id": "stub-answer-1",
+                        "type": "tool_call",
+                    }
+                ]
+            return []
         human = [m for m in messages if m.type == "human"]
         if not human:
             return []
         question = _text_of(human[-1].content)
-        name = (self.tools_schema[0].get("function") or {}).get("name") or "rag_search"
+        name = "rag_search" if "rag_search" in names else names[0]
+        args: JsonDict = {"query": question}
+        if name == "RouteResult":
+            args = {"intent": "policy_qa", "reason": "stub 恒判业务问题"}
+        elif name == "AnswerDraft":
+            args = {"claims": [{"text": question, "evidence_ranks": []}]}
         return [
             {
                 "name": name,
-                "args": {"query": question},
+                "args": args,
                 "id": "stub-call-1",
                 "type": "tool_call",
             }
@@ -554,7 +631,7 @@ class StubChat(BaseChatModel):
         self,
         messages: list[BaseMessage],
         stop: list[str] | None = None,
-        run_manager: CallbackManagerForLLMRun | None = None,
+        run_manager: AsyncCallbackManagerForLLMRun | None = None,
         **kwargs: object,
     ) -> ChatResult:
         """假模型没有 IO：直接拼出结果，不留下同步实现可包装。"""
@@ -571,7 +648,7 @@ class StubChat(BaseChatModel):
         self,
         messages: list[BaseMessage],
         stop: list[str] | None = None,
-        run_manager: CallbackManagerForLLMRun | None = None,
+        run_manager: AsyncCallbackManagerForLLMRun | None = None,
         **kwargs: object,
     ) -> AsyncIterator[ChatGenerationChunk]:
         """假模型也支持流式：按标点切几段吐出去，让 SSE 链路能端到端验证。"""
@@ -592,7 +669,7 @@ class StubChat(BaseChatModel):
                 )
             )
             if run_manager:
-                run_manager.on_llm_new_token("", chunk=chunk)
+                await run_manager.on_llm_new_token("", chunk=chunk)
             yield chunk
             return
         text, system_text = self._scope(messages)
@@ -602,7 +679,7 @@ class StubChat(BaseChatModel):
                 continue
             chunk = ChatGenerationChunk(message=AIMessageChunk(content=piece))
             if run_manager:
-                run_manager.on_llm_new_token(piece, chunk=chunk)
+                await run_manager.on_llm_new_token(piece, chunk=chunk)
             yield chunk
 
     @staticmethod
@@ -721,9 +798,14 @@ def build_chat_model(channel_id: str | None = None, model: str | None = None) ->
         raise LLMError(f"{base_field} 不应包含 /chat/completions，客户端会自动追加")
     if not isinstance(extra_body, dict):
         raise LLMError(f"{extra_field} 必须是 JSON 对象")
-    reserved = {"model", "messages", "temperature", "stream", "stop"} & extra_body.keys()
+    reserved = {"model", "messages", "stream", "stop", "tools", "tool_choice"} & extra_body.keys()
     if reserved:
         raise LLMError(f"{extra_field} 不得覆盖 {', '.join(sorted(reserved))}")
+    if "temperature" in extra_body and extra_body["temperature"] is not None:
+        raise LLMError(
+            f"{extra_field}.temperature 只允许 null（表示请求体不发送该字段）；"
+            "要设置温度请改用 LLM_TEMPERATURE"
+        )
     if extra_body.get("n", 1) != 1:
         raise LLMError(f"{extra_field} 仅支持 n=1，避免流式混合多个候选答案")
     return OpenAICompatibleChat(

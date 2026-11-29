@@ -72,8 +72,11 @@ async def arerank_scores(query: str, texts: list[str]) -> list[float]:
         与 texts 等长的分数列表。空输入返回空列表。
 
     Raises:
+        ValueError: `RERANK_BATCH` 不为正（配置写错，在发请求前就失败）。
         RerankError: HTTP 错误、连接失败或返回体不合契约。
     """
+    if C.RERANK_BATCH <= 0:
+        raise ValueError(f"RERANK_BATCH 必须为正：{C.RERANK_BATCH}")
     if not texts:
         return []
     out: list[float] = []

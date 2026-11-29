@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -104,6 +105,12 @@ class AsyncEmbeddingTests(unittest.IsolatedAsyncioTestCase):
     async def test_empty_texts_short_circuit(self):
         out = await emb.aembed_texts([])
         self.assertEqual(out.shape, (0, emb.C.EMBEDDING_DIM))
+
+    async def test_probe_rejects_non_numeric_rows(self):
+        handler = _embed_handler([["bad"], ["bad"], ["bad"]])
+        with patch.object(emb.httpx, "AsyncClient", _mock_factory(handler)):
+            with self.assertRaises(emb.EmbeddingError):
+                await emb.aserved_norm_probe()
 
     async def test_bad_prefix_mode_rejected(self):
         with self.assertRaises(ValueError):
@@ -214,6 +221,28 @@ class AsyncVectorstoreTests(unittest.IsolatedAsyncioTestCase):
         b = await vs.asearch(np.zeros(4, dtype=np.float32), exact=True, client=FakeAsync())
         self.assertEqual(b, vs._rank_hits(pts))
 
+    async def test_null_payload_rejected(self):
+        """payload 缺失时旧实现会在 `**` 上抛裸 TypeError，看不出是集合建错。"""
+
+        class FakeClient:
+            async def query_points(self, **kwargs):
+                return SimpleNamespace(points=[SimpleNamespace(score=0.5, payload=None)])
+
+        with self.assertRaises(vs.QdrantPayloadError):
+            await vs.asearch(np.zeros(4, dtype=np.float32), exact=True, client=FakeClient())
+
+    async def test_missing_chunk_id_rejected(self):
+        """缺 chunk_id 时旧实现抛裸 KeyError；排序键都没有，也没法兜底。"""
+
+        class FakeClient:
+            async def query_points(self, **kwargs):
+                return SimpleNamespace(
+                    points=[SimpleNamespace(score=0.5, payload={"doc_id": "A01"})]
+                )
+
+        with self.assertRaises(vs.QdrantPayloadError):
+            await vs.asearch(np.zeros(4, dtype=np.float32), exact=True, client=FakeClient())
+
     async def test_ascan_points_sorted_by_chunk_id(self):
         rows = [
             SimpleNamespace(id=2, payload={"chunk_id": "A02#001", "text": "b"}),
@@ -227,6 +256,28 @@ class AsyncVectorstoreTests(unittest.IsolatedAsyncioTestCase):
         out = await vs.ascan_points(client=FakeClient())
         self.assertEqual([r["chunk_id"] for r in out], ["A01#001", "A02#001"])
         self.assertEqual([r["point_id"] for r in out], [1, 2])
+
+    async def test_ascan_null_payload_rejected(self):
+        class FakeClient:
+            async def scroll(self, *args, **kwargs):
+                return [SimpleNamespace(id=0, payload=None)], None
+
+        with self.assertRaises(vs.QdrantPayloadError):
+            await vs.ascan_points(client=FakeClient())
+
+    async def test_reset_clears_global_even_when_close_fails(self):
+        class BrokenClient:
+            async def close(self):
+                raise RuntimeError("close failed")
+
+        with (
+            patch.object(vs, "_ASYNC_CLIENT", BrokenClient()),
+            patch.object(vs, "_ASYNC_CLIENT_LOOP", asyncio.get_running_loop()),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "close failed"):
+                await vs.reset_async_client()
+            self.assertIsNone(vs._ASYNC_CLIENT)  # noqa: SLF001
+            self.assertIsNone(vs._ASYNC_CLIENT_LOOP)  # noqa: SLF001
 
 
 if __name__ == "__main__":

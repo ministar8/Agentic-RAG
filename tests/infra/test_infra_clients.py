@@ -214,5 +214,45 @@ class EmbeddingRetryTests(unittest.TestCase):
             self._call(_FakeResponse(status_code=503, body=b"busy"), probe=True)
 
 
+class EmbeddingBatchPolicyTests(unittest.TestCase):
+    """批大小与重试次数只在**调用时**从 settings 取，不冻结在函数签名里。
+
+    写成默认参数（`batch_size: int = C.EMBED_BATCH_SIZE`）时，改 `.env` 或 patch
+    `C.EMBED_BATCH_SIZE` 对已导入的模块完全无效——这类「改了配置没反应」的故障
+    没有报错，只能靠这条测试钉住。
+    """
+
+    def test_batch_size_resolved_from_settings(self):
+        fake = _FakeAsyncClient(_ok_body())
+        with (
+            patch.object(emb.C, "EMBED_BATCH_SIZE", 1),
+            patch.object(emb.httpx, "AsyncClient", return_value=fake),
+        ):
+            out = asyncio.run(emb.aembed_texts(["a", "b", "c"]))
+        self.assertEqual(fake.calls, 3, "每批 1 条 → 3 次请求")
+        self.assertEqual(out.shape, (3, emb.C.EMBEDDING_DIM))
+
+    def test_retries_resolved_from_settings(self):
+        fake = _FakeAsyncClient(_FakeResponse(status_code=503, body=b"busy"))
+        with (
+            patch.object(emb.C, "EMBED_RETRIES", 0),
+            patch.object(emb.httpx, "AsyncClient", return_value=fake),
+            patch.object(emb.asyncio, "sleep", new=unittest.mock.AsyncMock()),
+        ):
+            with self.assertRaises(emb.EmbeddingError):
+                asyncio.run(emb.aembed_texts(["a"]))
+        self.assertEqual(fake.calls, 1, "retries=0 表示只发一次")
+
+
+class RerankBatchPolicyTests(unittest.TestCase):
+    """批大小配错要在发请求前失败，而不是在 `range()` 里抛裸 ValueError。"""
+
+    def test_non_positive_batch_rejected(self):
+        for bad in (0, -1):
+            with self.subTest(bad=bad), patch.object(rr.C, "RERANK_BATCH", bad):
+                with self.assertRaisesRegex(ValueError, "RERANK_BATCH"):
+                    asyncio.run(rr.arerank_scores("q", ["a"]))
+
+
 if __name__ == "__main__":
     unittest.main()

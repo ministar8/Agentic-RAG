@@ -5,10 +5,22 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
+from langchain_core.callbacks import AsyncCallbackHandler
 from langchain_core.messages import HumanMessage
+from langchain_core.tools import StructuredTool
+from pydantic import BaseModel
 
 from src.infra import llm
 from src.service import health
+
+
+class RecordingCallback(AsyncCallbackHandler):
+    def __init__(self):
+        self.tokens = []
+
+    async def on_llm_new_token(self, token, **kwargs):
+        if isinstance(token, str):
+            self.tokens.append(token)
 
 
 def completion(text="回答 [1]", finish_reason="stop"):
@@ -99,6 +111,42 @@ class ModelConfigTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertEqual(self.configs({"ALIYUN_MODELS": value})["aliyun"]["models"], {})
 
+    def test_channel_extra_body_is_shared_but_copied(self):
+        """渠道级 extra_body 落到每个模型条目，但每条是独立 dict（互不串改）。"""
+        configs = self.configs(
+            {"ALIYUN_MODELS": "a,b", "ALIYUN_EXTRA_BODY": '{"temperature": null}'}
+        )
+        models = configs["aliyun"]["models"]
+        self.assertEqual(models["a"], {"extra_body": {"temperature": None}})
+        self.assertEqual(models["b"], {"extra_body": {"temperature": None}})
+        self.assertIsNot(models["a"]["extra_body"], models["b"]["extra_body"])
+
+    def test_channel_without_extra_body_keeps_empty_entries(self):
+        configs = self.configs({"ALIYUN_MODELS": "a"})
+        self.assertEqual(configs["aliyun"]["models"]["a"], {})
+
+    def test_malformed_channel_extra_body_is_rejected(self):
+        """JSON 写错要当场报错：静默跳过会让一个本该生效的参数凭空消失。"""
+        for raw in ("{oops", "[1,2]", "null"):
+            with self.subTest(raw=raw):
+                with self.assertRaises(ValueError):
+                    self.configs({"ALIYUN_EXTRA_BODY": raw})
+
+    def test_invalid_numeric_settings_rejected_at_load(self):
+        cases = (
+            {"LLM_RETRIES": "-1"},
+            {"LLM_TIMEOUT": "0"},
+            {"LLM_RETRY_BACKOFF": "-1"},
+            {"EMBEDDING_DIM": "0"},
+            {"EMBED_BATCH_SIZE": "0"},
+            {"RERANK_BATCH": "0"},
+            {"QDRANT_PORT": "70000"},
+            {"LLM_TEMPERATURE": "nan"},
+        )
+        for env in cases:
+            with self.subTest(env=env), self.assertRaises(ValueError):
+                self.configs(env)
+
 
 class _ModelTestCase(unittest.TestCase):
     def setUp(self):
@@ -156,6 +204,37 @@ class _ModelTestCase(unittest.TestCase):
 
 
 class ModelTests(_ModelTestCase):
+    def test_structured_output_binding_forces_tool_choice(self):
+        class Output(BaseModel):
+            answer: str
+
+        client = self.client()
+        bound = client.bind_tools(
+            [Output],
+            tool_choice="any",
+            ls_structured_output_format={"schema": Output},
+        )
+        body = bound._body([HumanMessage(content="问题")], None, stream=False)
+        self.assertEqual(bound.tool_choice, "any")
+        self.assertEqual(body["tool_choice"], "any")
+        self.assertEqual(body["tools"][0]["function"]["name"], "Output")
+
+    def test_create_agent_schema_tool_allows_tool_choice(self):
+        def dummy(text: str) -> str:
+            return text
+
+        tool = StructuredTool.from_function(
+            func=dummy,
+            name="AnswerDraft",
+            description="",
+            args_schema={"type": "object", "properties": {}},
+        )
+        bound = self.client().bind_tools([tool], tool_choice="any")
+        self.assertEqual(bound.tool_choice, "any")
+        self.assertEqual(
+            bound._body([HumanMessage(content="问题")], None, stream=False)["tool_choice"], "any"
+        )
+
     def test_selected_model_uses_only_its_own_extra_body(self):
         self.configs["aliyun"]["models"]["qwen-test"]["extra_body"] = {"enable_thinking": False}
         with patch.object(llm.C, "LLM_EXTRA_BODY", '{"thinking":{"type":"enabled"}}'):
@@ -303,10 +382,37 @@ class ModelTests(_ModelTestCase):
             '{"model":"other"}',
             '{"messages":[]}',
             '{"n":2}',
+            '{"tools":[]}',
+            '{"tool_choice":"required"}',
         ):
             with self.subTest(value=value), patch.object(llm.C, "LLM_EXTRA_BODY", value):
                 with self.assertRaisesRegex(llm.LLMError, "LLM_EXTRA_BODY"):
                     llm.build_chat_model()
+
+    def test_temperature_is_sent_by_default(self):
+        body = self.client()._body([HumanMessage(content="问题")], None, stream=False)
+        self.assertIn("temperature", body)
+
+    def test_null_temperature_suppresses_the_field(self):
+        """`{"temperature": null}` 表示端点不收该参数：请求体里不能留这个键。"""
+        with patch.object(llm.C, "LLM_EXTRA_BODY", '{"temperature": null}'):
+            client = llm.build_chat_model()
+        body = client._body([HumanMessage(content="问题")], None, stream=False)
+        self.assertNotIn("temperature", body)
+        self.assertEqual(client.extra_body, {"temperature": None})
+
+    def test_channel_extra_body_suppresses_temperature(self):
+        """渠道模型走的是 models 条目里的 extra_body，出口必须同样可达。"""
+        self.configs["aliyun"]["models"]["qwen-test"]["extra_body"] = {"temperature": None}
+        client = llm.build_chat_model("aliyun", "qwen-test")
+        body = client._body([HumanMessage(content="问题")], None, stream=False)
+        self.assertNotIn("temperature", body)
+
+    def test_numeric_extra_body_temperature_rejected(self):
+        """数值温度只能走 LLM_TEMPERATURE；否则两个来源会打架。"""
+        with patch.object(llm.C, "LLM_EXTRA_BODY", '{"temperature": 0.7}'):
+            with self.assertRaisesRegex(llm.LLMError, "temperature 只允许 null"):
+                llm.build_chat_model()
 
     def test_invalid_base_url(self):
         for url in (
@@ -346,6 +452,41 @@ class StubStatelessTests(unittest.TestCase):
     def test_no_write_only_call_log(self):
         # 曾有个只写不读的 calls 列表，每次 invoke +1；调用序列应看图的 trace
         self.assertFalse(hasattr(llm.StubChat(), "calls"))
+
+    def test_stream_executes_async_token_callbacks(self):
+        import asyncio
+
+        callback = RecordingCallback()
+        model = llm.StubChat()
+
+        async def drain() -> None:
+            async for _ in model.astream(
+                "企业开立基本存款账户需要什么材料", config={"callbacks": [callback]}
+            ):
+                pass
+
+        asyncio.run(drain())
+        self.assertEqual(
+            "".join(callback.tokens),
+            "（stub 答案）依据 [1] 与 [2]，办理前应完成客户身份识别与材料核验。",
+        )
+
+    def test_tool_stream_executes_async_token_callbacks(self):
+        import asyncio
+
+        class Tool:
+            name = "rag_search"
+
+        callback = RecordingCallback()
+        model = llm.StubChat().bind_tools([Tool()])
+
+        async def drain() -> None:
+            async for _ in model.astream("开户材料", config={"callbacks": [callback]}):
+                pass
+
+        asyncio.run(drain())
+        self.assertTrue(callback.tokens)
+        self.assertTrue(all(token == "" for token in callback.tokens))
 
     def test_concurrent_invocations_do_not_cross_talk(self):
         import asyncio
@@ -474,6 +615,23 @@ class AsyncModelTests(_ModelTestCase):
         self.assertEqual(msg.tool_calls[0]["name"], "rag_search")
         self.assertEqual(msg.tool_calls[0]["args"], {"query": "材料"})
 
+    def test_astream_executes_async_token_callbacks(self):
+        import asyncio
+
+        client = self.client()
+        payload = sse(
+            event("答案"), event(" [1]"), event(finish_reason="stop"), "[DONE]"
+        ).getvalue()
+        self.aconn(client, _lines_of(payload))
+        callback = RecordingCallback()
+
+        async def drain() -> None:
+            async for _ in client.astream("问题", config={"callbacks": [callback]}):
+                pass
+
+        asyncio.run(drain())
+        self.assertEqual("".join(callback.tokens), "答案 [1]")
+
     def test_astream_requires_stop_marker(self):
         import asyncio
 
@@ -599,6 +757,44 @@ class AsyncTransportTests(_ModelTestCase):
         asyncio.run(drain())
         self.assertEqual("".join(pieces), "答案")
 
+    def test_stream_accepts_tool_calls_finish_without_done(self):
+        """`tool_calls` 与 `stop` 同为完整终止：不发 `[DONE]` 也不能判成流中断。
+
+        端点若以 finish_reason=tool_calls 收尾且省略 `[DONE]`，只认 stop 的实现会在
+        `_astream` 末尾抛「缺少结束标记」——工具循环里表现为模型「不调工具」。
+        """
+        import asyncio
+
+        payload = sse(
+            event(
+                tool_calls=[
+                    {
+                        "index": 0,
+                        "id": "call_1",
+                        "function": {"name": "rag_search", "arguments": '{"query"'},
+                    }
+                ]
+            ),
+            event(
+                tool_calls=[{"index": 0, "function": {"arguments": ': "材料"}'}}],
+                finish_reason="tool_calls",
+            ),
+        ).getvalue()
+        client = self.client()
+        self.aconn(client, _lines_of(payload))
+        chunks = []
+
+        async def drain() -> None:
+            async for chunk in client.astream("问题"):
+                chunks.append(chunk)
+
+        asyncio.run(drain())
+        self.assertTrue(any(c.tool_call_chunks for c in chunks))
+        names = [
+            frag["name"] for c in chunks for frag in (c.tool_call_chunks or []) if frag.get("name")
+        ]
+        self.assertEqual(names, ["rag_search"])
+
     def test_stream_rejects_empty_broken_or_truncated_response(self):
         import asyncio
 
@@ -622,6 +818,19 @@ class AsyncTransportTests(_ModelTestCase):
 
                 with self.assertRaises(llm.LLMError):
                     asyncio.run(drain())
+
+    def test_stream_malformed_tool_function_is_llm_error(self):
+        client = self.client()
+        payload = {
+            "choices": [
+                {
+                    "delta": {"tool_calls": [{"index": 0, "function": "bad"}]},
+                    "finish_reason": None,
+                }
+            ]
+        }
+        with self.assertRaises(llm.LLMError):
+            client._parse_sse_line("data: " + json.dumps(payload))  # noqa: SLF001
 
     def test_stream_read_error_is_not_retried(self):
         import asyncio

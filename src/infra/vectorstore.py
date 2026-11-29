@@ -21,7 +21,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Iterable
-from typing import Protocol
+from typing import Any, Protocol, cast
 
 import numpy as np
 from qdrant_client import AsyncQdrantClient, models
@@ -42,7 +42,7 @@ class _ScoredPoint(Protocol):
         ...
 
     @property
-    def payload(self) -> dict:
+    def payload(self) -> dict[str, Any] | None:
         """块的元数据与正文。"""
         ...
 
@@ -92,10 +92,33 @@ class QdrantUnavailable(RuntimeError):
     """连不上 Qdrant。最常见原因是容器没起。"""
 
 
+class QdrantPayloadError(RuntimeError):
+    """命中点的 payload 不合契约：缺 `chunk_id` 或整块缺失。
+
+    与 `QdrantUnavailable` 分开：那是「服务没起来」，这是「数据建错了」。
+    两者的处置完全不同（重启容器 vs 重建索引），合并会让排障走错方向。
+    """
+
+
+def _checked_payload(payload: object, *, context: str) -> dict[str, Any]:
+    """校验 Qdrant payload 的最小检索契约，供检索与扫描共用。"""
+    if not isinstance(payload, dict):
+        raise QdrantPayloadError(f"{context}缺少 payload，集合可能建错")
+    chunk_id = payload.get("chunk_id")
+    if not isinstance(chunk_id, str) or not chunk_id:
+        raise QdrantPayloadError(f"{context} payload 缺 chunk_id：{sorted(payload)}")
+    return payload
+
+
 # ------------------------------------------------------------------ 建库
-def build_filter(**eq_fields: str | None) -> models.Filter | None:
-    """按等值条件构造 Qdrant 过滤器；传入空值的字段不参与过滤。"""
-    conditions = [
+def build_filter(**eq_fields: str | int | bool | None) -> models.Filter | None:
+    """按等值条件构造 Qdrant 过滤器；传入空值的字段不参与过滤。
+
+    值类型放宽到 str/int/bool：payload 里 `is_template` 是 bool、`char_len` 是
+    int，只标 str 会让「按布尔过滤」在类型层就写不出来。Qdrant 的 `MatchValue`
+    原生支持这三种标量。
+    """
+    conditions: list[models.Condition] = [
         models.FieldCondition(key=k, match=models.MatchValue(value=v))
         for k, v in eq_fields.items()
         if v not in (None, "")
@@ -103,19 +126,24 @@ def build_filter(**eq_fields: str | None) -> models.Filter | None:
     return models.Filter(must=conditions) if conditions else None
 
 
-def _rank_hits(points: Iterable[_ScoredPoint]) -> list[dict]:
+def _rank_hits(points: Iterable[_ScoredPoint]) -> list[dict[str, Any]]:
     """把 Qdrant 返回点整理成确定性排序的命中列表。
 
     **并列必须自己打破**：Qdrant 对同分点的返回序不保证稳定（语料有 57 组
     完全同文块，实测同分三块返回 A79/A78/A77 降序）。rank 会进 RRF 的
-    1/(k+rank)，一旦依赖服务端顺序，融合分就随之漂移，下游 _det_sort 无从
+    1/(k+rank)，一旦依赖服务端顺序，融合分就随之漂移，下游 det_sort 无从
     补救。口径与 bm25.BM25Index.search 一致。
+
+    结构违规在这里翻译成带上下文的错误：payload 缺失会让 `**` 抛裸
+    `TypeError`、缺 `chunk_id` 会抛裸 `KeyError`，两者都看不出是「集合建错」
+    还是「代码 bug」。
     """
-    hits = sorted(
-        ({"score": float(p.score), **p.payload} for p in points),
-        key=lambda h: (-h["score"], h["chunk_id"]),
-    )
-    return [{"rank": rank, **h} for rank, h in enumerate(hits, start=1)]
+    rows: list[dict[str, Any]] = []
+    for p in points:
+        payload = _checked_payload(p.payload, context=f"命中点 score={p.score}")
+        rows.append({"score": float(p.score), **payload})
+    rows.sort(key=lambda h: (-h["score"], h["chunk_id"]))
+    return [{"rank": rank, **h} for rank, h in enumerate(rows, start=1)]
 
 
 # ───────────────────── 异步客户端与入口 ─────────────────────
@@ -130,10 +158,10 @@ _ASYNC_CLIENT_LOOP: asyncio.AbstractEventLoop | None = None
 async def get_async_client() -> AsyncQdrantClient:
     """返回异步 Qdrant 客户端（按事件循环复用；连不上时抛 QdrantUnavailable）。
 
-    **gRPC 强制关闭**：`.env` 里的 `QDRANT_PREFER_GRPC` 是为同步客户端准备的，
-    但 asyncio 下 grpc.aio 通道与事件循环的绑定在多 loop 场景（测试、CLI）里
-    不稳定，而 491 点 exact 检索下 HTTP 与 gRPC 延迟相当（见模块头）。
-    传输层写死在这里，不让它随 `.env` 漂移，否则延迟对比不可复现。
+    **传输层写死 HTTP**：asyncio 下 grpc.aio 通道与事件循环的绑定在多 loop 场景
+    （测试、CLI、uvicorn reload）里不稳定，而 491 点 exact 检索下 HTTP 与 gRPC
+    延迟相当（见模块头）。`QDRANT_PREFER_GRPC` 已随同步客户端一起移除，不让
+    传输层随 `.env` 漂移，否则延迟对比不可复现。
 
     两条并发纪律：
     - **缓存绑定事件循环**：httpx 连接池绑 loop，跨 loop 复用会
@@ -181,10 +209,11 @@ async def get_async_client() -> AsyncQdrantClient:
 async def reset_async_client() -> None:
     """关闭并丢弃异步客户端。服务关闭钩子与测试用。"""
     global _ASYNC_CLIENT, _ASYNC_CLIENT_LOOP
-    if _ASYNC_CLIENT is not None:
-        await _ASYNC_CLIENT.close()
+    client = _ASYNC_CLIENT
     _ASYNC_CLIENT = None
     _ASYNC_CLIENT_LOOP = None
+    if client is not None:
+        await client.close()
 
 
 async def asearch(
@@ -195,7 +224,7 @@ async def asearch(
     query_filter: models.Filter | None = None,
     hnsw_ef: int = 128,
     client: AsyncQdrantClient | None = None,
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     """检索，返回按 (-score, chunk_id) 确定性排序的结果，rank 即该序名次。
 
     Args:
@@ -221,17 +250,20 @@ async def asearch(
     return _rank_hits(result.points)
 
 
-async def ascan_points(client: AsyncQdrantClient | None = None, batch: int = 256) -> list[dict]:
+async def ascan_points(
+    client: AsyncQdrantClient | None = None, batch: int = 256
+) -> list[dict[str, Any]]:
     """全量扫描，返回按 chunk_id 升序的 payload 行（含 point_id）。"""
     client = client or await get_async_client()
-    out: list[dict] = []
+    out: list[dict[str, Any]] = []
     offset = None
     while True:
         points, offset = await client.scroll(
             COLLECTION, limit=batch, offset=offset, with_payload=True
         )
         for p in points:
-            row = dict(p.payload or {})
+            payload = _checked_payload(p.payload, context=f"扫描点 id={p.id}")
+            row = dict(payload)
             row["point_id"] = int(p.id)
             out.append(row)
         if offset is None:
@@ -242,10 +274,10 @@ async def ascan_points(client: AsyncQdrantClient | None = None, batch: int = 256
 
 async def arebuild_collection(
     client: AsyncQdrantClient,
-    chunks: list[dict],
+    chunks: list[dict[str, Any]],
     vectors: np.ndarray,
     batch_size: int = 64,
-) -> dict:
+) -> dict[str, Any]:
     """全量重建集合：drop → create → 建 payload 索引 → 分批 upsert。幂等。
 
     写入内容（点 ID、payload 字段、HNSW/优化器阈值）是建库契约的一部分：
@@ -333,7 +365,8 @@ async def await_for_index(
 
 async def adump_vectors(client: AsyncQdrantClient, batch: int = 256) -> np.ndarray:
     """异步读回全部向量，按点 ID 升序组成矩阵。"""
-    dim = (await client.get_collection(COLLECTION)).config.params.vectors.size
+    vectors_config = (await client.get_collection(COLLECTION)).config.params.vectors
+    dim = cast(models.VectorParams, vectors_config).size
     total = (await client.count(COLLECTION, exact=True)).count
     out = np.zeros((total, dim), dtype=np.float32)
 

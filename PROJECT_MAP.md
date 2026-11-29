@@ -9,7 +9,7 @@
 > **不是编码手册**（那是 `CLAUDE.md`），**不是交接快照**（那是 `HANDOFF.md`）。
 >
 > 这份文件回答四个问题：这个项目是什么、凭什么成立、边界在哪、证据在哪。
-> 生成于 2026-11-27，基于代码实测而非文档转述。
+> 生成于 2026-11-28，基于代码实测而非文档转述；2026-11-28 契约整理后再次核对。
 
 ---
 
@@ -22,9 +22,9 @@
 
 | 层 | 由谁提供 | 本项目写了什么 | 代码证据 |
 |---|---|---|---|
-| 模型接口 / 提示模板 / 工具契约 | **LangChain 组件** | `OpenAICompatibleChat(BaseChatModel)` 自实现 `_generate` / `_stream` | `infra/llm.py:83`，427 行 |
-| 编排运行时 | **LangGraph 1.2.20** | 外层图三分类（route / chitchat / out_of_scope）、`create_agent` 子图、state 契约、reducer | `agents/graph.py` + `schemas.py` |
-| 检索算法 | **无框架** | 六步链路全栈零框架 | `retrieval/` 692+425+104+74 行 |
+| 模型接口 / 提示模板 / 工具契约 | **LangChain 组件** | `OpenAICompatibleChat(BaseChatModel)` 实现原生 `_agenerate` / `_astream` 与 tool calling | `infra/llm.py` |
+| 编排运行时 | **LangGraph 1.2.20** | 外层图三分类、`create_agent` 子图、精简 AgentState、history reducer | `agents/graph.py` + `schemas.py` |
+| 检索算法 | **无框架** | 六步链路、端口 / 上下文注入、证据包契约 | `retrieval/` 14 文件 |
 
 **准确表述**：以 LangGraph 为编排框架，LangChain 仅作组件库提供模型接口、提示模板与
 `@tool` 契约，检索算法零框架依赖；外层路由自行编排，问题域内的检索决策交给模型。
@@ -41,7 +41,7 @@
 **用了 `create_agent`**：检索决策（调不调工具、调几次、换不换问法）交给模型，因为自纠正
 要观察的正是这个行为本身。可复现性不是靠把决策收回编排层，而是靠三条硬约束：
 
-1. **工具签名只有 `query`**——`top_k` / 档位 / 降权系数是实验条件，封在 `retrieve()` 默认值里；
+1. **工具签名只有 `query`**——`top_k` / 档位 / 降权系数是实验条件，封在 `aretrieve()` 默认值里；
 2. **检索链参数冻结**——450 题的检索指标不随编排换代漂移；
 3. **失败形态事后归因**——每次工具调用（查询、耗时、返回的 pack）都进 `trace`，
    不靠模型自述「我觉得证据够了」。
@@ -60,7 +60,7 @@
 | 向量索引 | `data/index/qdrant/` | 491 × 1024 维，HNSW | ❌ |
 | 官方题库 | `data/eval/benches/bench_450.jsonl` | 450 题，带 `expected_doc_ids` | ✅ |
 | 难集 | `data/eval/benches/bench_hard.jsonl` | 100 题，四类扰动各 25 | ✅ |
-| 实验报告 | `data/eval/reports/*.md` | 33 份 | ✅（部分除外） |
+| 实验报告 | `data/eval/reports/*.md` | 32 份 | ✅（部分除外） |
 
 **63.1% 近重复率是全项目失败模式的根源**，也是否证研究能成立的土壤。换成干净语料，
 第 5 章的所有结论一条都复现不出来。这一点在论文里必须写明。
@@ -81,27 +81,28 @@
 | 链 | 入口 | 依赖 | 单次耗时 | 闸门 |
 |---|---|---|---|---|
 | 离线 | `python -m src.ingestion.*` | Qdrant + TEI | 一次性 | — |
-| 在线检索 | `retrieval.pipeline.retrieve()` | Qdrant + TEI | ~100 ms | **闸门 1**：不经图、不经模型 |
-| 编排 | `agents.run.run()` | + LLM | ~32 s | **闸门 2**：不经服务、不经前端 |
+| 在线检索 | `retrieval.pipeline.aretrieve()` | Qdrant + TEI | ~100 ms | **闸门 1**：不经图、不经模型 |
+| 编排 | `agents.run.arun()` / `astream()` | + LLM | ~32 s | **闸门 2**：不经服务、不经前端 |
 
 分闸门的意义：检索链出问题时可不经图、不经模型单独复现。**这是能做归因实验的前提**——
 否则你分不清是检索错了还是生成错了。
 
 ---
 
-## 4. 代码分层（src 6250 行）
+## 4. 代码分层（src 61 文件 / 9837 行）
 
-| 层 | 文件数 | 关键文件 | 边界（`scripts/check_deps.py` AST 强制） |
+| 层 | 文件数 | 关键模块 | 边界 |
 |---|---|---|---|
-| `infra/` | 8 | llm 427 · settings 316 · vectorstore 293 | 禁 import 任何上层包；`__init__.py` 保持无 import |
-| `ingestion/` | 5 | loaders 754 · chunking 481 · indexer 201 | 只有离线链可用 |
-| `retrieval/` | 5 | **pipeline 692** · normalize 425 · bm25 104 · decompose 74 | **零框架依赖**；禁 `infra.llm` / `infra.checkpointer` |
-| `agents/` | 8 | **graph · run · nodes · router** · schemas · response · prompt · metrics | 模型自主调工具；工具签名只留 `query` |
-| `service/` | 3 | routes 226 · health 183 · app 69 | 最上层 |
-| `prompts/` | 1+3 | answer.md · assess.md · rewrite.md + 3 partials | 占位符契约 + `prompt_sha` |
-| `memory/` | 1 | sessions.py（checkpoint 读投影） | 不另建会话索引表 |
+| `infra/` | 9 | llm / vectorstore / embeddings / reranker / adapters / checkpointer | 禁 import 上层；`__init__.py` 无 import |
+| `ingestion/` | 6 | loaders / chunking / contract / checks / indexer | 只用于离线链 |
+| `retrieval/` | 14 | contracts / ports / context / corpus / bootstrap / chain / pipeline / 策略模块 | 零框架；策略不直接 import infra |
+| `tools/` | 3 | agent_tools / contracts | 模型唯一能力面 |
+| `agents/` | 15 | contracts / schemas / messages / answer / router / route_node / policy_node / finalize_node / nodes / graph / response / run / prompt / metrics | 模型自主调工具；路由与最终答案 Structured Output |
+| `service/` | 10 | app / routes / chat / session_service / session_access / health / store / errors / contracts | 最上层 |
+| `memory/` | 3 | sessions checkpoint 投影 | 不另建消息索引表 |
 
-测试 / 350 项 / 3.0 秒；评测脚本 4170 行 / 16 个。
+测试：31 个 Python 文件 / 469 项 / 约 4 秒；评测脚本 25 个 / 6941 行；报告 32 份。
+`check_deps.py` 检查 78 个在线链文件、14 个 retrieval 文件。
 
 **四条边界中最有价值的一条**：`retrieval/` 从设计上就拿不到 `infra.llm` 和
 `infra.checkpointer`，所以它不可能是「偷偷调了模型」的——这让检索指标具备独立可信度。
@@ -111,7 +112,7 @@
 ## 5. 检索链六步（`retrieval/`，已冻结）
 
 ```
-归一 → 双路召回 → RRF 融合 → 混合重排 → 模板降权 → 分组打包
+归一 → 双路召回 → RRF 融合 → 混合重排 → 条件化版本过滤 → 模板降权 + 分组打包
 ```
 
 | 步 | 做什么 | 关键参数 | 增益 |
@@ -121,27 +122,27 @@
 | ③ RRF 融合 | `1/(60+rank)` 跨路合并 | `RRF_K=60` | — |
 | ④ 混合重排 | `0.6·重排分 + 0.4·融合分`（池内 min-max） | `RERANK_POOL=20`、`ALPHA=0.6` | +0.91pp |
 | ⑤ 条件化版本过滤 | **仅** `time_mode=current` 时施加 | — | +1.94pp |
-| ⑥ 模板降权 + 分组打包 | `dup_group` 非空 ×0.7；按文档分组取 M 份，每文档保底 1 块、单文档 1500 token 上限 | `LAM=0.7`、`GROUP_DOC_LIMIT=4`、`PER_DOC_CAP_TOKENS=1500` | +1.39pp |
+| ⑥ 模板降权 + 分组打包 | `dup_group` 非空 ×0.7；按文档分组取 M 份，每文档保底 1 块、单文档 1500 token 上限；补充通知显式引用的主规程额外补齐 | `LAM=0.7`、`GROUP_DOC_LIMIT=4`、`PER_DOC_CAP_TOKENS=1500` | +1.39pp |
 
 **分档消融（每档只改一处，R02）**：
 
-| 档 | 配置 | recall@5 |
-|---|---|---|
-| 1 | 归一 + 语义路 | 0.7653 |
-| 2 | + BM25 + RRF | 0.7911 |
-| 3 | + 混合重排 | 0.8003 |
-| 4 | + 条件化版本过滤 | 0.8197 |
-| **产品** | **+ 模板降权** | **0.8335** |
+| 档 | 配置 | recall@5 | strict@5 | MRR |
+|---|---|---:|---:|---:|
+| 1 | 归一 + 语义路 | 0.7642 | 0.5044 | 0.8444 |
+| 2 | + BM25 + RRF | 0.7919 | 0.5333 | 0.8870 |
+| 3 | + 混合重排 | 0.8021 | 0.5533 | 0.8893 |
+| 4 | + 条件化版本过滤 | 0.8204 | 0.5844 | 0.9059 |
+| **产品** | **+ 模板降权** | **0.8339** | — | — |
 
-配套：strict@5 **0.5844**、MRR **0.9049**。
+以上取自当前 `retrieval_eval.md/.json`；历史 0.8335 / 0.9071 等属于更早跑次。
 
-**失败归因**（1104 个应命中文档，互斥标签）：
+**失败归因**（当前报告，档 4）：
 
 | 标签 | 数量 | 含义 |
 |---|---|---|
-| OK | 858 | 已命中 |
-| **RERANK_LOST** | **167** | 正确文档在候选池，被模板挤出 top-5 |
-| RECALL_MISS | 60 | 候选池里根本没有 |
+| OK | 859 | 已命中 |
+| **RERANK_LOST** | **168** | 正确文档在候选池，被模板挤出 top-5 |
+| RECALL_MISS | 58 | 候选池里根本没有 |
 | WRONG_VERSION | 16 | 版本判错 |
 | QUERY_LOST | 3 | 查询归一丢失 |
 
@@ -166,24 +167,29 @@ START → route ─┬─ policy_qa ──(create_agent: 模型 ⇄ rag_search �
 
 ### 6.2 工具循环
 
-- 唯一工具 `rag_search(query)`，签名只有 `query`——`top_k` / 档位 / 降权系数不可由模型调；
-- 模型自己决定调不调、调几次、要不要换问法；框架级 `RECURSION_LIMIT=25` 兜底；
-- `create_agent` 是子图，流式必须开 `subgraphs=True`，否则 SSE 一帧 token 都没有；
-- 观测走 `configurable["trace_recorder"]`，不进 state（不被 checkpointer 固化）。
+- 唯一工具 `rag_search(query)`，输入只有 `query`；输出 `content_and_artifact`，模型看证据文本，应用层拿当前轮累计 `EvidencePack`；
+- 模型自己决定调不调、要不要换问法；`tool_call_budget` 将同一轮检索硬限制为 2 次，框架级 `RECURSION_LIMIT=25` 兜底；
+- 多次检索按 chunk_id 去重，rank 跨调用连续，二次空检索不会丢弃首次有效证据；
+- policy 最终答案使用 `AnswerDraft` 结构化输出，模型只给 claim/rank，程序校验并渲染引用，原始 JSON 不进入 SSE；子图未返回 AnswerDraft 或 rank 校验失败时，仅用已有消息做一次无检索结构化修复；
+- policy 包装节点只把最近 3 个完整轮次传给模型，checkpointer 仍保存全部消息；
+- `create_agent` 是子图，流式必须开 `subgraphs=True`；
+- 观测走类型化 `AgentConfigurable["trace_recorder"]`，不进 state。
 
 ### 6.3 终态与归因
 
-`finalize` 是唯一写 `answer` / `status` / `last_pack` / history 的节点，避免终态被多节点竞争。
-`status` 七态：`ok` / `empty_query` / `no_retrieval` / `retrieval_error` / `no_evidence` /
-`generate_error` / `out_of_scope`。其中 **`no_retrieval` 是模型驱动特有的失败形态**——模型一次工具都没调。
+`finalize` 只写 `status` / `trace` / history；答案与证据从当前轮 messages / ToolMessage artifact 派生。
+`status` 九态：`ok` / `empty_query` / `no_retrieval` / `retrieval_error` / `no_evidence` /
+`insufficient_evidence` / `citation_invalid` / `generate_error` / `out_of_scope`。其中 **`no_retrieval` 是模型驱动特有的失败形态**——模型一次工具都没调；
+`insufficient_evidence` 表示有证据但模型明确承认不足以回答；`citation_invalid` 表示答案引用编号超出当前证据范围。
 
-归因不靠模型自述：每轮 trace 记录每次工具调用的查询、耗时与返回包，出口原样透出 `trace`。
+归因不靠模型自述：trace 分为 `RouteTrace` / `ToolSuccessTrace` / `ToolErrorTrace`，
+记录路由理由、工具查询、耗时、状态、来源与错误。路由模型接收最近 3 轮问答上下文，
+`source` 由程序设置；`verdict.judge` 与 `errors` 分别从路由来源和终态/trace 派生。
 
 ### 6.4 与旧编排的关系
 
 旧五节点（`prepare → retrieve → assess → rewrite/expand → generate`）**已删除**（2026-11-28，
-连同 `tests/workflow/`）。判据与生成节点的复现脚本已清理，
-相关实验报告保留为历史证据。
+连同 `tests/workflow/`）。判据与生成节点的复现脚本已清理，相关实验报告保留为历史证据。
 **代价**：没有「模型驱动 vs 判据驱动」的对照评测，换代收益缺一组可比数字。
 
 ---
@@ -203,9 +209,9 @@ START → route ─┬─ policy_qa ──(create_agent: 模型 ⇄ rag_search �
   列表是并集；`/api/chat` 先 `touch()` 自动登记，删会话同时清两处
 - **统一异常**：`service/errors.py` 的业务异常 + 四类 handler → `{"code","message","request_id"}`，
   request_id 由 ASGI 中间件生成并回写响应头；流内仍只能写 `error` 帧
-- **两端也异步**：工具 `rag_search` 是 `StructuredTool`（`func=policy_search` 走同步检索、
-  `coroutine=apolicy_search` 走 `aretrieve`）；模型补齐 `_astream`/`_agenerate`，SSE 行解析统一在
-  `_parse_sse_line`，同步/异步逐帧同构有测试钉住
+- **工具层只保留异步入口**：`rag_search` 用 `StructuredTool(coroutine=apolicy_search)`，
+  输出 `content_and_artifact`；模型 `OpenAICompatibleChat` 使用原生 `_astream` / `_agenerate`，
+  异步 token 回调 `await on_llm_new_token`；SSE 行解析统一在 `_parse_sse_line`
 - 校验做成依赖（`_checked`），否则开流之后写不出 400
 - 会话状态从 checkpoint **单一真源**投影，不另建索引表
 - `preflight(strict=True)`：Qdrant / TEI 不可达就拒绝启动，不静默降级
@@ -217,8 +223,8 @@ START → route ─┬─ policy_qa ──(create_agent: 模型 ⇄ rag_search �
 ## 8. 提示词体系
 
 在线只用 `answer.md`（`agents/prompt.py` 取 system 段再拼工具使用规则）+ 3 个共享片段
-（`domain` / `history` / `degraded`）。`assess.md` / `rewrite.md` **随旧编排下线**，
-`assess.md` / `rewrite.md` 不在在线路径，仅作历史设计资料。`prompt_sha` 进 `meta` 做溯源。
+（`domain` / `history` / `degraded`）。`assess.md` / `rewrite.md` 不在在线路径，仅作历史设计资料。
+`prompt_sha` 进 `meta` 做溯源。
 
 **`answer.md` 的三条硬约束**（这是「证据约束生成」的落地）；工具使用规则不写在提示词文件里，
 由 `agents/prompt.py` 在 system 段后拼接（4 条硬约束）：
@@ -250,17 +256,18 @@ START → route ─┬─ policy_qa ──(create_agent: 模型 ⇄ rag_search �
 
 | 维度 | 指标 | 值 | 来源 |
 |---|---|---|---|
-| 检索 | recall@5（450 题） | **0.8335** | `retrieval_eval.md` |
-| 检索 | strict@5 / MRR | 0.5844 / 0.9049 | 同上 |
-| 检索 | 难集 recall@5 | 0.7913（原 0.7753） | 同左 |
-| 检索 | 合并题 recall@5 | 0.6720（原 0.6080） | `decomposition_eval.md` |
+| 检索 | recall@5（450 题，最新报告） | **0.8339** | `retrieval_eval.md` |
+| 检索 | strict@5 / MRR（tier4） | 0.5844 / 0.9059 | 同上 |
+| 检索 | 历史产品跑次 | 0.8335 / MRR 0.9071 | `batch_b_table_ablation.md` 等 |
+| 检索 | 难集 recall@5 | 0.7913（原 0.7753） | `decomposition_eval.md` |
+| 检索 | 合并题 recall@5 | 0.6720（原 0.6080） | 同上 |
 | 生成 | 引用合法率（100 题） | 100%（仅该批样本） | `graph_eval_*.json` |
 | 生成 | 引用覆盖率 | 0.553 / 0.617 / 0.600（试点/开发/留出） | 同上 |
-| 端到端 | 40 题真模型 | 零错误、越界 1/40、32.0s、TTFT 13.6s | `graph_eval_end_to_end.md` |
+| 端到端 | 40 题真模型（早期跑次） | 零错误、越界 1/40、32.0s、TTFT 13.6s | `graph_eval_end_to_end.md` |
 | 端到端 | 覆盖率 / hedging | 0.622 / 0.50 | 同上 |
-| 自纠正 | LLM 判据 cov 口径 | 精确率 0.739 / 召回率 0.773 → **通过** | `assess_llm.md` |
-| 自纠正 | LLM 判据 any 口径 | 0.391 / 1.000 → **不通过** | 同上 |
-| 自纠正 | expand 上界 | cov +24.48pp / any +7.00pp | `assess_llm.md` |
+| 历史自纠正 | LLM 判据 cov 口径 | 精确率 0.739 / 召回率 0.773 | `assess_llm.md` |
+| 历史自纠正 | LLM 判据 any 口径 | 0.391 / 1.000 | 同上 |
+| 历史自纠正 | expand 上界 | cov +24.48pp / any +7.00pp | 同上 |
 
 ⚠️ **两个口径必须一起报**。只报通过的那个，等于让结论可被任意摆布。
 
@@ -299,18 +306,18 @@ START → route ─┬─ policy_qa ──(create_agent: 模型 ⇄ rag_search �
 
 | 项 | 状态 |
 |---|---|
-| 离线链 / 六步检索 / **模型驱动编排（agents）** / FastAPI+SSE / 前端 / 会话记忆 | ✅ 完成 |
-| 单元测试 350 项（3.0 秒）、`check_deps` exit 0、ruff 清零 | ✅ 实测通过 |
-| 真模型三渠道（aliyun / deepseek / xiaomi） | ✅ 打通，端到端 40 题零错误 |
-| 多意图分解 | ✅ 接线，合并题 +6.40pp、难集 +1.60pp、450 题零回归 |
-| **LLM 判据（ISSUP）** | ⛔ 已随 workflow 删除；报告结论保留（cov 通过 / any 不通过），复现脚本已清理 |
-| 改写干预 / 启发式判据 / hedging 判据 | ⛔ 均已否证 |
-| 长期记忆 `memory/long_term/` | ❌ 空占位 |
-| **块级可答性指标（C3）** | ❌ 缺失：76 题金块可定位，进 top-5 仅 36 |
-| 真实改写挽回率（C7） | ❌ 未测（现有是 oracle 上界） |
-| 前端渲染 | ⚠️ 从未实测 |
-| mypy | ⚠️ 128 项未清（不在提交闸门内） |
-| `docs/` 7 份设计稿 | ⚠️ 已 gitignore、内容滞后、**不可作为事实依据** |
+| 离线链 / 六步检索 / **模型驱动编排（agents）** / FastAPI+SSE / 前端 / 会话记忆 | 完成 |
+| 单元测试 486 项、`check_deps` exit 0、Ruff / format / mypy 全过 | 实测通过 |
+| 真模型三渠道（aliyun / deepseek / xiaomi） | 已打通；HM003/HC006 最终验收通过 |
+| 多意图/多地域分解 | 已接线，合并题 +6.40pp、难集 +1.60pp、450 题零回归；显式多地域按地域并发拆分 |
+| **LLM 判据（ISSUP）** | 已随 workflow 删除；报告结论保留，复现脚本已清理 |
+| 改写干预 / 启发式判据 / hedging 判据 | 均已否证 |
+| 长期记忆 | 未实现 |
+| **块级可答性指标（C3）** | 缺失：76 题金块可定位，进 top-5 仅 36 |
+| 真实改写挽回率（C7） | 未测（现有是 oracle 上界） |
+| 前端渲染 | 尚未浏览器验收 |
+| mypy | **零错误** |
+| `docs/` 设计稿 | 已 gitignore、内容滞后、**不可作为事实依据** |
 
 ---
 
@@ -320,22 +327,18 @@ START → route ─┬─ policy_qa ──(create_agent: 模型 ⇄ rag_search �
 
 1. **论文叙事重构**：从「我构建了一个 Agentic RAG 系统」改为「我建立了一套可归因的
    评测方法，并用它证伪了 Corrective RAG 中被默认有效的机制」。
-   章节骨架：绪论 → 相关工作 → 系统设计（讲可替换性与可评测性，不讲功能列表）→
-   检索链分档消融（正结果）→ 自纠正否证研究（核心贡献）→ 替代路线（含局限声明）→ 结论。
-2. **LLM 判据留出集复验**：唯一可能翻盘点。过了就有「判据 + 干预」完整闭环。
+2. **最近契约变更后的真模型回归**：messages 裁剪、Tool artifact、异步回调修复后，重跑小规模端到端并核对 trace / SSE / API。
 
 ### P1（堵漏洞）
 
-3. **C3 块级可答性指标**：现在 `doc_recall@5 = 0.8335` 是文档级，块级支撑不足。
-   不补，「0.8335 代表什么」必被追问。
+3. **C3 块级可答性指标**：当前 `doc_recall@5 = 0.8339` 是文档级，块级支撑不足。
 4. **前端渲染实测**：答辩演示最易翻车点。
-5. **`docs/` 素材迁出入库**：论文素材在 gitignore 目录里，换机器就丢。
+5. **多 worker 会话与 PostgreSQL checkpointer**：当前锁与单进程 checkpointer（memory/sqlite）仅适合单进程。
 
 ### P2（提升）
 
-6. `assess.reason` 粒度扩展（4 → 6，与离线归因对齐，约 50 行，**不动拓扑**）。
-   收益不在指标，在于让「离线归因 → 干预选择」的因果链在代码里可见。
-7. mypy 清理（如时间允许）。
+6. **路由 Structured Output 真模型回归**：契约已接入，需用真实模型核对工具调用、解析失败兜底与 `nostream` 流式行为。
+7. 长期记忆与真实身份认证。
 
 ### 明确不做
 
@@ -344,7 +347,7 @@ START → route ─┬─ policy_qa ──(create_agent: 模型 ⇄ rag_search �
 | 换 CrewAI / AutoGen / OpenAI Agents SDK | 范式不符（模型自主驱动），会拆掉可归因性这一唯一资产 |
 | 加多智能体分工 | 单语料、单工具，多 agent 是角色扮演，无真实分工 |
 | 加 Plan-and-Execute 节点 | 问题不是「不会规划」，是「判据看不出失败在哪」 |
-| 把多意图分解挪成图节点 | 破坏 `len(tried) ≤ attempts` 契约 |
+| 把多意图分解挪成图节点 | 它是确定性检索策略，不是模型决策；放检索层才能独立评测 |
 | 重跑基线以适配新结构 | 无收益，确定损失 |
 
 ---
@@ -354,16 +357,16 @@ START → route ─┬─ policy_qa ──(create_agent: 模型 ⇄ rag_search �
 | 文件 | 可信度 | 用途 |
 |---|---|---|
 | 源码 + `CLAUDE.md` | **高** | 设计规范以此为准 |
-| `data/eval/reports/*.md` | **高** | 实测报告，每份带重跑命令 |
+| `data/eval/reports/*.md` | **高** | 实测报告；引用时注明跑次、口径与重跑命令 |
 | `HANDOFF.md` | 高 | 交接快照，与 `CLAUDE.md` 冲突时以后者为准 |
 | `README.md` | 高 | 进展与背景 |
-| 本文件 | 高 | 全景地图与判断（2026-11-27 生成） |
-| `docs/`（7 份） | **不可信** | 早期设计稿，内容滞后，勿引用。但决策理由（如 R20）有价值，需甄别迁出 |
+| 本文件 | 高 | 全景地图与判断（2026-11-28 核对） |
+| `docs/` | **不可信** | 早期设计草稿，内容滞后，勿引用 |
 
 ---
 
 ## 13. 三条给答辩的底线表述
 
 1. 我不是没做出东西——我证明了这条路在本语料条件下走不通，并给出了机理。
-2. 我的每一个数字都能用一条命令复现（33 份报告各带重跑命令）。
+2. 我的每一个关键数字都能用命令复现（32 份报告，引用时注明跑次与口径）。
 3. 我记录了自己被否证的 21 个方案，包括我一开始最看好的那个。

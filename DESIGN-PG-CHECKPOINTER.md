@@ -22,7 +22,8 @@
 迁移后得到的能力：会话状态在进程外，多 worker 可用；异步图不再为每一步落盘占线程；
 删会话有 `adelete_thread`；可用 `aprune` 做按 thread 的历史裁剪。
 
-代价：`messages` 仍然只累积不裁剪，PG 只是把「存哪里」换了，**没有解决上下文膨胀**（见 §5）。
+代价：checkpoint 仍保存完整 `messages`，PG 只解决“存哪里”，不解决持久化体积增长；
+当前 policy 模型已只读最近 3 轮，但这不是 checkpoint 裁剪。
 
 ---
 
@@ -88,8 +89,8 @@ CREATE TABLE IF NOT EXISTS checkpoint_blobs (
 | channel | 内容 | 增长特征 |
 |---|---|---|
 | `messages` | 全部轮次的消息序列（Human/AI/Tool） | **线性累积，最大的一块** |
-| `question` / `turn` / `route` / `route_reason` | 本轮标量 | 覆盖写，每步新 version |
-| `answer` / `status` / `last_pack` / `trace` / `meta` / `history` | 本轮产物 | 覆盖写 |
+| `turn` / `route` / `status` / `trace` / `meta` | 当前轮控制与观测 | 覆盖写，每步新 version |
+| `history` | 侧栏 3 轮窗口 | 覆盖写 |
 | `__start__` / `branch:to:*` | 框架内部 channel | 少量 |
 
 主键是 `(thread_id, checkpoint_ns, channel, version)`，**同一个值变了就写一个新 version 行**，
@@ -179,19 +180,19 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS checkpoint_writes_thread_id_idx  ON chec
 
 ## 5. 与现有实现的差异（迁移会暴露的三件事）
 
-### 5.1 `messages` 无裁剪，被 PG 放大
+### 5.1 checkpoint 全量累积，被 PG 放大
 
-当前 `InMemorySaver` / `SqliteSaver` 也是全量累积，只是没人去看库有多大。换 PG 后
-`messages` 的 version 链会真实可见，长会话的读放大也会变成可测量的延迟。
+当前 policy 节点已经把模型输入限制为最近 3 个完整轮次，但外层 `AgentState.messages`
+仍全量持久化。换 PG 后，`messages` 的 version 链和长会话读放大会真实可见。
 
 设计上给两个可选阀门，**都不在本期实施**：
 
-- `aprune(strategy="keep_latest", keep=2)`：官方 3.2.1 提供，按 thread 只留最近 N 个 checkpoint。
-  但它删的是 checkpoint 链，会话「回退到上一轮」的能力一并消失。
-- 在 `route` 节点做 `RemoveMessage` 滑窗：只保留最近 K 轮消息。这会改变模型看到的上下文，
-  属于行为变更，必须重跑生成侧评测才能说「没变差」。
+- `aprune(strategy="keep_latest", keep=2)`：按 thread 只留最近 N 个 checkpoint，
+  会删除历史回退能力。
+- checkpoint 层 `RemoveMessage` 滑窗：只保留最近 K 轮消息，会改变会话持久化语义，
+  必须单独设计迁移与评测。
 
-本期结论：**只换存储，不改语义**。先让口径可比，再谈裁剪。
+本期结论：**只换存储，不改语义**。当前“模型 3 轮、checkpoint 全量”的口子保持不变。
 
 ### 5.2 子图的 checkpoint 会进同一张表
 
@@ -227,7 +228,7 @@ ORDER BY thread_id, checkpoint_id DESC;
 
 **但这一步没有省掉反序列化，必须写明**：`aget_tuple` 走的是 `SELECT_SQL`，它会把
 `checkpoint_blobs` 里该 checkpoint 的**全部 channel** join 回来（`channel_values` 子查询），
-所以哪怕只想要 `question`，`messages` 也会被整个 msgpack 解出来。视图省的是「扫全表找 head」
+所以哪怕只想要 `last_question`，`messages` 也会被整个 msgpack 解出来。视图省的是「扫全表找 head」
 的 IO，不是「解 blobs」的 CPU 与内存。
 
 真正做到列表不碰 checkpoint，要等阶段 4：给 `sessions` 表加 `last_question` 列，`touch()`
@@ -380,7 +381,7 @@ async def open_checkpointer(kind: str | None = None) -> AsyncIterator[BaseCheckp
         await pool.open(wait=True, timeout=5.0)
         try:
             saver = AsyncPostgresSaver(pool)
-            await saver.setup()   # 幂等；不调就没有四张表
+            await saver.setup()  # 幂等；不调就没有四张表
             yield saver
         finally:
             await pool.close()
@@ -415,7 +416,7 @@ async with open_checkpointer() as cp:
     try:
         yield
     finally:
-        close_store(store)   # store 迁 PG 后是 await store.close()
+        close_store(store)  # store 迁 PG 后是 await store.close()
 ```
 
 顺序不变：`validate_prompts()` → `preflight(strict=True)` → 建 checkpointer。自检失败时不该
@@ -425,17 +426,16 @@ async with open_checkpointer() as cp:
 
 用 `AsyncPostgresSaver` 后，所有读 checkpoint 的地方都变成 await：
 
-| 位置 | 现在 | 改后 |
+| 位置 | 当前基线 | PG 迁移关注点 |
 |---|---|---|
-| `memory/sessions.py::list_sessions` | `cp.list(None)` | `cp.alist(None)`，函数改 `async` |
-| `memory/sessions.py::session_history` | `cp.get_tuple(...)` | `cp.aget_tuple(...)` |
-| `routes.py::_thread_exists` | `cp.get_tuple` | `await cp.aget_tuple`，被 `rename` / `delete` 调用，两个端点都要 `async def` |
-| `routes.py::_delete_thread_state` | `getattr(cp, "delete_thread")` | `getattr(cp, "adelete_thread")`，改 `async` |
-| `routes.py` GET 列表 / GET 详情 / PATCH / DELETE | 同步 `def` | `async def`（FastAPI 原生支持，测试用 `TestClient` 无需 asyncio 插件） |
-| `routes.py::session_list` | 同步函数 | `async`，内部 await 投影 |
+| `memory/sessions.py::list_sessions` | 已用 `cp.alist(None)` | PG 全表扫描；按 §5.3 改两段式或加 `last_question` |
+| `memory/sessions.py::session_history` | 已用 `cp.aget_tuple` | 确认返回类型与序列化兼容 |
+| `service/session_access.py::thread_exists` | 已用 `cp.aget_tuple` | 关注连接池生命周期 |
+| `service/session_service.py::_delete_thread_state` | 已探测 `adelete_thread` / `delete_thread` | PG 走 `adelete_thread`，验证三表删净 |
+| `service/routes.py` 会话端点 | 已全部 `async def` | 关注错误映射与删除顺序 |
+| `service/app.py` lifespan | 手动关闭 SQLite `conn` | 换成 §8.1 的 async context manager |
 
-注意 `_thread_exists` 现在既被 `rename_session` 调、也被 `delete_session` 调，两个端点都得转
-async——这是本次改动里唯一会"传染"的地方，先改它，再改端点。
+当前代码已经完成异步化，PG 迁移不再需要“端点同步转异步”的连锁改造。
 
 ### 8.4 删除逻辑的探测写法
 
@@ -493,7 +493,7 @@ with self.assertRaises(ValueError):
 4. **sessions 表迁移（可独立延后）**：重写 `store.py`。
    - 验收：`tests/service/test_sessions.py` 全过，会话列表/改名/删除端点在 PG 上走一遍。
 
-全套回归：`python -m unittest discover -s tests -t tests` 应仍为 406 项、`check_deps.py` exit 0。
+全套回归：`python -m unittest discover -s tests -t tests` 应仍为 469 项、`check_deps.py` exit 0。
 新增测试至少要覆盖三条：`setup()` 幂等、`adelete_thread` 删净三表、断连后池能正常关闭。
 
 ---
@@ -506,7 +506,7 @@ with self.assertRaises(ValueError):
 | 池在错误 loop 创建 | 回收时 `attached to a different loop` | 只在 lifespan 内 open/close |
 | 池不校验死连接 | PG 重启或 idle 回收后，第一个查询才报错 | 显式传 `check=AsyncConnectionPool.check_connection` |
 | 启动不等池就绪 | PG 不可达被推迟到第一个用户请求 | `open(wait=True, timeout=5.0)`，失败即启动失败 |
-| `messages` 无裁剪 | 长会话 blob 膨胀、读放大 | 本期只换存储；裁剪另行评测 |
+| checkpoint `messages` 全量累积 | 长会话 blob 膨胀、读放大 | 模型输入已限 3 轮；持久化裁剪另行评测 |
 | 子图残留 | 同 thread 复用读到脏状态 | 只用 `adelete_thread`，不自己写带 ns 过滤的 SQL |
 | 两库并存期数据不一致 | 老 `data/sessions.db` 的会话在 PG 里看不到 | 迁移脚本可选；毕设演示数据量小，建议直接弃旧库并记录 |
 | `psycopg` 无 binary | Windows 上装包尝试本地编译，失败 | 显式写 `psycopg[binary]` |

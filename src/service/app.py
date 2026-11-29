@@ -11,14 +11,21 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
+from langgraph.checkpoint.base import BaseCheckpointSaver
 
 from src.infra import settings as C
-from src.infra.checkpointer import build_checkpointer
+from src.infra.checkpointer import aclose_checkpointer, build_checkpointer
+from src.infra.llm import build_chat_model
 from src.infra.logging import setup_logging
+from src.infra.vectorstore import reset_async_client
 from src.prompts import validate as validate_prompts
+from src.retrieval.bootstrap import build_retrieval_context
+from src.retrieval.context import RetrievalContext
+from src.service.chat import ChatService
 from src.service.errors import install as install_errors
 from src.service.health import preflight
 from src.service.routes import register
+from src.service.session_service import SessionService
 from src.service.store import build_session_store
 
 
@@ -27,26 +34,43 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """启动：日志 → 提示词契约 → 严格自检 → checkpointer + 会话表；关闭时释放连接。
 
     图不在这里建：编排层按请求装配（渠道/模型是请求级参数），
-    只有 checkpointer 与会话元数据需要跨请求共享——会话存在哪，与「用哪个模型」无关。
+    检索上下文、checkpointer 与会话元数据在启动时组装并跨请求共享。
 
     顺序有讲究：`validate_prompts` 与 `preflight` 都是本地校验/自检，放在建库之前，
     配置错了就没必要先落一个 SQLite 文件出来。
     """
     setup_logging()  # 内部 force=True，替换 uvicorn 已装的 handler
-    # 提示词契约是本地校验，放在网络自检之前：占位符/片段错了就没必要等 Qdrant 超时。
-    # 不接这一步的话，改坏提示词要等到第一个用户请求才炸。
-    validate_prompts()
-    await preflight(strict=True)  # 阻断级失败不起服务
-    cp = await build_checkpointer()
-    store = build_session_store()
-    app.state.checkpointer = cp
-    app.state.sessions = store
+    cp: BaseCheckpointSaver[str] | None = None
     try:
+        # 提示词契约是本地校验，放在网络自检之前：占位符/片段错了就没必要等 Qdrant 超时。
+        # 不接这一步的话，改坏提示词要等到第一个用户请求才炸。
+        validate_prompts()
+        retrieval_context: RetrievalContext = build_retrieval_context()
+        await preflight(
+            strict=True,
+            retrieval_context=retrieval_context,
+            model_factory=build_chat_model,
+        )
+        cp = await build_checkpointer()
+        store = build_session_store()
+        app.state.checkpointer = cp
+        app.state.sessions = store
+        app.state.retrieval_context = retrieval_context
+        app.state.model_factory = build_chat_model
+        app.state.chat_service = ChatService(
+            checkpointer=cp,
+            sessions=store,
+            retrieval_context=retrieval_context,
+            model_factory=build_chat_model,
+        )
+        app.state.session_service = SessionService(checkpointer=cp, sessions=store)
         yield
     finally:
-        conn = getattr(cp, "conn", None)
-        if conn is not None:
-            await conn.close()
+        try:
+            if cp is not None:
+                await aclose_checkpointer(cp)
+        finally:
+            await reset_async_client()
 
 
 def create_app() -> FastAPI:

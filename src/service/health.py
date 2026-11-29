@@ -19,13 +19,16 @@ import json
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from typing import cast
 
+from src.agents.contracts import ChatModelFactory
 from src.infra import settings as C
 from src.infra import vectorstore as vs
 from src.infra.embeddings import aembed_query
-from src.infra.llm import build_chat_model
+from src.infra.llm import OpenAICompatibleChat, build_chat_model
 from src.infra.reranker import arerank_scores
-from src.retrieval.bootstrap import awarmup as warm_corpus
+from src.retrieval.bootstrap import awarmup as default_warmup
+from src.retrieval.context import RetrievalContext
 
 PROBE = "自检探针：单位银行结算账户开立材料"
 
@@ -101,19 +104,21 @@ async def _check_rerank() -> str:
     return f"{C.RERANK_URL} 可用"
 
 
-async def _check_llm(*, probe: bool = False) -> str:
-    model = build_chat_model()
+async def _check_llm(*, probe: bool = False, model_factory: ChatModelFactory | None = None) -> str:
+    factory = model_factory if model_factory is not None else build_chat_model
+    model = factory(None, None)
     if model._llm_type == "stub":
         return "stub（不联网，仅用于验证图）"
-    detail = f"{model.model} @ {model.base_url}"
+    compatible = cast(OpenAICompatibleChat, model)
+    detail = f"{compatible.model} @ {compatible.base_url}"
     if not probe:
         return f"{detail}（仅配置校验；--probe-llm 才发真实请求）"
     answer = (await model.ainvoke("只回复 OK。")).content
     return f"{detail}（真实请求成功，响应 {len(answer)} 字）"
 
 
-async def _check_warmup() -> str:
-    r = await warm_corpus()
+async def _check_warmup(context: RetrievalContext | None = None) -> str:
+    r = await (context.store.warmup() if context is not None else default_warmup())
     return f"{r['n_chunks']} 块语料已预热（{r['elapsed_ms']} ms）"
 
 
@@ -122,6 +127,8 @@ async def preflight(
     warmup: bool = True,
     strict: bool = True,
     probe_llm: bool = False,
+    retrieval_context: RetrievalContext | None = None,
+    model_factory: ChatModelFactory | None = None,
 ) -> list[Check]:
     """跑一遍自检。strict=True 时有阻断项失败就抛 `StartupError`。
 
@@ -133,10 +140,10 @@ async def preflight(
         await _timed("collection", _check_collection),
         await _timed("embedding", _check_embedding),
         await _timed("rerank", _check_rerank),
-        await _timed("llm", lambda: _check_llm(probe=probe_llm)),
+        await _timed("llm", lambda: _check_llm(probe=probe_llm, model_factory=model_factory)),
     ]
     if warmup:
-        checks.append(await _timed("warmup", _check_warmup))
+        checks.append(await _timed("warmup", lambda: _check_warmup(retrieval_context)))
 
     failed = [c for c in checks if not c.ok and c.blocking]
     if strict and failed:

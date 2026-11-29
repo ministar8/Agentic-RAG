@@ -16,7 +16,9 @@ from src.service.app import create_app
 from src.service.store import DEFAULT_TITLE, SessionStore, title_from_question
 
 PACK = {
-    "evidence": [{"rank": 1, "doc_id": "A01", "section": "3.1", "content": "…"}],
+    "evidence": [
+        {"chunk_id": "A01#001", "rank": 1, "doc_id": "A01", "section": "3.1", "content": "…"}
+    ],
     "sources": ["A01"],
     "query_status": "ok",
     "stats": {"top_score": 0.9},
@@ -243,11 +245,11 @@ class SessionApiTests(unittest.TestCase):
         self.assertIsNone(self.app.state.sessions.owner_of(tid), "不能借改名把归属抢走")
 
     def test_delete_releases_claim(self):
-        from src.service import routes
+        from src.service import session_access
 
         tid = self._create()["thread_id"]
         self.assertEqual(self.client.delete(f"/api/sessions/{tid}").status_code, 204)
-        self.assertNotIn(tid, routes._busy_threads, "删除完必须把占用放掉")
+        self.assertFalse(session_access.is_claimed(tid), "删除完必须把占用放掉")
 
     def test_detail_is_404_for_another_owner(self):
         tid = str(uuid.uuid4())
@@ -296,14 +298,14 @@ class SessionApiTests(unittest.TestCase):
         self.assertEqual(len(self.client.get(f"/api/sessions/{tid}").json()["history"]), 1)
 
     def test_delete_while_busy_is_409(self):
-        from src.service import routes
+        from src.service import session_access
 
         tid = self._create()["thread_id"]
-        routes._busy_threads.add(tid)
+        self.assertTrue(session_access.try_claim(tid))
         try:
             r = self.client.delete(f"/api/sessions/{tid}")
         finally:
-            routes._busy_threads.discard(tid)
+            session_access.release(tid)
         self.assertEqual(r.status_code, 409)
         self.assertEqual(r.json()["code"], "SESSION_BUSY")
 
@@ -324,7 +326,7 @@ class SessionApiTests(unittest.TestCase):
 
     def test_error_frame_does_not_leak_internal_detail(self):
         with patch(
-            "src.service.routes.astream", side_effect=RuntimeError("SELECT * FROM secrets 崩了")
+            "src.service.chat.astream", side_effect=RuntimeError("SELECT * FROM secrets 崩了")
         ):
             r = self.client.post(
                 "/api/chat",
@@ -366,7 +368,7 @@ class SessionApiTests(unittest.TestCase):
 
     def test_unexpected_error_is_500_without_leaking_detail(self):
         boom = RuntimeError("SELECT * FROM secrets 崩了")
-        with patch("src.service.routes.session_list", side_effect=boom):
+        with patch("src.service.session_service.SessionService.list", side_effect=boom):
             client = TestClient(create_app(), raise_server_exceptions=False)
             with client:
                 r = client.get("/api/sessions")

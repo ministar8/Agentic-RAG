@@ -39,6 +39,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from src.infra import settings as C
+from src.service.contracts import SessionMetaResponse
+
 # 未登录部署下的默认归属；也是「演示模式」的唯一用户。
 DEFAULT_OWNER = "local"
 DEFAULT_TITLE = "新会话"
@@ -105,7 +108,7 @@ class SessionMeta:
     created_at: str
     updated_at: str
 
-    def as_dict(self) -> dict[str, str]:
+    def as_dict(self) -> SessionMetaResponse:
         """给路由用的平铺字典，键名与前端侧栏一致。"""
         return {
             "thread_id": self.thread_id,
@@ -252,7 +255,7 @@ class SessionStore:
     def list(self, owner: str) -> list[SessionMeta]:
         """该 owner 的全部会话，最近活跃在前。
 
-        末尾的 `rowid DESC` 是兜底排序键：`updated_at` 只到秒，同一秒内建的会话靠它
+        末尾的 `rowid DESC` 是兜底排序键：`updated_at` 到毫秒，极少数同毫秒会话靠它
         才不会退化成「插入顺序」（那会把最老的排最前）。
         """
         with self._conn() as conn:
@@ -330,6 +333,4 @@ def build_session_store() -> SessionStore:
 
     工厂函数独立出来，测试才能把它换成临时路径/内存库，而不必污染仓库里的 data/。
     """
-    from src.infra import settings as C
-
     return SessionStore(C.SESSION_DB)

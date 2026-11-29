@@ -12,16 +12,34 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from src.service import routes
-from src.service.app import create_app
+from src.infra.llm import build_chat_model
+from src.retrieval.bootstrap import build_retrieval_context
+from src.retrieval.context import RetrievalContext
+from src.service import routes, session_access
+from src.service.app import create_app, lifespan
+from src.service.chat import ChatService
+from src.service.contracts import (
+    HealthResponse,
+    ModelChannel,
+    ModelDefaults,
+    ModelsResponse,
+    SessionDetailResponse,
+    SessionListResponse,
+    SessionMetaResponse,
+    SessionResponse,
+    SessionRow,
+)
 from src.service.health import Check
+from src.service.session_service import SessionService
 from src.service.store import SessionStore
 
 FAKE_PACK = {
     "evidence": [
         {
+            "chunk_id": "A09#001",
             "doc_id": "A09",
             "doc_title": "账户管理",
             "version": "V4.2",
@@ -33,6 +51,7 @@ FAKE_PACK = {
             "hit_by": ["semantic", "keyword"],
         },
         {
+            "chunk_id": "A14#001",
             "doc_id": "A14",
             "doc_title": "开户规程",
             "version": "V1",
@@ -71,6 +90,67 @@ def req(question: str = "企业开立基本存款账户需要什么材料", **kw
     return body
 
 
+class ApiContractTests(unittest.TestCase):
+    def test_stable_response_keys_are_frozen(self):
+        self.assertEqual(
+            set(SessionMetaResponse.__required_keys__),
+            {"thread_id", "title", "created_at", "updated_at"},
+        )
+        self.assertEqual(
+            set(SessionRow.__required_keys__),
+            {"thread_id", "title", "created_at", "updated_at", "last_question"},
+        )
+        self.assertEqual(set(SessionResponse.__required_keys__), {"session"})
+        self.assertEqual(set(SessionListResponse.__required_keys__), {"sessions"})
+        self.assertEqual(
+            set(SessionDetailResponse.__required_keys__), {"thread_id", "title", "history"}
+        )
+        self.assertEqual(set(ModelsResponse.__required_keys__), {"channels", "default"})
+        self.assertEqual(set(ModelChannel.__required_keys__), {"channel_id", "label", "models"})
+        self.assertEqual(set(ModelDefaults.__required_keys__), {"is_stub", "model"})
+        self.assertEqual(set(HealthResponse.__required_keys__), {"ok", "checks"})
+
+
+class LifespanResourceTests(unittest.IsolatedAsyncioTestCase):
+    """启动装配失败时，已创建的外部资源也必须释放。"""
+
+    async def test_assembly_failure_closes_checkpointer_and_qdrant(self):
+        cp = object()
+        with (
+            patch("src.service.app.setup_logging"),
+            patch("src.service.app.validate_prompts"),
+            patch("src.service.app.build_retrieval_context", return_value=object()),
+            patch("src.service.app.preflight", new=AsyncMock(return_value=[])),
+            patch("src.service.app.build_checkpointer", new=AsyncMock(return_value=cp)),
+            patch("src.service.app.build_session_store", side_effect=RuntimeError("store failed")),
+            patch("src.service.app.aclose_checkpointer", new=AsyncMock()) as close_cp,
+            patch("src.service.app.reset_async_client", new=AsyncMock()) as reset_qdrant,
+            self.assertRaisesRegex(RuntimeError, "store failed"),
+        ):
+            async with lifespan(FastAPI()):
+                pass
+        close_cp.assert_awaited_once_with(cp)
+        reset_qdrant.assert_awaited_once()
+
+    async def test_preflight_failure_resets_qdrant(self):
+        with (
+            patch("src.service.app.setup_logging"),
+            patch("src.service.app.validate_prompts"),
+            patch("src.service.app.build_retrieval_context", return_value=object()),
+            patch(
+                "src.service.app.preflight",
+                new=AsyncMock(side_effect=RuntimeError("bad config")),
+            ),
+            patch("src.service.app.aclose_checkpointer", new=AsyncMock()) as close_cp,
+            patch("src.service.app.reset_async_client", new=AsyncMock()) as reset_qdrant,
+            self.assertRaisesRegex(RuntimeError, "bad config"),
+        ):
+            async with lifespan(FastAPI()):
+                pass
+        close_cp.assert_not_awaited()
+        reset_qdrant.assert_awaited_once()
+
+
 class ServiceTests(unittest.TestCase):
     def setUp(self):
         self._pf_app = patch("src.service.app.preflight", new=AsyncMock(return_value=[]))
@@ -101,18 +181,39 @@ class ServiceTests(unittest.TestCase):
         self._store.stop()
         self._pf_app.stop()
 
+    def test_composition_root_injects_dependencies(self):
+        self.assertIsInstance(self.client.app.state.retrieval_context, RetrievalContext)
+        self.assertIs(self.client.app.state.model_factory, build_chat_model)
+        self.assertIsInstance(self.client.app.state.chat_service, ChatService)
+        self.assertIsInstance(self.client.app.state.session_service, SessionService)
+
     def test_chat_sse_frames(self):
         r = self.client.post("/api/chat", json=req())
         self.assertEqual(r.status_code, 200)
         self.assertIn("text/event-stream", r.headers["content-type"])
         events = parse_sse(r.text)
         kinds = [e["event"] for e in events]
-        self.assertIn("delta", kinds)
+        self.assertNotIn("delta", kinds)
         self.assertEqual(kinds[-1], "done")
         done = events[-1]["data"]
         self.assertEqual(done["status"], "ok")
         self.assertTrue(done["answer"])
         self.assertIn("thread_id", done)
+        self.assertEqual(
+            set(done),
+            {
+                "answer",
+                "status",
+                "sources",
+                "evidence",
+                "query",
+                "trace",
+                "errors",
+                "meta",
+                "verdict",
+                "thread_id",
+            },
+        )
         self.assertEqual(len(done["evidence"]), 2)
 
     def test_sse_path_uses_async_retrieval(self):
@@ -148,7 +249,7 @@ class ServiceTests(unittest.TestCase):
             yield "token", "x"
             raise RuntimeError("模拟节点异常")
 
-        with patch("src.service.routes.astream", boom):
+        with patch("src.service.chat.astream", boom):
             r = self.client.post("/api/chat", json=req())
         events = parse_sse(r.text)
         self.assertEqual(events[-1]["event"], "error")
@@ -166,10 +267,10 @@ class ServiceTests(unittest.TestCase):
             yield  # pragma: no cover - 让函数成为异步生成器
 
         tid = str(uuid.uuid4())
-        with patch("src.service.routes.astream", boom):
+        with patch("src.service.chat.astream", boom):
             r = self.client.post("/api/chat", json=req(thread_id=tid))
         self.assertEqual([e["event"] for e in parse_sse(r.text)], ["error"])
-        self.assertNotIn(tid, routes._busy_threads)
+        self.assertFalse(session_access.is_claimed(tid))
         r2 = self.client.post("/api/chat", json=req(thread_id=tid, question="重试"))
         self.assertEqual(parse_sse(r2.text)[-1]["event"], "done")
 
@@ -216,8 +317,15 @@ class ServiceTests(unittest.TestCase):
         frame_req = routes.ChatRequest(question="断连测试", thread_id=tid, channel_id="stub")
 
         async def drive() -> None:
+            service = ChatService(
+                checkpointer=None,
+                sessions=None,
+                retrieval_context=build_retrieval_context(),
+                model_factory=build_chat_model,
+            )
+
             async def consume() -> None:
-                async for _ in routes.stream_frames(frame_req, None):
+                async for _ in routes.stream_frames(frame_req, service):
                     pass
 
             task = asyncio.create_task(consume())
@@ -230,10 +338,10 @@ class ServiceTests(unittest.TestCase):
             with contextlib.suppress(asyncio.CancelledError):
                 await task
 
-        with patch("src.service.routes.astream", self._pending_stream(started, cancelled)):
+        with patch("src.service.chat.astream", self._pending_stream(started, cancelled)):
             asyncio.run(drive())
         self.assertTrue(cancelled.is_set(), "取消必须传到被包装的图运行")
-        self.assertNotIn(tid, routes._busy_threads, "断连后占用必须释放")
+        self.assertFalse(session_access.is_claimed(tid), "断连后占用必须释放")
         r = self.client.post("/api/chat", json=req(thread_id=tid, question="重试"))
         self.assertEqual(parse_sse(r.text)[-1]["event"], "done")
 
@@ -245,10 +353,10 @@ class ServiceTests(unittest.TestCase):
             yield "token", "a"
             yield "done", {"answer": "a", "status": "ok", "pack": FAKE_PACK}
 
-        with patch("src.service.routes.astream", ok):
+        with patch("src.service.chat.astream", ok):
             r = self.client.post("/api/chat", json=req(thread_id=tid))
         self.assertEqual(parse_sse(r.text)[-1]["event"], "done")
-        self.assertNotIn(tid, routes._busy_threads)
+        self.assertFalse(session_access.is_claimed(tid))
 
     def test_framework_keepalive_ping(self):
         """保活由框架给：慢流超过 ping 间隔时插 `: ping`，且**不**取消生成器。
@@ -264,7 +372,7 @@ class ServiceTests(unittest.TestCase):
             yield "done", {"answer": "x", "status": "ok", "pack": FAKE_PACK}
 
         with (
-            patch("src.service.routes.astream", slow),
+            patch("src.service.chat.astream", slow),
             patch("fastapi.routing._PING_INTERVAL", 0.05),
         ):
             r = self.client.post("/api/chat", json=req())

@@ -6,7 +6,7 @@
    方向相反），本脚本检验**生成侧**信号能否判别检索失败。
 
 口径要点：
-- 用**生产提示词**（`prompts/answer.md`）与**生产证据渲染**（generate._render_evidence），
+- 用**生产提示词**（`prompts/answer.md`）与**生产证据渲染**（`tools.agent_tools.render_evidence`），
   不另写变体，否则评的不是真实链路。
 - 不跑图：直接调模型，隔离生成质量，避免 stub 与 checkpointer 干扰。
 - 标签仍是检索侧 `recall@5`（应命中文档是否进 top-5）。**注意二者不等价**：
@@ -34,9 +34,6 @@ from src.agents.metrics import (
     bad_citations as _bad_citations,
 )
 from src.agents.metrics import (
-    render_evidence as _render_evidence,
-)
-from src.agents.metrics import (
     uncited_claims as _uncited_claims,
 )
 from src.infra import settings as C
@@ -44,6 +41,7 @@ from src.infra.llm import LLMError, build_chat_model
 from src.ingestion.contract import load_chunks
 from src.prompts import load as load_prompt
 from src.retrieval.chain import aretrieve
+from src.tools.agent_tools import render_evidence as _render_evidence
 
 # 模型自认证据不足的表述（hedging）。命中说明它意识到答不了，是候选判据信号。
 _HEDGE_RE = re.compile(

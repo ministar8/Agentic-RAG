@@ -15,8 +15,9 @@ import statistics
 import sys
 from collections import Counter
 from pathlib import Path
+from typing import Any
 
-from openpyxl import load_workbook
+from openpyxl import load_workbook  # type: ignore[import-untyped]
 from pypdf import PdfReader
 
 from src.infra import settings as C
@@ -378,10 +379,10 @@ def to_markdown_body(pages: list[str], title: str = "") -> str:
 
     out: list[str] = []
     last_page = 0
-    for page, text in lines:
-        if page != last_page:
-            out.append(f"<!-- page:{page} -->")
-            last_page = page
+    for page_no, text in lines:
+        if page_no != last_page:
+            out.append(f"<!-- page:{page_no} -->")
+            last_page = page_no
         out.append(text)
 
     packed: list[str] = []
@@ -630,7 +631,7 @@ def main() -> int:
     for stale in list(C.MD_DIR.glob("*.md")) + list(C.CLEAN_DIFF.glob("*.md")):
         stale.unlink()
 
-    records: list[dict] = []
+    records: list[dict[str, Any]] = []
     failures: list[str] = []
     dedupe_total = 0
 
@@ -695,7 +696,7 @@ def main() -> int:
         md_text = (C.MD_DIR / r["md_file"]).read_text(encoding="utf-8")
         fields = parse_front_matter(md_text)
         body = md_text.split("---", 2)[2]
-        pages = int(r["page_count"] or 0)
+        page_count = int(r["page_count"] or 0)
         residual = residual_counts(body.splitlines())
         leftovers_banner += residual["banner"]
         leftovers_page += residual["page"]
@@ -713,10 +714,10 @@ def main() -> int:
 
         section_counts[r["doc_id"]] = sum(1 for ln in body.splitlines() if ln.startswith("## "))
         n_marker = sum(1 for ln in body.splitlines() if ln.startswith("<!-- page:"))
-        if n_marker > pages:
-            marker_over.append(f"{r['doc_id']}:{n_marker}/{pages}")
-        elif n_marker < pages:
-            marker_short.append(f"{r['doc_id']}:{n_marker}/{pages}")
+        if n_marker > page_count:
+            marker_over.append(f"{r['doc_id']}:{n_marker}/{page_count}")
+        elif n_marker < page_count:
+            marker_short.append(f"{r['doc_id']}:{n_marker}/{page_count}")
 
     md_files = list(C.MD_DIR.glob("*.md"))
     checks = [

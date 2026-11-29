@@ -12,7 +12,7 @@ index/
 ```
 
 向量只存 Qdrant 一份，**不落 vectors.npy**。评测需要矩阵时用
-`infra/vectorstore.py` 的 `dump_vectors()` 从集合读回。
+`infra/vectorstore.py` 的 `adump_vectors()` 从集合读回。
 
 ## 怎么重建
 
@@ -24,24 +24,31 @@ python -m src.ingestion.indexer
 
 ## 两道新鲜度校验
 
-重建前会依次检查，任一不过就拒绝执行：
+`indexer` 重建前先跑 `check_corpus_fresh()`；`check_fresh()` 供索引一致性检查使用。
+任一不过都说明当前集合不能作为可信基线：
 
 | 校验 | 比什么 | 不过时的提示 |
 |---|---|---|
 | `check_corpus_fresh()` | `documents/*.md` 的清单指纹 vs `chunks.jsonl` 里记录的 | `documents/*.md 已变化，先跑 python -m src.ingestion.chunking` |
-| `check_fresh()` | `chunks.jsonl` 的 sha256 vs `index_meta.json` 里记录的 | `chunks.jsonl 已变化，需重建索引` |
+| `check_fresh()` | `chunks.jsonl` 的规范化文本 sha256 vs `index_meta.json` 里记录的，并核对集合点数 | `chunks.jsonl 已变化，需重建索引` |
 
 第一道是必要的：indexer 只读 `chunks.jsonl`、不读 md，改了 md 却没重跑切分时，
 `chunks.jsonl` 本身没变，只看它自己的 sha 是发现不了的。
 
-清单指纹用 `read_text()` 再 hash 字符串（不是 hash 文件字节），universal newlines
-会把 CRLF 归一成 LF，所以**指纹不随检出平台的换行风格变化**。
+两道文本指纹都先经 `read_text()` 再 hash 字符串（不是 hash 文件字节），universal
+newlines 会把 CRLF 归一成 LF，所以**指纹不随检出平台的换行风格变化**。
 
 ## 什么时候会失效
 
 - 改了 `documents/*.md` 但没重跑切分 → 第一道校验拦住
 - 重跑了切分（块数或内容变了）→ 第二道校验拦住
 - 换了 embedding 模型或维度 → 维度断言（I2 / Q2）失败
+
+## 重建失败时会发生什么
+
+- 向量层断言失败：不删除旧集合，也不移除旧 `index_meta.json`。
+- 集合层断言失败：旧元数据已在 drop 前移除，新集合不写元数据，避免被旧指纹误认证。
+- 只有向量层与集合层断言全过，才写入新的 `index_meta.json`。
 
 ## 为什么用 Qdrant 而不是本地矩阵
 
@@ -51,4 +58,4 @@ python -m src.ingestion.indexer
 看起来"零损失"，实际没测到）。
 
 当前规模下产品与评测都走 `exact=True`（精度不劣、延迟相当），ANN 只用于规模化实验，
-曲线见 `data/eval/qdrant_ef_curve.md`。集合名来自 `.env` 的 `QDRANT_COLLECTION`。
+曲线见 `data/eval/reports/qdrant_ef_curve.md`。集合名来自 `.env` 的 `QDRANT_COLLECTION`。

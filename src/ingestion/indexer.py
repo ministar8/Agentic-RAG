@@ -1,8 +1,8 @@
 """建索引：块 → 向量 → Qdrant 集合，并落一份可复核的构建报告。
 
 流程固定：编码 → 向量层自检 → 全量重建集合 → 集合层复核 → 汇总报告。所有断言都在
-`main` 里统一判决，全过才写 `index_meta.json`——它是「这份集合可用」的唯一凭据，
-在线链路只认它，缺了就等于要求重建。断言失败时集合仍在库里但不予登记，等下次重建覆盖。
+`main` 里统一判决，全过才写 `index_meta.json`——它是「这份集合可用」的唯一凭据。
+向量层断言失败时保留旧集合与旧元数据；破坏性重建前先移除旧元数据，失败后不登记新集合。
 """
 
 from __future__ import annotations
@@ -10,13 +10,14 @@ from __future__ import annotations
 import asyncio
 import json
 from datetime import datetime
+from typing import Any, cast
 
 from src.infra import settings as C
 from src.infra import vectorstore as vs
 from src.infra.embeddings import aembed_texts, aserved_norm_probe
 from src.infra.logging import setup_logging
 from src.ingestion.checks import acollection_checks, avector_checks, duplicate_impact
-from src.ingestion.contract import load_chunks, md_manifest_digest, sha256_of
+from src.ingestion.contract import load_chunks, md_manifest_digest, sha256_text_file
 
 
 async def check_fresh() -> tuple[bool, str]:
@@ -31,7 +32,7 @@ async def check_fresh() -> tuple[bool, str]:
     if not C.INDEX_META.exists():
         return False, "缺少 index_meta.json，需要重建索引"
     meta = json.loads(C.INDEX_META.read_text(encoding="utf-8"))
-    if meta.get("chunks_sha256") != sha256_of(C.CHUNKS):
+    if meta.get("chunks_sha256") != sha256_text_file(C.CHUNKS):
         return False, "chunks.jsonl 已变化，需重建索引"
     client = await vs.get_async_client()
     if not await client.collection_exists(vs.COLLECTION):
@@ -63,18 +64,25 @@ def check_corpus_fresh() -> tuple[bool, str]:
     return True, "ok"
 
 
-async def build_index() -> dict:
+def invalidate_meta() -> None:
+    """使旧索引元数据失效；必须在破坏性重建前调用。"""
+    C.INDEX_META.unlink(missing_ok=True)
+
+
+async def build_index() -> dict[str, Any]:
     """编码全部块、重建集合、等 HNSW 就绪，并收集向量层与集合层断言。
 
     注意是「重建」而非「更新」：`arebuild_collection` 会先 drop 旧集合同名集合，旧数据
     不留副本，所以这一步不带任何回滚能力，须在确认语料正确后调用。
 
     这里刻意不落任何元数据：结果全交给 `main` 判决，断言不过就不写盘，避免出现
-    「有元数据但集合不可信」的中间态。
+    「有元数据但集合不可信」的中间态。向量层断言失败时连旧集合也不碰；只有向量可用
+    才使旧元数据失效并执行破坏性重建。
 
     Returns:
-        构建结果字典：`vectors`（编码矩阵，供元数据取维度）、`col`（集合快照）、
-        `checks`（两组断言）、`served`（服务端范数探针）、`dup_impact`（重复块挤占统计）。
+        构建结果字典：`vectors`（编码矩阵，供元数据取维度）、`col`（集合快照；向量层
+        断言失败时为 None）、`checks`（两组断言）、`served`（服务端范数探针）、
+        `dup_impact`（重复块挤占统计）。
     """
     _, chunks = load_chunks()
     texts = [c["text"] for c in chunks]
@@ -82,9 +90,22 @@ async def build_index() -> dict:
 
     vectors = await aembed_texts(texts)
     checks = await avector_checks(vectors, chunks, texts)
+    served = await aserved_norm_probe()
+    dup_impact = duplicate_impact(vectors, chunks)
+
+    if not all(ok for _, ok, _ in checks):
+        print("  向量层断言失败，保留旧集合并停止重建")
+        return {
+            "vectors": vectors,
+            "col": None,
+            "checks": checks,
+            "served": served,
+            "dup_impact": dup_impact,
+        }
 
     client = await vs.get_async_client()
-    info = await vs.arebuild_collection(client, chunks, vectors)
+    invalidate_meta()
+    info = await vs.arebuild_collection(client, cast(list[dict[str, Any]], chunks), vectors)
     print(f"  集合就绪：{info['count']} 点 / {info['dim']} 维")
 
     print("  等待 HNSW 索引建立…")
@@ -98,12 +119,12 @@ async def build_index() -> dict:
         "vectors": vectors,
         "col": col,
         "checks": checks,
-        "served": await aserved_norm_probe(),
-        "dup_impact": duplicate_impact(vectors, chunks),
+        "served": served,
+        "dup_impact": dup_impact,
     }
 
 
-def build_meta(r: dict) -> dict:
+def build_meta(r: dict[str, Any]) -> dict[str, Any]:
     """组装 `index_meta.json` 的内容：集合、模型、维度、HNSW 阈值与语料指纹。
 
     把 HNSW 参数与查询前缀方案写进元数据是有意的：前缀改变查询向量、索引参数改变
@@ -120,7 +141,7 @@ def build_meta(r: dict) -> dict:
         "collection": vs.COLLECTION,
         "model": C.EMBEDDING_MODEL,
         "dim": int(vectors.shape[1]),
-        "count": int(col.points_count),
+        "count": int(col.points_count) if col is not None else 0,
         "dtype": str(vectors.dtype),
         "metric": "cosine",
         "normalized": True,
@@ -135,12 +156,12 @@ def build_meta(r: dict) -> dict:
             "full_scan_threshold_kb": C.QDRANT_FULL_SCAN_THRESHOLD_KB,
             "indexing_threshold_kb": C.QDRANT_INDEXING_THRESHOLD_KB,
         },
-        "chunks_sha256": sha256_of(C.CHUNKS),
+        "chunks_sha256": sha256_text_file(C.CHUNKS),
         "created_at": datetime.now().isoformat(timespec="seconds"),
     }
 
 
-def write_meta(meta: dict) -> None:
+def write_meta(meta: dict[str, Any]) -> None:
     """写 `index_meta.json`（UTF-8、缩进 2、不转义中文），落盘前先建目录。
 
     Args:
@@ -150,7 +171,7 @@ def write_meta(meta: dict) -> None:
     C.INDEX_META.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-def write_report(r: dict, meta: dict) -> None:
+def write_report(r: dict[str, Any], meta: dict[str, Any]) -> None:
     """生成 `index_report.md`：断言表 + 重复块对 top-k 的挤占统计。
 
     报告不看断言结果、照写不误：失败时它正是唯一的排查依据，所以必须先于元数据写出。
@@ -162,12 +183,17 @@ def write_report(r: dict, meta: dict) -> None:
     checks, vectors, col = r["checks"], r["vectors"], r["col"]
     dup, served = r["dup_impact"], r["served"]
     passed = sum(1 for _, ok, _ in checks if ok)
+    collection = (
+        f"{col.points_count} 点 / {vectors.shape[1]} 维 / COSINE"
+        if col is not None
+        else "未重建（向量层断言失败，旧集合保留）"
+    )
 
     lines = [
         "# 索引构建报告",
         "",
         f"- 生成时间：{meta['created_at']}",
-        f"- 集合：`{vs.COLLECTION}`，{col.points_count} 点 / {vectors.shape[1]} 维 / COSINE",
+        f"- 集合：`{vs.COLLECTION}`，{collection}",
         f"- 模型：`{C.EMBEDDING_MODEL}`，服务端范数探针 {served:.6f}",
         f"- 阈值：indexing_threshold={C.QDRANT_INDEXING_THRESHOLD_KB} KB、"
         f"full_scan_threshold={C.QDRANT_FULL_SCAN_THRESHOLD_KB} KB（默认均 10000 KB）",
@@ -200,8 +226,8 @@ async def main() -> int:
     """CLI 入口：前置检查 → 建索引 → 断言 → 写报告（全过才写元数据）。
 
     Returns:
-        0 断言全过并已写元数据；1 有断言失败：元数据不写，集合留在库里但不被登记，
-        在线链路下次启动时会因为缺元数据而要求重建。
+        0 断言全过并已写元数据；1 有断言失败：向量层失败时旧集合与原元数据均保留，
+        集合层失败时旧元数据已在重建前移除，新集合不予登记。
 
     Raises:
         SystemExit: 缺 `chunks.jsonl` 或语料已过期时直接退出，消息里给出下一步命令。
@@ -234,7 +260,12 @@ async def main() -> int:
     if all_ok:
         print(f"元数据 → {C.INDEX_META}")
     else:
-        print(f"断言 {passed}/{len(checks)} 通过，**未写元数据**：集合不可信，请修复后重建。")
+        detail = (
+            "向量层断言失败，旧集合与原元数据保留"
+            if r["col"] is None
+            else "集合层断言失败，旧元数据已失效，新集合不予登记"
+        )
+        print(f"断言 {passed}/{len(checks)} 通过，**未写元数据**：{detail}。")
     return 0 if all_ok else 1
 
 

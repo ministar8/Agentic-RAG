@@ -21,7 +21,7 @@ from datetime import datetime
 from pathlib import Path
 
 from src.infra import settings as C
-from src.ingestion.contract import doc_sort_key, md_manifest_digest, sha256_text
+from src.ingestion.contract import ChunkRecord, doc_sort_key, md_manifest_digest, sha256_text
 
 # 块长三档：TARGET 是理想值，MAX 是装载边界（超过就另起块），HARD_MAX 是绝对天花板
 # （超过才按行硬切），MIN 以下视为碎块、向前合并。
@@ -274,7 +274,7 @@ def make_chunks(
     pages: list[int],
     line_nums: list[int],
     md_sha: str,
-) -> list[dict]:
+) -> list[ChunkRecord]:
     """把一份 md 组装成块字典列表，字段口径与 `chunks.jsonl` 契约一致。
 
     Args:
@@ -289,7 +289,7 @@ def make_chunks(
     Returns:
         块字典列表，顺序与正文顺序一致，`chunk_id` 形如 `A01#001`。
     """
-    chunks: list[dict] = []
+    chunks: list[ChunkRecord] = []
     for idx, (s, e) in enumerate(merge_short(body, build(body)), 1):
         # 主节与跨节分开存：`section` 保持单值、可精确匹配，跨节名放 `section_span` 供
         # 展示时拼回路径；合成「甲 / 乙」这种复合值会让等值匹配与分组统计一起失配。
@@ -316,6 +316,8 @@ def make_chunks(
                 "line_start": line_nums[s],
                 "line_end": line_nums[e - 1],
                 "source_md_sha256": md_sha,
+                "dup_group": "",
+                "is_template": False,
             }
         )
     return chunks
@@ -334,7 +336,9 @@ TEMPLATE_DOCS = 5
 DUP_GRAM_FREQ_CAP = 60
 
 
-def mark_duplicates(chunks: list[dict], cap: int | None = DUP_GRAM_FREQ_CAP) -> dict:
+def mark_duplicates(
+    chunks: list[ChunkRecord], cap: int | None = DUP_GRAM_FREQ_CAP
+) -> dict[str, int]:
     """跨文档近重复检测：8-gram 倒排 + 并查集，给块打 `dup_group`/`is_template`。
 
     先用倒排表找出共享 gram 的块对，重叠率达标就用并查集合并。合并是传递闭包：
@@ -434,7 +438,7 @@ def main() -> int:
         print("没有 md 文件，先跑 src.ingestion.loaders")
         return 2
 
-    all_chunks: list[dict] = []
+    all_chunks: list[ChunkRecord] = []
     baselines: dict[str, str] = {}
     per_doc: dict[str, int] = {}
 
@@ -508,7 +512,7 @@ def main() -> int:
             all(v > 0 for v in per_doc.values()),
             f"最少 {min(per_doc.values())}",
         ),
-        ("C9 无跨文档块", all(c["doc_id"] in baselines for c in all_chunks), "ok"),
+        ("C9 块 doc_id 均来自输入文档", all(c["doc_id"] in baselines for c in all_chunks), "ok"),
         (
             "C10 近重复统计一致",
             dup_stats["blocks"] == sum(1 for c in all_chunks if c["dup_group"])

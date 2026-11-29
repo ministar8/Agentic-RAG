@@ -10,9 +10,11 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+from src.infra import settings as C
 from src.ingestion.chunking import make_chunks, read_md
-from src.ingestion.contract import doc_sort_key
+from src.ingestion.contract import ChunkDataError, doc_sort_key, load_chunks, validate_chunks
 
 # 行号（1-based）：1..6 是 front matter，7 起是正文，9 是页标记
 MD = """---
@@ -80,6 +82,81 @@ class ReadMdLineNumsTests(unittest.TestCase):
             self.assertEqual(lines[c["line_start"] - 1], c["text"].splitlines()[0])
             self.assertEqual(lines[c["line_end"] - 1], c["text"].splitlines()[-1])
             self.assertLessEqual(c["line_start"], c["line_end"])
+
+
+class ChunkContractTests(unittest.TestCase):
+    """chunks.jsonl 在文件边界拒绝结构错误，不泄露底层解析异常。"""
+
+    @staticmethod
+    def _meta(n_docs: int = 1, n_chunks: int = 1) -> dict:
+        return {
+            "_type": "meta",
+            "n_docs": n_docs,
+            "n_chunks": n_chunks,
+            "md_manifest_sha256": "a" * 64,
+        }
+
+    @staticmethod
+    def _chunk() -> dict:
+        return {
+            "chunk_id": "A01#001",
+            "doc_id": "A01",
+            "doc_title": "测试规程",
+            "status": "现行有效",
+            "section": "一、目的",
+            "section_span": [],
+            "text": "这是测试正文。",
+            "char_len": 7,
+            "page_start": 1,
+            "line_start": 7,
+            "line_end": 7,
+            "source_md_sha256": "b" * 64,
+            "dup_group": "",
+            "is_template": False,
+        }
+
+    def test_accepts_valid_contract(self) -> None:
+        validate_chunks(self._meta(), [self._chunk()])
+
+    def test_rejects_non_object_meta(self) -> None:
+        with self.assertRaises(ChunkDataError):
+            validate_chunks([], [self._chunk()])
+
+    def test_rejects_unhashable_chunk_id(self) -> None:
+        chunk = self._chunk()
+        chunk["chunk_id"] = []
+        with self.assertRaises(ChunkDataError):
+            validate_chunks(self._meta(), [chunk])
+
+    def test_requires_line_provenance(self) -> None:
+        chunk = self._chunk()
+        del chunk["line_start"]
+        with self.assertRaises(ChunkDataError):
+            validate_chunks(self._meta(), [chunk])
+
+    def test_rejects_non_positive_page(self) -> None:
+        chunk = self._chunk()
+        chunk["page_start"] = 0
+        with self.assertRaises(ChunkDataError):
+            validate_chunks(self._meta(), [chunk])
+
+    def test_meta_doc_count_matches_unique_docs(self) -> None:
+        with self.assertRaises(ChunkDataError):
+            validate_chunks(self._meta(n_docs=2), [self._chunk()])
+
+    def test_load_wraps_invalid_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "chunks.jsonl"
+            path.write_text("{broken\n", encoding="utf-8")
+            with patch.object(C, "CHUNKS", path), self.assertRaises(ChunkDataError):
+                load_chunks()
+
+    def test_load_wraps_non_object_meta(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "chunks.jsonl"
+            path.write_text("[]\n", encoding="utf-8")
+            with patch.object(C, "CHUNKS", path), self.assertRaises(ChunkDataError):
+                load_chunks()
 
 
 class DocSortKeyTests(unittest.TestCase):

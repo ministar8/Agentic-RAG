@@ -16,12 +16,15 @@ from qdrant_client.models import CollectionInfo
 from src.infra import settings as C
 from src.infra import vectorstore as vs
 from src.infra.embeddings import aembed_texts
+from src.ingestion.contract import ChunkRecord
 
 # 断言三元组：(断言名, 是否通过, 实测值)。实测值只用于报告表格，不参与判定逻辑。
 Check = tuple[str, bool, str]
 
 
-def self_retrieval_check(vectors: np.ndarray, chunks: list[dict], k: int = 20) -> dict:
+def self_retrieval_check(
+    vectors: np.ndarray, chunks: list[ChunkRecord], k: int = 20
+) -> dict[str, Any]:
     """用自身向量检索全库，验证「每个块至少能把自己排到第一」。
 
     向量已归一化，点积即余弦。抽样而非全量：全库自检索是 O(n²)，几百块也会明显拖慢
@@ -68,7 +71,9 @@ def self_retrieval_check(vectors: np.ndarray, chunks: list[dict], k: int = 20) -
     }
 
 
-def duplicate_impact(vectors: np.ndarray, chunks: list[dict], topk: int = 5) -> dict:
+def duplicate_impact(
+    vectors: np.ndarray, chunks: list[ChunkRecord], topk: int = 5
+) -> dict[str, Any]:
     """量化模板化重复块对 top-k 的挤占程度。
 
     取 20 个样本做 top-5 邻域统计，看结果里有几个席位被自身重复组占走。这是语料
@@ -104,7 +109,9 @@ def duplicate_impact(vectors: np.ndarray, chunks: list[dict], topk: int = 5) -> 
     }
 
 
-async def avector_checks(vectors: np.ndarray, chunks: list[dict], texts: list[str]) -> list[Check]:
+async def avector_checks(
+    vectors: np.ndarray, chunks: list[ChunkRecord], texts: list[str]
+) -> list[Check]:
     """对内存里的向量矩阵做 I1–I7 断言（形状、维度、归一化、有限值、稳定性）。
 
     I6 用同一句文本连编两次取余弦：TEI 侧若因批处理切分或 float16 引入抖动，这一项会
@@ -123,13 +130,11 @@ async def avector_checks(vectors: np.ndarray, chunks: list[dict], texts: list[st
     v1 = (await aembed_texts([probe]))[0]
     v2 = (await aembed_texts([probe]))[0]
     return _assert_vectors(vectors, chunks, float(v1 @ v2))
-    probe = texts[0]
-    v1 = (await aembed_texts([probe]))[0]
-    v2 = (await aembed_texts([probe]))[0]
-    return _assert_vectors(vectors, chunks, float(v1 @ v2))
 
 
-def _assert_vectors(vectors: np.ndarray, chunks: list[dict], stability: float) -> list[Check]:
+def _assert_vectors(
+    vectors: np.ndarray, chunks: list[ChunkRecord], stability: float
+) -> list[Check]:
     """I1–I7 的判定本体；稳定性得分由调用方按各自传输方式取得。"""
     norms = np.linalg.norm(vectors, axis=1)
     # 容差 1e-5 而非要求严格等于 1：float32 归一化后的范数自带 1e-7 量级误差，
@@ -165,7 +170,7 @@ def _assert_vectors(vectors: np.ndarray, chunks: list[dict], stability: float) -
 async def acollection_checks(
     client: AsyncQdrantClient,
     col: CollectionInfo,
-    chunks: list[dict],
+    chunks: list[ChunkRecord],
     dim: int,
     idx_ok: bool,
     idx_n: int,
@@ -200,7 +205,7 @@ async def acollection_checks(
 def _assert_collection(
     fetched: list[Any],
     col: CollectionInfo,
-    chunks: list[dict],
+    chunks: list[ChunkRecord],
     dim: int,
     idx_ok: bool,
     idx_n: int,

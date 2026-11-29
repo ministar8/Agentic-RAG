@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import tempfile
 import unittest
@@ -83,7 +84,7 @@ class MetaGateTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.meta.exists(), "断言失败却写了元数据，残缺集合会被判新鲜")
         self.assertTrue((self.dir / "index_report.md").exists(), "失败时报告仍应写出")
 
-    async def test_failed_build_keeps_previous_meta_untouched(self):
+    async def test_failed_result_without_rebuild_keeps_previous_meta(self):
         self.meta.write_text(json.dumps({"count": 491, "old": True}), encoding="utf-8")
         await self._run(failing=True)
         self.assertTrue(json.loads(self.meta.read_text(encoding="utf-8")).get("old"))
@@ -117,7 +118,7 @@ class FreshnessTests(unittest.IsolatedAsyncioTestCase):
             p.start()
             self.addCleanup(p.stop)
         self.meta.write_text(
-            json.dumps({"count": 491, "chunks_sha256": indexer.sha256_of(self.chunks)}),
+            json.dumps({"count": 491, "chunks_sha256": indexer.sha256_text_file(self.chunks)}),
             encoding="utf-8",
         )
 
@@ -146,10 +147,78 @@ class FreshnessTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(ok)
         self.assertIn("chunks.jsonl", why)
 
+    async def test_crlf_chunks_match_lf_meta(self):
+        self.chunks.write_bytes(b"same content\r\n")
+        self.meta.write_text(
+            json.dumps(
+                {
+                    "count": 491,
+                    "chunks_sha256": hashlib.sha256(b"same content\n").hexdigest(),
+                }
+            ),
+            encoding="utf-8",
+        )
+        ok, why = await self._check(_Client(count=491))
+        self.assertTrue(ok, why)
+
     async def test_missing_meta_detected(self):
         self.meta.unlink()
         ok, _ = await self._check(_Client(count=491))
         self.assertFalse(ok)
+
+
+class BuildIndexGateTests(unittest.IsolatedAsyncioTestCase):
+    """向量断言失败不得破坏旧集合；破坏性重建前必须让旧元数据失效。"""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.meta = Path(tmp.name) / "index_meta.json"
+        self.meta.write_text('{"count": 2, "old": true}', encoding="utf-8")
+        self.chunks = [
+            {"chunk_id": "A01#001", "text": "甲", "dup_group": ""},
+            {"chunk_id": "A01#002", "text": "乙", "dup_group": ""},
+        ]
+        self.vectors = np.eye(2, dtype=np.float32)
+        client = SimpleNamespace(
+            get_collection=AsyncMock(return_value=SimpleNamespace(points_count=2))
+        )
+        self.rebuild = AsyncMock(return_value={"count": 2, "dim": 2})
+        self.get_client = AsyncMock(return_value=client)
+        self.vector_checks = AsyncMock(return_value=[("I1", True, "ok")])
+        patches = [
+            patch.object(C, "INDEX_META", self.meta),
+            patch.object(indexer, "load_chunks", return_value=({}, self.chunks)),
+            patch.object(indexer, "aembed_texts", new=AsyncMock(return_value=self.vectors)),
+            patch.object(indexer, "avector_checks", new=self.vector_checks),
+            patch.object(indexer, "aserved_norm_probe", new=AsyncMock(return_value=1.0)),
+            patch.object(indexer.vs, "get_async_client", new=self.get_client),
+            patch.object(indexer.vs, "arebuild_collection", new=self.rebuild),
+            patch.object(indexer.vs, "await_for_index", new=AsyncMock(return_value=(True, 2))),
+            patch.object(indexer, "acollection_checks", new=AsyncMock(return_value=[])),
+        ]
+        for item in patches:
+            item.start()
+            self.addCleanup(item.stop)
+
+    async def test_vector_failure_keeps_old_collection_and_meta(self) -> None:
+        self.vector_checks.return_value = [("I6", False, "不稳定")]
+        result = await indexer.build_index()
+        self.assertIsNone(result["col"])
+        self.rebuild.assert_not_awaited()
+        self.get_client.assert_not_awaited()
+        self.assertTrue(self.meta.exists())
+
+    async def test_rebuild_invalidates_meta_before_drop(self) -> None:
+        async def rebuild(*args, **kwargs):
+            self.assertFalse(self.meta.exists(), "旧元数据必须在 drop 前失效")
+            return {"count": 2, "dim": 2}
+
+        self.rebuild.side_effect = rebuild
+        result = await indexer.build_index()
+        self.assertIsNotNone(result["col"])
+        self.rebuild.assert_awaited_once()
+        self.assertFalse(self.meta.exists())
 
 
 class HealthCollectionTests(unittest.IsolatedAsyncioTestCase):

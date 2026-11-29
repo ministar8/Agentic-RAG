@@ -40,16 +40,15 @@
 |---|---|---|
 | `retrieval_eval` | `python -m evals.retrieval_eval` | 六步检索链的分档增益（0.764 → 0.833） |
 | `qdrant_consistency` | `python -m evals.qdrant_consistency` | 换后端是否改变语义（450/450 分数一致） |
-| `qdrant_ef_curve` | `python -m evals.qdrant_ef_curve` | ANN 相对 exact 的召回损失与延迟 |
-| `vectorization_experiments` | `python -m evals.vectorization_experiments` | 切分 / 前缀 / 维度的对照实验 |
-| `prefix_significance` | `python -m evals.prefix_significance` | 查询前缀方案的显著性检验 |
-| `hard_set_diagnosis` | `python -m evals.hard_set_diagnose` | 难集的首轮退化幅度 + `assess` 判据敏感度 |
-| `dup_cap_scan` | `python -m evals.dup_cap_scan` | 近重复 gram 频次上限的标定曲线（证明语义正确判据 ≠ 最优降权判据） |
-| `assess_criterion` | `python -m evals.assess_criterion` | 自纠正判据可行性：检索侧信号判别力 + oracle 改写挽回上界（不花钱） |
+| `dup_cap_scan` | `python -m evals.dup_cap_scan` | 近重复 gram 频次上限的标定曲线 |
+| `group_docs_scan` | `python -m evals.group_docs_scan` | 文档分组份数、覆盖与 token 成本 |
 | `graph_eval` | `python -m evals.graph_eval --channel-id X --model Y --limit N` | 生成侧质量与判据信号（**会产生 API 费用**） |
-| `decomposition_eval` | `python -m evals.decomposition_eval` | 多意图分解：上界 / 触发器口径 / 合并策略 / 全集净效果（免费） |
+| `decomposition_eval` | `python -m evals.decomposition_eval` | 多意图/多地域分解的触发器、合并策略与净效果 |
+| `graph_eval_e2e_*` | `python -m evals.e2e_probe --cases ...` | FastAPI/SSE 全链路真模型验收（付费） |
 
-前五组服务检索层，最后一组服务编排层——同样按服务对象分开看。
+`qdrant_ef_curve`、`vectorization_experiments`、`prefix_significance`、`hard_set_diagnosis`、
+`assess_criterion`、`rewrite_ceiling` 等报告保留为历史证据，对应一次性脚本已清理，不再作为当前验收入口；
+历史报告正文中的旧命令只代表当时跑法。
 
 ## 约定
 

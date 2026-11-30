@@ -165,7 +165,7 @@ export PYTHONIOENCODING=utf-8 PYTHONUTF8=1 NO_PROXY=localhost,127.0.0.1
 PY=/d/Anaconda/envs/Agentic-RAG/python.exe
 
 $PY -m src.service.health                     # 需 6 项 PASS（Qdrant / TEI 在跑）
-$PY -m src.service.app --port 8000            # 另一终端
+$PY -m src.service.main --port 8000            # 另一终端
 $PY -m evals.e2e_probe --per-type 10          # 40 题端到端，约 21 分钟，产生费用
 $PY -m evals.graph_eval --reeval              # 只重算覆盖率，不产生费用
 ```

@@ -1,7 +1,9 @@
 """提示词加载：文本放 .md，代码只负责读取、展开、渲染。
 
-每个 .md 用一行 `---USER---` 分隔 system 段与 user 段；共享片段用严格整行标记
-`@@INCLUDE: name@@` 引入 `_partials/<name>.md`（先于模板解析替换，不递归）。
+每个 .md 可用一行 `---USER---` 分隔 system 段与 user 段；user 段可省略——只有
+system 段的提示词（如 `answer`）由 agent 的消息与工具结果承担问题与证据，
+不再在模板里渲染。共享片段用严格整行标记 `@@INCLUDE: name@@` 引入
+`_partials/<name>.md`（先于模板解析替换，不递归）。
 占位符沿用 `ChatPromptTemplate` 的 `{name}` 语法（字面花括号写双花括号）。
 
 机制：
@@ -25,10 +27,11 @@ _SEP = "---USER---"
 _INCLUDE_RE = re.compile(r"^@@INCLUDE:[ \t]*([a-z_]+)[ \t]*@@$", re.MULTILINE)
 
 # 名称 → 占位符契约。新增提示词 = 加一行 + 加一个文件。
+# `answer` 只有 system 段：问题、历史与证据由 agent 消息与 ToolMessage 承担，无占位符。
 PROMPTS: dict[str, tuple[str, ...]] = {
     "assess": ("evidence", "question"),
     "rewrite": ("question", "reason", "tried", "history"),
-    "answer": ("question", "history", "evidence", "degraded_note"),
+    "answer": (),
 }
 
 _TEMPLATE_CACHE: dict[str, ChatPromptTemplate] = {}
@@ -71,11 +74,12 @@ def load(name: str) -> ChatPromptTemplate:
     template = _TEMPLATE_CACHE.get(key)
     if template is None:
         system, _, user = raw.partition(_SEP)
-        if not user.strip():
-            raise ValueError(f"{path.name} 缺少 {_SEP} 分隔行")
-        template = ChatPromptTemplate.from_messages(
-            [("system", system.strip()), ("human", user.strip())]
-        )
+        if not system.strip():
+            raise ValueError(f"{path.name} 缺少 system 段")
+        parts: list[tuple[str, str]] = [("system", system.strip())]
+        if user.strip():
+            parts.append(("human", user.strip()))
+        template = ChatPromptTemplate.from_messages(parts)
         _TEMPLATE_CACHE[key] = template
     actual = tuple(sorted(template.input_variables))
     expected = tuple(sorted(PROMPTS[name]))
@@ -120,7 +124,7 @@ def validate() -> None:
     """启动期校验：契约一致 + 哑值/空值剖面渲染 + 卫生不变量。
 
     空值剖面覆盖「非降级 / 空字段」线上路径；空字段产生的合法空行不计三连换行
-    违规（故 no_blank_run 只对哑值剖面）。降级 / 空历史语义断言在 test_prompts.py。
+    违规（故 no_blank_run 只对哑值剖面）。只有 system 段的提示词无占位符，两个剖面等价。
     """
     for name, variables in PROMPTS.items():
         template = load(name)

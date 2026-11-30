@@ -9,15 +9,15 @@
 ## 0. 三十秒速览
 
 工程已完整：离线链、六步检索、`agents/` 模型驱动编排、FastAPI + SSE、会话 CRUD、前端。
-当前 **469 项离线测试全过**、`mypy src` 零错误、Ruff / check_deps 通过；`data/eval/reports/` 有 32 份报告。
+当前 **515 项离线测试全过**、`mypy src` 零错误、Ruff / check_deps 通过；`data/eval/reports/` 有 32 份报告。
 
 在线编排只有：
 
 ```text
-route → policy_qa / chitchat / out_of_scope → finalize
+route → policy / smalltalk / offtopic → finalize
 ```
 
-`policy_qa` 是 `create_agent` 子图，模型自主决定是否调 `rag_search`。
+`policy` 是 `create_agent` 子图，模型自主决定是否调 `rag_search`。
 历史 workflow 与复现脚本已删除，相关实验报告保留为历史证据。
 
 ## 1. 环境
@@ -42,7 +42,7 @@ route → policy_qa / chitchat / out_of_scope → finalize
 | 编排闸门 | `LLM_PROVIDER=stub python -m src.agents.run "<query>" --stream` |
 | 450 题评测 | `python -m evals.retrieval_eval` |
 | 分解实验 | `python -m evals.decomposition_eval` |
-| 生成侧评测 | `python -m evals.graph_eval --channel-id X --model Y --limit N`（付费） |
+| 生成侧报告重算 | `python -m evals.graph_eval --reeval`（不调模型；付费入口已随 generate 节点删除而停用） |
 | 端到端探针 | `python -m evals.e2e_probe --cases ... --timeout 600 --tag <run-id>`（完整 evidence/trace/SSE error，付费） |
 | 端到端报告重算 | `python -m evals.e2e_probe --reeval`（不调模型，保留旧汇总并重算引用合法率） |
 
@@ -98,7 +98,7 @@ aretrieve(query, *, top_k=5, exact=True, group_docs=None, ...) -> EvidencePack
 
 ### 4.3 编排与 Tool
 
-- 图：`route → policy_qa / chitchat / out_of_scope → finalize`，节点拆为 route_node / policy_node / finalize_node。
+- 图：`route → policy / smalltalk / offtopic → finalize`，节点拆为 route_node / policy_node / finalize_node。
 - 路由使用 LangChain Structured Output（`RouteResult`），接收本轮问题与最近 3 轮问答上下文；`source` 由程序设置。
 - `AgentState`：`messages/turn/route/status/trace/meta/history`。
 - `messages` 全量进入外层 checkpoint；policy 子图 `checkpointer=False`，模型只读最近 3 个完整轮次。
@@ -162,7 +162,7 @@ aretrieve(query, *, top_k=5, exact=True, group_docs=None, ...) -> EvidencePack
 ```bash
 export PYTHONIOENCODING=utf-8 PYTHONUTF8=1 NO_PROXY=localhost,127.0.0.1
 PY=/d/Anaconda/envs/Agentic-RAG/python.exe
-$PY -m unittest discover -s tests -t tests     # 469 项 OK
+$PY -m unittest discover -s tests -t tests     # 515 项 OK
 $PY -m ruff check .
 $PY -m ruff format --check .
 $PY scripts/check_deps.py

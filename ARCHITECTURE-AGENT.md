@@ -17,13 +17,13 @@
 ## 2. 拓扑
 
 ```text
-START → route ─┬─ policy_qa（最近 3 轮 → create_agent）→ finalize → END
-               ├─ chitchat（固定回复）────────────────→ finalize → END
-               └─ out_of_scope（固定拒答）────────────→ finalize → END
+START → route ─┬─ policy（最近 3 轮 → create_agent）→ finalize → END
+               ├─ smalltalk（固定回复）────────────────→ finalize → END
+               └─ offtopic（固定拒答）────────────→ finalize → END
 ```
 
-- `route`：规则寒暄短路 → 带最近对话上下文的结构化判定（`RouteResult`）→ 原始 JSON 回退 → 失败升格到 `policy_qa`。
-- `policy_qa`：`create_agent` 子图，模型自主决定是否调用 `rag_search`；工具侧硬限制同一轮最多 2 次。
+- `route`：规则寒暄短路 → 带最近对话上下文的结构化判定（`RouteResult`）→ 原始 JSON 回退 → 失败升格到 `policy`。
+- `policy`：`create_agent` 子图，模型自主决定是否调用 `rag_search`；工具侧硬限制同一轮最多 2 次。
 - `finalize`：派生 `status` / `trace` / `history`，不写重复的答案或证据字段。
 - `RECURSION_LIMIT=25`：框架级工具循环刹车。
 
@@ -117,7 +117,7 @@ history
 
 ## 9. 服务与组合根
 
-`service.app` lifespan 组装：
+`service.main` lifespan 组装：
 
 - `build_retrieval_context()`
 - `build_chat_model` 作为 `ChatModelFactory`
@@ -131,7 +131,7 @@ history
 ## 10. 验证
 
 ```bash
-python -m unittest discover -s tests -t tests   # 469 项
+python -m unittest discover -s tests -t tests   # 515 项
 ruff check .
 ruff format --check .
 python scripts/check_deps.py
@@ -150,7 +150,7 @@ LLM_PROVIDER=stub python -m src.agents.run "企业开立基本存款账户需要
 ## 11. 已知边界
 
 - 会话占用锁只在单进程有效；多 worker 需分布式锁或数据库约束。
-- checkpointer 代码默认 `memory`；持久化部署显式使用 `sqlite`，PostgreSQL 迁移见 `DESIGN-PG-CHECKPOINTER.md`。
+- checkpointer 生产服务固定使用 `sqlite`；`memory` 仅测试显式使用，PostgreSQL 迁移见 `DESIGN-PG-CHECKPOINTER.md`。
 - 模型上下文按 3 轮裁剪，但 checkpoint 仍保存完整消息，存储仍会随轮次增长。
 - 最近类型整理、消息裁剪与回调修复后，尚未重跑付费真模型端到端评测。
 - 前端浏览器验收尚未完成。

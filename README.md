@@ -16,7 +16,7 @@
 引用越界 1/40、平均 32.0s（TTFT 13.6s，p90 46.9s）、覆盖率 0.622，
 生成侧 100 题引用合法率 100%、引用覆盖率留出集 0.600。
 上述真模型结果早于最近的类型契约整理、messages 上下文裁剪、路由 Structured Output 与异步回调修复，尚未重跑。
-当前工程闸门：**469 项离线测试、`mypy src` 零错误、Ruff、check_deps 均通过**。
+当前工程闸门：**515 项离线测试、`mypy src` 零错误、Ruff、check_deps 均通过**。
 
 > ✅ **Batch B 已回退（2026-11-27）**：表格渲染在 450 题上 tier1 −3.56pp，生成侧 12 题 A/B
 > 数值正确率无差异（见 `data/eval/reports/table_render_ab.md`），因此撤掉接线、重建回扁平行语料。
@@ -39,8 +39,8 @@
 | 提示词 | `src/prompts/`：answer / rewrite + 3 个共享片段 + `prompt_sha` 溯源 | ✅ 完成 |
 | 会话记忆 | `src/memory/sessions.py`：checkpoint 读投影 + 3 轮侧栏窗口；模型上下文最近 3 轮 | ✅ 短期完成 |
 | 评测数据 | `benches/bench_450.jsonl`（450）+ `benches/bench_hard.jsonl`（100，规则扰动） | ✅ 已生成，可复现 |
-| 服务 / 前端 | `src/service/`（10 文件）：8 个路由、SSE、会话 CRUD、统一异常、模型选择 | ✅ stub 下验通 |
-| 单元测试 | `tests/`：31 个 Python 文件 | ✅ **469 项全过**（约 4 秒，不联网） |
+| 服务 / 前端 | `src/service/`（9 个功能文件 + `__init__.py`）：`main` 组合根、8 个路由、SSE、会话 CRUD、统一异常、健康自检、模型选择 | ✅ stub 下验通 |
+| 单元测试 | `tests/`：38 个 Python 文件 | ✅ **515 项全过**（约 7 秒，不联网） |
 | 类型检查 | `mypy src` | ✅ **62 个源文件零错误** |
 | 生成（真模型） | 请求带 `channel_id` + `model`，或 `LLM_PROVIDER=openai` + `.env.local` | ✅ 三渠道可用（aliyun / deepseek / xiaomi）；默认 provider 仍 stub |
 | 生成侧评测 | `evals/graph_eval.py`：引用合法率 / 无引用断言 / hedging / 答案长度 | ✅ 100 题实测（10 试点 + 20 开发 + 80 留出），引用合法率 100%、覆盖率 0.553/0.617/0.600 |
@@ -85,7 +85,7 @@ httpx>=0.28,<1
 | 控制流 | LangGraph 1.2.20 + `create_agent` | 节点、条件边、reducer、checkpointer；工具调用权归模型 |
 | 检索 | 零框架 | 六步链、`retrieval/` 零框架依赖，封装成一个 `StructuredTool` |
 | 模型 | 自实现 OpenAI 兼容 `BaseChatModel` | 原生 `_agenerate` / `_astream`；429/5xx/网络重试，4xx 不重试 |
-| 会话状态 | LangGraph checkpointer | `memory`（默认）/ `sqlite`（持久化）；模型只读最近 3 轮，checkpoint 全量保存 |
+| 会话状态 | LangGraph checkpointer | `sqlite`（服务默认，重启不丢）；`memory` 仅测试显式使用；模型只读最近 3 轮，checkpoint 全量保存 |
 | 服务 | FastAPI + uvicorn | 8 个路由；SSE + 静态页；`ChatService` / `SessionService` 分层 |
 | 前端 | 纯 HTML / CSS / JS | 无构建、无 CDN，图标内联 |
 
@@ -107,13 +107,15 @@ Agentic-RAG/
 │   │                         route_node / policy_node / finalize_node / nodes / graph /
 │   │                         response / run / metrics
 │   ├── prompts/             answer.md / rewrite.md / assess.md + _partials/
-│   ├── service/             10 文件：app / routes / chat / session_service / session_access / contracts / errors / health / store
+│   ├── service/             9 功能文件 + __init__：main / routes / chat /
+│   │                         session_service / session_access / contracts / errors /
+│   │                         health / store
 │   └── memory/              sessions.py（checkpoint 读投影）
 ├── evals/                   25 个评测与数据生成脚本（不进服务进程）
 ├── data/eval/               benches/（题库）+ reports/（32 份报告）
 ├── scripts/                 check_deps.py + 数据运维脚本
 ├── static/                  index.html · app.js · style.css（纯 HTML 前端）
-└── tests/                   31 个 Python 文件，469 个测试方法
+└── tests/                   38 个 Python 文件，515 个测试方法
 ```
 
 **依赖方向**（由 `scripts/check_deps.py` 静态检查，78 个在线链文件、14 个 retrieval 文件）：
@@ -266,8 +268,8 @@ OK **859**、`RERANK_LOST` **168**、`RECALL_MISS` **58**、`WRONG_VERSION` **16
 > MRR 0.9071、U05 降权 0.8335。`tables.py` 与 `test_tables.py` 已删除（2026-11-27），实验代码不留在
 > 工作树；结论与数据见 `reports/batch_b_table_ablation.md`、`reports/table_render_ab.md`。
 
-**编排**（模型驱动）：`route → policy_qa / chitchat / out_of_scope → finalize`。
-`policy_qa` 是 `create_agent` 子图，由模型自主决定是否调工具；工具输入只有 `query`，
+**编排**（模型驱动）：`route → policy / smalltalk / offtopic → finalize`。
+`policy` 是 `create_agent` 子图，由模型自主决定是否调工具；工具输入只有 `query`，
 同一轮最多检索 2 次，多次检索按 chunk_id 去重、rank 连续并返回累计证据。`route` 接收最近 3 轮问答上下文，
 带 `tags=["nostream"]`，路由 JSON 不进答案流。policy 最终答案使用 `AnswerDraft` 结构化输出，
 程序校验 `evidence_ranks` 并渲染引用；校验前不推 token，校验后通过 done 返回完整答案。
@@ -348,11 +350,11 @@ python -m src.retrieval.chain "企业开立基本存款账户需要什么材料�
 LLM_PROVIDER=stub python -m src.agents.run "企业开立基本存款账户需要什么材料？" --stream
 
 # 服务 + 前端（需 Qdrant / TEI 已起，否则 lifespan 自检会挡启动）
-python -m src.service.app --host 127.0.0.1 --port 8000
+python -m src.service.main --host 127.0.0.1 --port 8000
 # 浏览器打开 http://127.0.0.1:8000
 
 # 测试与静态检查（不联网、不需外部服务）
-python -m unittest discover -s tests -t tests          # 486 项，约 4 秒
+python -m unittest discover -s tests -t tests          # 515 项，约 7 秒
 ruff check . && ruff format --check .                  # 当前全过
 python scripts/check_deps.py                           # 架构边界，exit 0 通过
 mypy src                                               # 当前零错误

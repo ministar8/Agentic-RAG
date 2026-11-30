@@ -295,8 +295,7 @@ CHANNEL_CONFIGS: dict[str, ChannelConfig] = {
     },
 }
 
-# 会话状态的存储后端（U04：先只做短期）。见 infra/checkpointer.py
-CHECKPOINTER_KIND = _str("CHECKPOINTER_KIND", "memory")
+# 服务会话状态统一持久化到 SQLite；memory 仅由测试显式创建。
 
 # ---------------------------------------------------------------- 编排
 # 自纠正判据模式。heuristic = 零参数判据、不调模型；llm = ISSUP 式模型评判、
@@ -355,7 +354,6 @@ if __name__ == "__main__":
         ("LLM_TEMPERATURE", LLM_TEMPERATURE),
         ("LLM_TIMEOUT", LLM_TIMEOUT),
         ("LLM_RETRIES", LLM_RETRIES),
-        ("CHECKPOINTER_KIND", CHECKPOINTER_KIND),
         ("ASSESS_MODE", ASSESS_MODE),
     ]
     print(f"ROOT = {ROOT}")

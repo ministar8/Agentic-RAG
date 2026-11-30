@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import hashlib
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from src import prompts as P
-from src.agents.prompt import TOOL_GUIDE_VERSION, answer_system_prompt
+from src.agents.prompt import (
+    TOOL_GUIDE,
+    TOOL_GUIDE_SHA,
+    TOOL_GUIDE_VERSION,
+    answer_system_prompt,
+)
 
 
 class RenderTests(unittest.TestCase):
@@ -17,8 +23,16 @@ class RenderTests(unittest.TestCase):
             tmpl = P.load(name)
             self.assertEqual(tuple(sorted(tmpl.input_variables)), tuple(sorted(variables)))
             msgs = tmpl.format_messages(**{v: "x" for v in variables})
-            self.assertEqual(len(msgs), 2)
+            self.assertGreaterEqual(len(msgs), 1)
             self.assertTrue(all(isinstance(m.content, str) for m in msgs))
+
+    def test_answer_is_system_only(self):
+        """answer 由 agent 消息承担问题与证据：模板只能有 system 段、不能有占位符。"""
+        tmpl = P.load("answer")
+        self.assertEqual(len(tmpl.messages), 1)
+        self.assertEqual(tmpl.input_variables, [])
+        self.assertEqual(P.PROMPTS["answer"], ())
+        self.assertIn("【规则】", tmpl.messages[0].prompt.template)
 
     def test_contract_mismatch_raises(self):
         with mock.patch.dict(P.PROMPTS, {"answer": P.PROMPTS["answer"] + ("bogus",)}):
@@ -26,16 +40,10 @@ class RenderTests(unittest.TestCase):
                 P.load("answer")
 
     def test_include_expanded(self):
-        system = P.load("rewrite").messages[0].prompt.template
+        system = P.load("answer").messages[0].prompt.template
         self.assertIn("领域为对公账户运营制度", system)
-        self.assertIn("不得作为事实来源", system)
+        self.assertIn("依据证据回答", system)
         self.assertNotIn("@@INCLUDE", system)
-
-    def test_stub_detection_phrase_preserved(self):
-        system = P.load("rewrite").messages[0].prompt.template
-        self.assertIn("任务：改写查询", system)
-        answer_system = P.load("answer").messages[0].prompt.template
-        self.assertNotIn("任务：改写查询", answer_system)
 
 
 class ToolGuideTests(unittest.TestCase):
@@ -44,6 +52,17 @@ class ToolGuideTests(unittest.TestCase):
         self.assertIn("全部显式地域", guide)
         self.assertIn("多地比较首次查询就要覆盖所有地域", guide)
         self.assertEqual(TOOL_GUIDE_VERSION, "2026-11-29.3")
+
+    def test_tool_guide_sha_matches_content(self):
+        expected = hashlib.sha256(TOOL_GUIDE.encode("utf-8")).hexdigest()[:8]
+        self.assertEqual(TOOL_GUIDE_SHA, expected)
+
+    def test_production_prompt_has_no_conflicting_citation_instruction(self):
+        guide = answer_system_prompt()
+        self.assertIn("每条结论必须有对应证据", guide)
+        self.assertIn("不得自行在 text 中", guide)
+        self.assertNotIn("每条结论后用 [编号] 标注来源", guide)
+        self.assertNotIn("请回答，并在每条结论后标注 [编号]", guide)
 
 
 class IncludeTests(unittest.TestCase):
@@ -82,20 +101,20 @@ class IncludeTests(unittest.TestCase):
 
 class CacheTests(unittest.TestCase):
     def test_same_content_same_object(self):
-        self.assertIs(P.load("rewrite"), P.load("rewrite"))
+        self.assertIs(P.load("answer"), P.load("answer"))
 
     def test_partial_change_invalidates_cache(self):
-        old = P.load("rewrite")
+        old = P.load("answer")
         orig = P._read_partial
 
         def fake(name):
             return "改动后的领域语境" if name == "domain" else orig(name)
 
         with mock.patch.object(P, "_read_partial", side_effect=fake):
-            new = P.load("rewrite")
+            new = P.load("answer")
         self.assertIsNot(new, old)
         self.assertIn("改动后的领域语境", new.messages[0].prompt.template)
-        self.assertIs(P.load("rewrite"), old)
+        self.assertIs(P.load("answer"), old)
 
 
 class ShaTests(unittest.TestCase):
@@ -128,34 +147,36 @@ class ValidateTests(unittest.TestCase):
         P.validate()
 
     def test_validate_catches_mismatch(self):
-        with mock.patch.dict(P.PROMPTS, {"rewrite": P.PROMPTS["rewrite"] + ("bogus",)}):
+        with mock.patch.dict(P.PROMPTS, {"answer": P.PROMPTS["answer"] + ("bogus",)}):
             with self.assertRaises(ValueError):
                 P.validate()
 
 
-class DegradedRenderTests(unittest.TestCase):
-    def _user(self, **kw):
-        base = dict(question="问", history="（无）", evidence="[1] 证据内容")
-        base.update(kw)
-        return P.load("answer").format_messages(**base)[-1].content
+class SystemOnlyTests(unittest.TestCase):
+    def test_missing_user_segment_is_allowed(self):
+        with tempfile.TemporaryDirectory() as d:
+            dp = Path(d)
+            (dp / "_partials").mkdir()
+            (dp / "answer.md").write_text("只有 system 段", encoding="utf-8")
+            with (
+                mock.patch.object(P, "_DIR", dp),
+                mock.patch.object(P, "_PARTIAL_DIR", dp / "_partials"),
+            ):
+                tmpl = P.load("answer")
+        self.assertEqual(len(tmpl.messages), 1)
+        self.assertEqual(tmpl.messages[0].prompt.template, "只有 system 段")
 
-    def test_non_degraded_no_stray_blank(self):
-        user = self._user(degraded_note="")
-        self.assertTrue(user.endswith("。"))
-        self.assertNotIn("\n\n\n", user)
-        self.assertEqual(user, user.rstrip())
-
-    def test_degraded_separated(self):
-        note = "\n\n" + P.partial("degraded")
-        user = self._user(degraded_note=note)
-        self.assertIn("\n\n注意：本轮检索证据不足", user)
-        self.assertNotIn("\n\n\n", user)
-        self.assertEqual(user, user.rstrip())
-
-    def test_empty_history_render(self):
-        user = self._user(history="（无）", degraded_note="")
-        self.assertIn("（无）", user)
-        self.assertNotIn("\n\n\n", user)
+    def test_empty_system_segment_is_rejected(self):
+        with tempfile.TemporaryDirectory() as d:
+            dp = Path(d)
+            (dp / "_partials").mkdir()
+            (dp / "answer.md").write_text("---USER---\n只有 user", encoding="utf-8")
+            with (
+                mock.patch.object(P, "_DIR", dp),
+                mock.patch.object(P, "_PARTIAL_DIR", dp / "_partials"),
+            ):
+                with self.assertRaises(ValueError):
+                    P.load("answer")
 
 
 if __name__ == "__main__":

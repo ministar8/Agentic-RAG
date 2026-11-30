@@ -280,7 +280,10 @@ class SessionStore:
             )
             if cur.rowcount == 0:
                 return None
-        return self.get(owner, thread_id)
+            row = conn.execute(
+                "SELECT * FROM sessions WHERE thread_id=? AND owner=?", (thread_id, owner)
+            ).fetchone()
+        return self._row(row)
 
     def delete(self, owner: str, thread_id: str) -> bool:
         """删元数据，返回是否删到了行（用于区分 404 与 204）。"""
@@ -323,8 +326,7 @@ class SessionStore:
             row = conn.execute("SELECT * FROM sessions WHERE thread_id=?", (thread_id,)).fetchone()
         meta = self._row(row)
         if meta is None:
-            # 只有「刚插进去就被并发删除」才会走到；不抛异常，交给图跑完由路由收尾
-            return SessionMeta(thread_id, owner, asked, ts, ts)
+            raise RuntimeError(f"touch 后未读到会话元数据：{thread_id}")
         return meta
 
 

@@ -28,11 +28,11 @@ def recent_turn_messages(
 
 
 def current_turn_messages(messages: Sequence[BaseMessage]) -> list[BaseMessage]:
-    """取最近一条用户消息之后的当前轮消息。"""
+    """取最近一条用户消息之后的当前轮消息；没有用户轮次时返回空列表。"""
     for index in range(len(messages) - 1, -1, -1):
         if isinstance(messages[index], HumanMessage):
             return list(messages[index + 1 :])
-    return list(messages)
+    return []
 
 
 def recent_dialogue_context(

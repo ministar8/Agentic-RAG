@@ -38,7 +38,7 @@
 
 - 默认 `LLM_PROVIDER=stub`；真模型三渠道（aliyun / deepseek / xiaomi）已打通并做过 40 题端到端实测。
 - 最近的类型契约整理与异步回调修复后，尚未重跑付费真模型端到端评测。
-- `mypy src` 已零错误；469 项离线测试、Ruff、check_deps 均通过。
+- `mypy src` 已零错误；515 项离线测试、Ruff、check_deps 均通过。
 - 启发式判据与改写干预已被否证；历史结论保留，不再接回在线链。
 
 ## 2. 常用命令
@@ -61,7 +61,7 @@ $env:PYTHONUTF8 = "1"
 
 ```powershell
 python scripts/check_deps.py
-python -m unittest discover -s tests -t tests   # 469 项，全离线
+python -m unittest discover -s tests -t tests   # 515 项，全离线
 ruff check .
 ruff format --check .
 mypy src                                       # 当前零错误
@@ -73,7 +73,7 @@ mypy src                                       # 当前零错误
 $env:NO_PROXY = "localhost,127.0.0.1"
 python -m src.service.health
 python -m src.service.health --probe-llm         # 会发真实请求，可能计费
-python -m src.service.app --host 127.0.0.1 --port 8000
+python -m src.service.main --host 127.0.0.1 --port 8000
 ```
 
 **离线链（会覆盖产物；不要随手全跑）**
@@ -118,36 +118,37 @@ Agentic-RAG/
 │   ├── infra/                9 文件：settings / adapters / embeddings / reranker /
 │   │                         vectorstore / llm / checkpointer / logging
 │   ├── ingestion/           6 文件：loaders / chunking / contract / checks / indexer
-│   ├── retrieval/           14 文件：contracts / ports / context / corpus / bootstrap /
-│   │                         normalize / bm25 / recall / fuse / pack / decompose / chain / pipeline
+│   ├── retrieval/           13 文件：contracts / ports / context / corpus / bootstrap /
+│   │                         normalize / bm25 / recall / fuse / pack / decompose / chain
+│   ├── prompts/              answer.md（仅 system 段）+ _partials/；assess.md / rewrite.md 为归档
 │   ├── tools/                agent_tools.py + contracts.py
-│   ├── agents/               contracts / schemas / messages / router / prompt /
+│   ├── agents/              15 文件：contracts / schemas / messages / router / prompt /
 │   │                         route_node / policy_node / finalize_node / nodes / graph /
-│   │                         response / run / metrics
-│   ├── service/              app / routes / chat / session_service / session_access /
+│   │                         answer / response / run / metrics
+│   ├── service/              main / routes / chat / session_service / session_access /
 │   │                         contracts / errors / health / store
-│   └── memory/               checkpoint 读投影
-├── evals/                    25 个脚本，6941 行
+│   └── memory/               checkpoint 读投影（long_term/ 为空占位）
+├── evals/                    11 个 Python 文件，2663 行
 ├── scripts/                  check_deps.py + 数据运维脚本
 ├── data/                     external / corpus / index / eval
 ├── static/                   纯 HTML 前端
-└── tests/                    31 个 Python 文件，469 个测试方法
+└── tests/                    38 个 Python 文件，515 个测试方法
 ```
 
-当前 `src/` 共 62 个 Python 文件、9832 行；`data/eval/reports/` 有 32 份 Markdown 报告。
+当前 `src/` 共 61 个 Python 文件、9866 行；`data/eval/reports/` 有 32 份 Markdown 报告。
 
 **依赖方向**
 
 ```text
 ingestion/ ──写入──→ infra.vectorstore
-retrieval/ ──→ ports + context；bootstrap/pipeline 组合 infra adapters
+retrieval/ ──→ ports + context；bootstrap 组合 infra adapters
 agents/    ──→ tools.agent_tools ──→ retrieval.chain
 agents/    ──→ infra.llm / checkpointer / prompts
 service/   ──→ agents.run / memory.sessions / infra
 evals/     ──→ infra + retrieval + ingestion（仅开发期）
 ```
 
-`check_deps.py` 检查 78 个在线链文件、14 个 retrieval 文件，强制五条边界：
+`check_deps.py` 检查 77 个在线链文件、13 个 retrieval 文件，强制五条边界：
 在线链禁 ingestion；retrieval 零框架且禁上层；infra 禁上层；共用客户端归 infra；
 retrieval 策略禁直接 import infra（bootstrap/pipeline 例外）；agents 禁 service。
 
@@ -187,9 +188,9 @@ aretrieve(query, *, top_k=5, exact=True, group_docs=None, ...) -> EvidencePack
 当前图：
 
 ```text
-START → route ─┬─ policy_qa（最近 3 轮 → create_agent）→ finalize → END
-               ├─ chitchat（固定回复）────────────────→ finalize → END
-               └─ out_of_scope（固定拒答）────────────→ finalize → END
+START → route ─┬─ policy（最近 3 轮 → create_agent）→ finalize → END
+               ├─ smalltalk（固定回复）────────────────→ finalize → END
+               └─ offtopic（固定拒答）────────────→ finalize → END
 ```
 
 `AgentState` 只有：
@@ -232,7 +233,7 @@ claim 与 `evidence_ranks`，程序校验范围并渲染引用，原始结构化
 - 消息 / 证据 / trace 只在 checkpoint；标题 / 归属 / 时间在 `sessions` 表。
 - 删除顺序：先占用再授权，先 checkpoint 再元数据；不支持删除或忙会话时失败，不破坏元数据。
 - 会话列表当前仍全量扫描 checkpoint 与 store，`limit` 只截断返回；规模化优化需改存储投影。
-- checkpointer 代码默认 `memory`；持久化部署需显式设置 `CHECKPOINTER_KIND=sqlite`，多 worker 仍需换 PostgreSQL，见 `DESIGN-PG-CHECKPOINTER.md`。
+- checkpointer 生产服务固定使用 `sqlite`，持久化到 `data/sessions.db`；`memory` 仅测试显式使用，多 worker 仍需换 PostgreSQL，见 `DESIGN-PG-CHECKPOINTER.md`。
 
 ## 5. 编码规范与反模式
 
@@ -244,7 +245,7 @@ claim 与 `evidence_ranks`，程序校验范围并渲染引用，原始结构化
 - 模块导入用绝对路径；入口用 `python -m src.xxx`。
 - 外部客户端返回结构必须校验；429 / 5xx / 网络错误才重试，4xx 与结构异常立即失败。
 - 测试用 `unittest`，不引 pytest；新增测试必须离线可跑。
-- 生产依赖只在 `service.app` lifespan 与 `retrieval.bootstrap` 组合。
+- 生产依赖只在 `service.main` lifespan 与 `retrieval.bootstrap` 组合。
 
 **反模式**
 
@@ -253,7 +254,7 @@ claim 与 `evidence_ranks`，程序校验范围并渲染引用，原始结构化
 | 在 `retrieval/` import LangChain / LangGraph | 检索算法必须零框架、可独立评测 |
 | 在线链 import `src.ingestion` | 离线数据不能进入服务进程 |
 | 给工具增加 `top_k` / 档位 / 降权参数 | 模型可调参，450 题不可比 |
-| 自研第二套工具循环或把检索逻辑塞进图节点 | 破坏统一工具契约与归因 |
+| 另写第二套工具循环或把检索逻辑塞进图节点 | 破坏统一工具契约与归因 |
 | 把答案 / 问题 / 证据复制进 AgentState | 已有 messages / ToolMessage artifact 真源 |
 | 删除 checkpoint 历史来实现模型上下文裁剪 | 会破坏会话回溯；应裁剪模型输入视图 |
 | 把多意图分解挪成图节点 | 它是确定性检索策略，不是模型决策 |
@@ -282,6 +283,7 @@ claim 与 `evidence_ranks`，程序校验范围并渲染引用，原始结构化
 - 不读 `.env` / `.env.local`；配置校验用 `python -m src.infra.settings`。
 - 付费 API 调用必须先说明模型与题数并获批准。
 - 不擅自提交；提交前 Ruff、format、check_deps、unittest、mypy 全过，不绕过钩子。
+- 文件数 / 测试数 / check_deps 数以实测为准，不转述旧文档；改动影响这些数字时同步 §1 / §2 / §3。
 
 ## 7. 冻结与外部依赖
 

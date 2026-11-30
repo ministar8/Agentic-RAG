@@ -62,7 +62,7 @@ const STATUS_LABEL = {
   ok: "已完成", degraded: "证据不足·降级", citation_invalid: "引用越界",
   empty_query: "需补充问题", retrieval_error: "检索故障", generate_error: "生成失败",
   // 模型驱动编排新增的终态
-  no_retrieval: "未检索", no_evidence: "无相关证据", out_of_scope: "超出范围",
+  no_retrieval: "未检索", no_evidence: "无相关证据", offtopic: "超出范围",
   insufficient_evidence: "证据不足",
 };
 const EXAMPLES = [
@@ -219,7 +219,7 @@ async function loadHealth() {
   } catch {
     els.healthDot.className = "health-dot bad";
     els.healthText.textContent = "服务未连接";
-    els.banner.textContent = "无法连接后端服务，请先运行 python -m src.service.app。";
+    els.banner.textContent = "无法连接后端服务，请先运行 python -m src.service.main。";
     els.banner.classList.add("show");
   }
 }

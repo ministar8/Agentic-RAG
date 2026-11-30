@@ -1,7 +1,7 @@
-"""会话管理测试：创建 / 列表 / 重命名 / 删除 / 归属 / 统一异常信封。
+"""会话 HTTP API 测试：创建 / 列表 / 重命名 / 删除 / 归属 / 对话后自动登记 / 中间件接线。
 
-与 `test_service.py` 的分工：那边管对话与 SSE 帧，这边只管会话生命周期与错误契约。
-会话表用内存 SQLite，每个用例一份；checkpointer 保持默认的内存实现。
+与 `test_service.py` 的分工：那边管对话与 SSE 帧；存储层见 `test_session_store.py`。
+会话表用内存 SQLite，每个用例一份；checkpointer 显式使用内存实现，避免污染仓库 data/。
 """
 
 from __future__ import annotations
@@ -11,8 +11,9 @@ import uuid
 from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
+from langgraph.checkpoint.memory import InMemorySaver
 
-from src.service.app import create_app
+from src.service.main import create_app
 from src.service.store import DEFAULT_TITLE, SessionStore, title_from_question
 
 PACK = {
@@ -27,10 +28,14 @@ PACK = {
 
 class SessionApiTests(unittest.TestCase):
     def setUp(self):
-        self._pf = patch("src.service.app.preflight", new=AsyncMock(return_value=[]))
+        self._pf = patch("src.service.main.preflight", new=AsyncMock(return_value=[]))
         self._pf.start()
+        self._cp = patch(
+            "src.service.main.build_checkpointer", new=AsyncMock(return_value=InMemorySaver())
+        )
+        self._cp.start()
         self._store = patch(
-            "src.service.app.build_session_store", return_value=SessionStore(":memory:")
+            "src.service.main.build_session_store", return_value=SessionStore(":memory:")
         )
         self._store.start()
         # 只替换检索结果：工具是否被调用、调几次仍由真实链路决定
@@ -48,6 +53,7 @@ class SessionApiTests(unittest.TestCase):
     def tearDown(self):
         self.client.__exit__(None, None, None)
         self._aretrieve.stop()
+        self._cp.stop()
         self._store.stop()
         self._pf.stop()
 
@@ -179,6 +185,19 @@ class SessionApiTests(unittest.TestCase):
             "u1 的",
         )
 
+    def test_create_invalid_title_precedes_thread_conflict(self):
+        r = self.client.post("/api/sessions", json={"title": "u1 的"}, headers={"X-User-Id": "u1"})
+        tid = r.json()["session"]["thread_id"]
+        r = self.client.post("/api/sessions", json={"title": "   ", "thread_id": tid})
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.json()["code"], "INVALID_REQUEST")
+        self.assertEqual(
+            self.client.get("/api/sessions", headers={"X-User-Id": "u1"}).json()["sessions"][0][
+                "title"
+            ],
+            "u1 的",
+        )
+
     def test_first_question_titles_empty_session(self):
         # 「新建会话」建出来是默认标题，首问要把它换成问题，否则侧栏永远显示「新会话」
         s = self._create()
@@ -221,7 +240,7 @@ class SessionApiTests(unittest.TestCase):
     def test_rename_legacy_thread_creates_metadata(self):
         tid = str(uuid.uuid4())
         self.client.post("/api/chat", json={"question": "老会话的问题", "thread_id": tid})
-        self.app.state.sessions.delete("local", tid)  # 只剩 checkpoint
+        self.app.state.session_service.sessions.delete("local", tid)  # 只剩 checkpoint
         r = self.client.patch(f"/api/sessions/{tid}", json={"title": "老会话改名"})
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["session"]["title"], "老会话改名")
@@ -237,12 +256,14 @@ class SessionApiTests(unittest.TestCase):
             json={"question": "u1 的私密问题", "thread_id": tid},
             headers={"X-User-Id": "u1"},
         )
-        self.app.state.sessions.delete("u1", tid)  # 老会话对谁都「无主」
+        self.app.state.session_service.sessions.delete("u1", tid)  # 老会话对谁都「无主」
         r = self.client.patch(
             f"/api/sessions/{tid}", json={"title": "抢过来"}, headers={"X-User-Id": "u2"}
         )
         self.assertEqual(r.status_code, 404)
-        self.assertIsNone(self.app.state.sessions.owner_of(tid), "不能借改名把归属抢走")
+        self.assertIsNone(
+            self.app.state.session_service.sessions.owner_of(tid), "不能借改名把归属抢走"
+        )
 
     def test_delete_releases_claim(self):
         from src.service import session_access
@@ -285,7 +306,7 @@ class SessionApiTests(unittest.TestCase):
             headers={"X-User-Id": "u1"},
         )
         # 模拟升级前的老会话：只有 checkpoint，没有 store 行
-        self.app.state.sessions.delete("u1", tid)
+        self.app.state.session_service.sessions.delete("u1", tid)
         r = self.client.post(
             "/api/chat",
             json={"question": "u2 插一句话", "thread_id": tid},
@@ -294,7 +315,7 @@ class SessionApiTests(unittest.TestCase):
         self.assertIn("SESSION_NOT_FOUND", r.text)
         self.assertNotIn("event: done", r.text, "抢会话不能跑出一轮答案")
         # 归属没有被改写，历史也没被追加
-        self.assertIsNone(self.app.state.sessions.owner_of(tid))
+        self.assertIsNone(self.app.state.session_service.sessions.owner_of(tid))
         self.assertEqual(len(self.client.get(f"/api/sessions/{tid}").json()["history"]), 1)
 
     def test_delete_while_busy_is_409(self):
@@ -319,52 +340,17 @@ class SessionApiTests(unittest.TestCase):
     def test_legacy_detail_title_matches_list(self):
         tid = str(uuid.uuid4())
         self.client.post("/api/chat", json={"question": "企业开户流程是什么", "thread_id": tid})
-        self.app.state.sessions.delete("local", tid)  # 变成「只有 checkpoint」的老会话
+        self.app.state.session_service.sessions.delete(
+            "local", tid
+        )  # 变成「只有 checkpoint」的老会话
         listed = self.client.get("/api/sessions").json()["sessions"][0]["title"]
         detail = self.client.get(f"/api/sessions/{tid}").json()["title"]
         self.assertEqual(listed, detail)
-
-    def test_error_frame_does_not_leak_internal_detail(self):
-        with patch(
-            "src.service.chat.astream", side_effect=RuntimeError("SELECT * FROM secrets 崩了")
-        ):
-            r = self.client.post(
-                "/api/chat",
-                json={"question": "q", "thread_id": str(uuid.uuid4())},
-                headers={"X-Request-ID": "stream-rid"},
-            )
-        self.assertEqual(r.status_code, 200)
-        self.assertNotIn("secrets", r.text)
-        self.assertEqual(r.text.count('"request_id": "stream-rid"'), 1)
 
     def test_invalid_owner_header_is_400(self):
         r = self.client.get("/api/sessions", headers={"X-User-Id": "bad owner!"})
         self.assertEqual(r.status_code, 400)
         self.assertEqual(r.json()["code"], "INVALID_REQUEST")
-
-    def test_error_envelope_carries_request_id(self):
-        r = self.client.get("/api/sessions/not-a-uuid")
-        self.assertEqual(r.status_code, 400)
-        body = r.json()
-        self.assertEqual(set(body) >= {"code", "message", "request_id"}, True)
-        self.assertTrue(body["request_id"])
-        self.assertEqual(r.headers.get("X-Request-ID"), body["request_id"])
-
-    def test_request_id_from_client_is_reused(self):
-        r = self.client.get("/api/sessions", headers={"X-Request-ID": "trace-abc"})
-        self.assertEqual(r.headers.get("X-Request-ID"), "trace-abc")
-
-    def test_validation_error_uses_same_envelope(self):
-        r = self.client.post("/api/sessions", json={"title": 123})
-        self.assertEqual(r.status_code, 400)
-        body = r.json()
-        self.assertEqual(body["code"], "INVALID_ARGUMENT")
-        self.assertTrue(body["errors"], "校验错误要带字段级明细")
-
-    def test_unknown_route_uses_same_envelope(self):
-        r = self.client.get("/api/nope")
-        self.assertEqual(r.status_code, 404)
-        self.assertEqual(r.json()["code"], "NOT_FOUND")
 
     def test_unexpected_error_is_500_without_leaking_detail(self):
         boom = RuntimeError("SELECT * FROM secrets 崩了")
@@ -378,91 +364,18 @@ class SessionApiTests(unittest.TestCase):
         self.assertEqual(body["message"], "服务器内部错误")
         self.assertNotIn("secrets", body["message"], "内部细节不能回给客户端")
 
+    def test_sessions_list_and_history(self):
+        body = {"question": "企业开立基本存款账户需要什么材料", "thread_id": str(uuid.uuid4())}
+        self.client.post("/api/chat", json=body)
+        listing = self.client.get("/api/sessions").json()["sessions"]
+        self.assertIn(body["thread_id"], {s["thread_id"] for s in listing})
+        hist = self.client.get(f"/api/sessions/{body['thread_id']}").json()["history"]
+        self.assertEqual(len(hist), 1)
+        self.assertEqual(hist[0]["question"], body["question"])
 
-class StoreTests(unittest.TestCase):
-    """存储层单测：不经过 HTTP，钉住 upsert 与归属语义。"""
-
-    def setUp(self):
-        self.store = SessionStore(":memory:")
-
-    def test_touch_is_idempotent_and_keeps_title(self):
-        meta = self.store.touch("local", "t1", "第一次提问是什么材料")
-        self.assertEqual(meta.title, title_from_question("第一次提问是什么材料"))
-        again = self.store.touch("local", "t1", "第二次问别的")
-        self.assertEqual(again.title, meta.title, "已有会话不能被后续问题改名")
-        self.assertGreaterEqual(again.updated_at, meta.updated_at)
-
-    def test_get_and_list_filter_by_owner(self):
-        self.store.create("u1", "u1 的")
-        self.store.create("u2", "u2 的")
-        self.assertEqual(len(self.store.list("u1")), 1)
-        self.assertEqual(len(self.store.list("u2")), 1)
-        only_u1 = self.store.list("u1")[0]
-        self.assertIsNone(self.store.get("u2", only_u1.thread_id))
-
-    def test_title_truncation(self):
-        long = "这一句话特别长" * 10
-        self.assertTrue(title_from_question(long).endswith("…"))
-        self.assertLessEqual(len(title_from_question(long)), 26)
-
-    def test_delete_returns_false_when_absent(self):
-        self.assertFalse(self.store.delete("local", "nope"))
-
-    def test_same_second_sessions_are_ordered_newest_first(self):
-        # updated_at 只到秒：同秒连建三条时，靠 rowid 兜底才不会退化成插入顺序
-        for i in range(3):
-            self.store.create("local", f"第{i}条")
-        titles = [m.title for m in self.store.list("local")]
-        self.assertEqual(titles, ["第2条", "第1条", "第0条"])
-
-    def test_owner_of_reports_real_owner(self):
-        meta = self.store.create("u1", "u1 的")
-        self.assertEqual(self.store.owner_of(meta.thread_id), "u1")
-        self.assertIsNone(self.store.owner_of("不存在"))
-
-    def test_owners_maps_every_thread_regardless_of_owner(self):
-        a = self.store.create("u1", "u1 的")
-        b = self.store.create("u2", "u2 的")
-        self.assertEqual(self.store.owners(), {a.thread_id: "u1", b.thread_id: "u2"})
-
-    def test_create_refuses_thread_id_owned_by_someone_else(self):
-        meta = self.store.create("u1", "u1 的")
-        with self.assertRaises(ValueError):
-            self.store.create("u2", "抢", meta.thread_id)
-        # 原行一个字都不能变
-        self.assertEqual(self.store.get("u1", meta.thread_id).title, "u1 的")
-
-    def test_touch_leaves_other_owner_row_untouched(self):
-        meta = self.store.create("u1", "u1 的")
-        touched = self.store.touch("u2", meta.thread_id, "别人的问题")
-        self.assertEqual(touched.owner, "u1", "返回原归属，交给路由判 404")
-        self.assertEqual(self.store.get("u1", meta.thread_id).title, "u1 的")
-
-    def test_rename_keeps_activity_time(self):
-        meta = self.store.create("local", "旧标题")
-        # 把活跃时间改成过去，再看改名会不会顺手刷新它
-        self.store._mem.execute(
-            "UPDATE sessions SET updated_at='2020-01-01T00:00:00+00:00' WHERE thread_id=?",
-            (meta.thread_id,),
-        )
-        renamed = self.store.rename("local", meta.thread_id, "新标题")
-        self.assertEqual(renamed.title, "新标题")
-        self.assertEqual(renamed.updated_at, "2020-01-01T00:00:00+00:00", "改名不算一次活跃")
-
-    def test_list_query_uses_index_without_full_scan(self):
-        plan = " ".join(
-            row[3]
-            for row in self.store._mem.execute(
-                "EXPLAIN QUERY PLAN SELECT * FROM sessions WHERE owner=?"
-                " ORDER BY updated_at DESC, created_at DESC, rowid DESC",
-                ("local",),
-            )
-        )
-        self.assertIn("USING INDEX", plan, f"排序应走索引，实际计划：{plan}")
-        self.assertNotIn("SCAN sessions", plan, f"不能退化成全表扫描：{plan}")
-
-    def test_schema_version_is_recorded(self):
-        self.assertEqual(self.store._mem.execute("PRAGMA user_version").fetchone()[0], 1)
+    def test_session_invalid_uuid(self):
+        r = self.client.get("/api/sessions/bad-id")
+        self.assertEqual(r.status_code, 400)
 
 
 if __name__ == "__main__":

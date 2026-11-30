@@ -58,6 +58,22 @@ class EnvelopeTests(unittest.TestCase):
         self.assertIn("log-500", "\n".join(logs.output))
         self.assertIn("secrets", "\n".join(logs.output))
 
+    def test_5xx_http_exception_hides_internal_detail(self):
+        @self.app.get("/boom-http")
+        def boom_http():
+            raise HTTPException(500, "SELECT * FROM secrets 崩了")
+
+        with self.assertLogs("src.service.errors", level="ERROR") as logs:
+            r = self.client.get("/boom-http", headers={REQUEST_ID_HEADER: "http-500"})
+        self.assertEqual(r.status_code, 500)
+        body = r.json()
+        self.assertEqual(body["code"], "HTTP_ERROR")
+        self.assertEqual(body["message"], "服务器内部错误")
+        self.assertEqual(body["request_id"], "http-500")
+        self.assertNotIn("secrets", body["message"])
+        self.assertIn("secrets", "\n".join(logs.output))
+        self.assertIn("http-500", "\n".join(logs.output))
+
     def test_unexpected_error_carries_request_id_header(self):
         @self.app.get("/x")
         def x():

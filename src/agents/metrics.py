@@ -14,8 +14,8 @@ import re
 from src.retrieval.contracts import EvidenceItem
 from src.tools.agent_tools import render_evidence_items
 
-# 引用标记：[1] [12]
-CITE_RE = re.compile(r"\[(\d{1,3})\]")
+# 引用标记：[1] [12] [1234]
+CITE_RE = re.compile(r"\[(\d+)\]")
 
 # 事实信号：数字+单位、义务/禁止词、阈值词。只用来挑「最可能编」的分句，
 # 宁可少报——把过渡句算进来，人工就得通读全文，抽检就退化成全检。

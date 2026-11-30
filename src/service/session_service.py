@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 
-from src.agents.contracts import AgentConfigurable
 from src.memory.sessions import (
     DEFAULT_SESSION_LIMIT,
     SessionProjection,
@@ -19,7 +18,13 @@ from src.service.session_access import (
     thread_exists,
     try_claim,
 )
-from src.service.store import DEFAULT_OWNER, SessionMeta, SessionStore, title_from_question
+from src.service.store import (
+    DEFAULT_OWNER,
+    SessionMeta,
+    SessionStore,
+    clean_title,
+    title_from_question,
+)
 
 
 def _session_row(
@@ -42,19 +47,16 @@ def _session_row(
     return row
 
 
-async def _delete_thread_state(cp: BaseCheckpointSaver[str], thread_id: str) -> bool:
+async def _delete_thread_state(cp: BaseCheckpointSaver[str], thread_id: str) -> None:
     """删除 checkpoint；失败时保留 store 行，便于用户重试。"""
-    configurable: AgentConfigurable = {"thread_id": thread_id}
-    existed = await cp.aget_tuple({"configurable": dict(configurable)}) is not None
     async_deleter = getattr(cp, "adelete_thread", None)
     if async_deleter is not None:
         await async_deleter(thread_id)
-        return existed
+        return
     sync_deleter = getattr(cp, "delete_thread", None)
     if sync_deleter is None:
         raise RuntimeError(f"checkpointer 不支持 delete_thread，无法安全删除 thread={thread_id}")
     sync_deleter(thread_id)
-    return existed
 
 
 class SessionService:
@@ -67,6 +69,11 @@ class SessionService:
 
     def create(self, owner: str, title: str | None, thread_id: str | None) -> SessionMeta:
         """创建会话，并把归属冲突映射为 Conflict。"""
+        if title is not None:
+            try:
+                title = clean_title(title)
+            except ValueError as exc:
+                raise BadRequest(str(exc)) from exc
         try:
             return self.sessions.create(owner, title, thread_id)
         except ValueError as exc:

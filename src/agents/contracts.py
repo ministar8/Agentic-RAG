@@ -1,11 +1,11 @@
 """Agent 状态与响应的共享数据契约；运行时仍是普通字典。"""
 
-from typing import Literal, Protocol, TypedDict
+from typing import Protocol, TypedDict
 
 from langchain_core.language_models.chat_models import BaseChatModel
 
 from src.retrieval.contracts import TimeMode
-from src.tools.contracts import ToolConfigurable
+from src.tools.contracts import RouteSource, ToolConfigurable
 
 
 class ChatModelFactory(Protocol):
@@ -47,7 +47,7 @@ class AgentMeta(TypedDict, total=False):
     """模型、渠道、路由与提示词溯源；空响应允许缺省。"""
 
     route: str
-    route_source: Literal["rule", "model", "fallback"]
+    route_source: RouteSource
     model: str
     channel_id: str
     retrieval_tier: int

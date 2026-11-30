@@ -14,12 +14,12 @@ from unittest.mock import AsyncMock, patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from langgraph.checkpoint.memory import InMemorySaver
 
 from src.infra.llm import build_chat_model
 from src.retrieval.bootstrap import build_retrieval_context
 from src.retrieval.context import RetrievalContext
 from src.service import routes, session_access
-from src.service.app import create_app, lifespan
 from src.service.chat import ChatService
 from src.service.contracts import (
     HealthResponse,
@@ -32,7 +32,9 @@ from src.service.contracts import (
     SessionResponse,
     SessionRow,
 )
-from src.service.health import Check
+from src.service.errors import AppError
+from src.service.health import Check, StartupError, _timed, report
+from src.service.main import create_app, lifespan
 from src.service.session_service import SessionService
 from src.service.store import SessionStore
 
@@ -111,38 +113,77 @@ class ApiContractTests(unittest.TestCase):
         self.assertEqual(set(HealthResponse.__required_keys__), {"ok", "checks"})
 
 
+class HealthReportTests(unittest.TestCase):
+    def test_empty_checks_are_safe_to_log(self):
+        self.assertEqual(report([]), "（无检查项）")
+
+    def test_failure_detail_is_publicly_sanitized_but_logged_in_full(self):
+        async def fail() -> str:
+            raise RuntimeError("http://internal.example/secret")
+
+        with self.assertLogs("src.service.health", level="ERROR"):
+            check = asyncio.run(_timed("embedding", fail))
+        self.assertEqual(check.detail, "检查失败（详情见服务日志）")
+        self.assertIn("internal.example", check.log_detail or "")
+        self.assertIn("internal.example", report([check]))
+        self.assertIn("internal.example", str(StartupError([check])))
+        self.assertNotIn("internal.example", check.detail)
+
+
 class LifespanResourceTests(unittest.IsolatedAsyncioTestCase):
     """启动装配失败时，已创建的外部资源也必须释放。"""
 
     async def test_assembly_failure_closes_checkpointer_and_qdrant(self):
         cp = object()
         with (
-            patch("src.service.app.setup_logging"),
-            patch("src.service.app.validate_prompts"),
-            patch("src.service.app.build_retrieval_context", return_value=object()),
-            patch("src.service.app.preflight", new=AsyncMock(return_value=[])),
-            patch("src.service.app.build_checkpointer", new=AsyncMock(return_value=cp)),
-            patch("src.service.app.build_session_store", side_effect=RuntimeError("store failed")),
-            patch("src.service.app.aclose_checkpointer", new=AsyncMock()) as close_cp,
-            patch("src.service.app.reset_async_client", new=AsyncMock()) as reset_qdrant,
+            patch("src.service.main.setup_logging"),
+            patch("src.service.main.validate_prompts"),
+            patch("src.service.main.build_retrieval_context", return_value=object()),
+            patch("src.service.main.preflight", new=AsyncMock(return_value=[])),
+            patch(
+                "src.service.main.build_checkpointer", new=AsyncMock(return_value=cp)
+            ) as cp_builder,
+            patch("src.service.main.build_session_store", side_effect=RuntimeError("store failed")),
+            patch("src.service.main.aclose_checkpointer", new=AsyncMock()) as close_cp,
+            patch("src.service.main.reset_async_client", new=AsyncMock()) as reset_qdrant,
             self.assertRaisesRegex(RuntimeError, "store failed"),
         ):
             async with lifespan(FastAPI()):
                 pass
         close_cp.assert_awaited_once_with(cp)
+        cp_builder.assert_awaited_once_with("sqlite")
         reset_qdrant.assert_awaited_once()
+
+    async def test_successful_preflight_is_logged(self):
+        checks = [Check(name="qdrant", ok=True, detail="可达", elapsed_ms=1.0)]
+        with (
+            patch("src.service.main.setup_logging"),
+            patch("src.service.main.validate_prompts"),
+            patch("src.service.main.build_retrieval_context", return_value=object()),
+            patch("src.service.main.preflight", new=AsyncMock(return_value=checks)),
+            patch("src.service.main.build_checkpointer", new=AsyncMock(return_value=object())),
+            patch("src.service.main.build_session_store", return_value=SessionStore(":memory:")),
+            patch("src.service.main.aclose_checkpointer", new=AsyncMock()),
+            patch("src.service.main.reset_async_client", new=AsyncMock()),
+            patch("src.service.main.report_preflight", return_value="PASS qdrant") as report,
+            patch("src.service.main.logger") as logger,
+        ):
+            async with lifespan(FastAPI()):
+                pass
+        report.assert_called_once_with(checks)
+        logger.info.assert_called_once_with("启动自检通过：\n%s", "PASS qdrant")
 
     async def test_preflight_failure_resets_qdrant(self):
         with (
-            patch("src.service.app.setup_logging"),
-            patch("src.service.app.validate_prompts"),
-            patch("src.service.app.build_retrieval_context", return_value=object()),
+            patch("src.service.main.setup_logging"),
+            patch("src.service.main.validate_prompts"),
+            patch("src.service.main.build_retrieval_context", return_value=object()),
             patch(
-                "src.service.app.preflight",
+                "src.service.main.preflight",
                 new=AsyncMock(side_effect=RuntimeError("bad config")),
             ),
-            patch("src.service.app.aclose_checkpointer", new=AsyncMock()) as close_cp,
-            patch("src.service.app.reset_async_client", new=AsyncMock()) as reset_qdrant,
+            patch("src.service.main.aclose_checkpointer", new=AsyncMock()) as close_cp,
+            patch("src.service.main.reset_async_client", new=AsyncMock()) as reset_qdrant,
             self.assertRaisesRegex(RuntimeError, "bad config"),
         ):
             async with lifespan(FastAPI()):
@@ -153,11 +194,15 @@ class LifespanResourceTests(unittest.IsolatedAsyncioTestCase):
 
 class ServiceTests(unittest.TestCase):
     def setUp(self):
-        self._pf_app = patch("src.service.app.preflight", new=AsyncMock(return_value=[]))
+        self._pf_app = patch("src.service.main.preflight", new=AsyncMock(return_value=[]))
         self._pf_app.start()
+        self._cp_app = patch(
+            "src.service.main.build_checkpointer", new=AsyncMock(return_value=InMemorySaver())
+        )
+        self._cp_app.start()
         # 会话表换成内存库：每个用例一份，互不污染，也不往仓库的 data/ 里写文件。
         self._store = patch(
-            "src.service.app.build_session_store", return_value=SessionStore(":memory:")
+            "src.service.main.build_session_store", return_value=SessionStore(":memory:")
         )
         self._store.start()
         # 编排层是模型驱动：打桩点放在工具的检索实现上，而不是工具本身——这样
@@ -178,6 +223,7 @@ class ServiceTests(unittest.TestCase):
     def tearDown(self):
         self.client.__exit__(None, None, None)
         self._atool.stop()
+        self._cp_app.stop()
         self._store.stop()
         self._pf_app.stop()
 
@@ -258,6 +304,25 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(events[-1]["data"]["message"], "服务器内部错误")
         self.assertNotIn("模拟节点异常", events[-1]["data"]["message"])
         self.assertEqual(events[-1]["data"]["request_id"], r.headers.get("X-Request-ID"))
+
+    def test_chat_5xx_error_frame_hides_internal_detail(self):
+        async def boom(question: str, **kw: Any):
+            raise AppError("SELECT * FROM secrets 崩了")
+            yield  # pragma: no cover - 让函数成为异步生成器
+
+        with (
+            patch("src.service.chat.astream", boom),
+            self.assertLogs("src.service.routes", level="ERROR") as logs,
+        ):
+            r = self.client.post("/api/chat", json=req(), headers={"X-Request-ID": "sse-500"})
+        event = parse_sse(r.text)[-1]
+        self.assertEqual(event["event"], "error")
+        self.assertEqual(event["data"]["type"], "INTERNAL_ERROR")
+        self.assertEqual(event["data"]["message"], "服务器内部错误")
+        self.assertEqual(event["data"]["request_id"], "sse-500")
+        self.assertNotIn("secrets", event["data"]["message"])
+        self.assertIn("secrets", "\n".join(logs.output))
+        self.assertIn("sse-500", "\n".join(logs.output))
 
     def test_chat_astream_raises_before_any_frame(self):
         """起手就抛：也要先给 error 帧、再释放占用，不能留一个永久占位的会话。"""
@@ -381,14 +446,14 @@ class ServiceTests(unittest.TestCase):
 
     def test_lifespan_validates_prompts(self):
         """M2 回归：提示词契约闸门必须真的接进 lifespan，不能只在测试里调。"""
-        with patch("src.service.app.validate_prompts") as v:
+        with patch("src.service.main.validate_prompts") as v:
             with TestClient(create_app()):
                 pass
         v.assert_called_once()
 
     def test_lifespan_blocks_on_broken_prompt(self):
         with patch(
-            "src.service.app.validate_prompts", side_effect=ValueError("占位符与契约不一致")
+            "src.service.main.validate_prompts", side_effect=ValueError("占位符与契约不一致")
         ):
             with self.assertRaises(ValueError):
                 with TestClient(create_app()):
@@ -413,21 +478,19 @@ class ServiceTests(unittest.TestCase):
         self.assertTrue(r.json()["ok"])
         self.assertEqual(r.json()["checks"][0]["name"], "qdrant")
 
-    def test_sessions_list_and_history(self):
-        body = req()
-        self.client.post("/api/chat", json=body)
-        listing = self.client.get("/api/sessions").json()["sessions"]
-        self.assertIn(body["thread_id"], {s["thread_id"] for s in listing})
-        hist = self.client.get(f"/api/sessions/{body['thread_id']}").json()["history"]
-        self.assertEqual(len(hist), 1)
-        self.assertEqual(hist[0]["question"], body["question"])
+    def test_health_failure_detail_is_sanitized(self):
+        async def fail() -> str:
+            raise RuntimeError("http://internal.example/secret")
 
-    def test_session_invalid_uuid(self):
-        r = self.client.get("/api/sessions/bad-id")
-        self.assertEqual(r.status_code, 400)
-
-    def test_sessions_empty_initially(self):
-        self.assertEqual(self.client.get("/api/sessions").json()["sessions"], [])
+        with self.assertLogs("src.service.health", level="ERROR"):
+            check = asyncio.run(_timed("embedding", fail))
+        with patch("src.service.routes.preflight", new=AsyncMock(return_value=[check])):
+            r = self.client.get("/api/health")
+        row = r.json()["checks"][0]
+        self.assertEqual(set(row), {"name", "ok", "detail", "elapsed_ms", "blocking"})
+        self.assertEqual(row["detail"], "检查失败（详情见服务日志）")
+        self.assertNotIn("internal.example", r.text)
+        self.assertIn("internal.example", check.log_detail or "")
 
 
 if __name__ == "__main__":

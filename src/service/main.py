@@ -6,6 +6,7 @@ service 是最上层：依赖 memory / infra，把图接成 HTTP。
 
 from __future__ import annotations
 
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -24,9 +25,12 @@ from src.retrieval.context import RetrievalContext
 from src.service.chat import ChatService
 from src.service.errors import install as install_errors
 from src.service.health import preflight
+from src.service.health import report as report_preflight
 from src.service.routes import register
 from src.service.session_service import SessionService
 from src.service.store import build_session_store
+
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -46,15 +50,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # 不接这一步的话，改坏提示词要等到第一个用户请求才炸。
         validate_prompts()
         retrieval_context: RetrievalContext = build_retrieval_context()
-        await preflight(
+        checks = await preflight(
             strict=True,
             retrieval_context=retrieval_context,
             model_factory=build_chat_model,
         )
-        cp = await build_checkpointer()
+        logger.info("启动自检通过：\n%s", report_preflight(checks))
+        cp = await build_checkpointer("sqlite")
         store = build_session_store()
-        app.state.checkpointer = cp
-        app.state.sessions = store
         app.state.retrieval_context = retrieval_context
         app.state.model_factory = build_chat_model
         app.state.chat_service = ChatService(
@@ -85,7 +88,7 @@ def create_app() -> FastAPI:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """启动入口：python -m src.service.app --host --port。"""
+    """启动入口：python -m src.service.main --host --port。"""
     import argparse
 
     import uvicorn

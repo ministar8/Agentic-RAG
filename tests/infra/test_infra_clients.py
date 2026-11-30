@@ -1,6 +1,8 @@
-"""infra 外部客户端的契约测试（M5 重排 index 校验 / M6 编码重试分类）。
+"""infra 外部客户端的异步契约测试（embeddings / reranker / vectorstore）。
 
-全部用假 urlopen，不连 TEI、不产生网络请求。
+覆盖三类护栏：重排 index 必须是 0..n-1 的排列（M5）、编码重试的错误分类（M6）、
+Qdrant 查询的排序口径与 payload 校验。全部用假 AsyncClient / 假 QdrantClient，
+不连 TEI、Qdrant，不产生网络请求。
 """
 
 from __future__ import annotations
@@ -8,12 +10,61 @@ from __future__ import annotations
 import asyncio
 import json
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import httpx
+import numpy as np
 
 from src.infra import embeddings as emb
 from src.infra import reranker as rr
+from src.infra import vectorstore as vs
+
+
+class _FakeResponse:
+    """足够的 httpx.Response 替身：`_apost` 只读 status_code / text / json()。"""
+
+    def __init__(self, status_code: int = 200, body: bytes = b"", payload=None) -> None:
+        self.status_code = status_code
+        self.content = body
+        self.text = body.decode("utf-8", "replace")
+        self._payload = payload
+
+    def json(self):
+        if self._payload is None:
+            raise json.JSONDecodeError("not json", self.text, 0)
+        return self._payload
+
+
+class _FakeAsyncClient:
+    """只实现 `post()` 与 async 上下文协议：重试循环在调用方，分类在 `_apost`。
+
+    side_effect 传单个响应 / 异常时每次都返回同一个；传列表时按调用次序取，
+    越界后重复最后一个——用于「先失败再成功」的瞬态场景。
+    """
+
+    def __init__(self, side_effect) -> None:
+        self._side_effect = side_effect
+        self.calls = 0
+
+    async def __aenter__(self) -> _FakeAsyncClient:
+        return self
+
+    async def __aexit__(self, *exc) -> None:
+        return None
+
+    async def post(self, url: str, json: dict | None = None) -> _FakeResponse:
+        self.calls += 1
+        item = self._side_effect
+        if isinstance(item, list):
+            item = item[min(self.calls - 1, len(item) - 1)]
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+
+def _ok_body() -> _FakeResponse:
+    return _FakeResponse(payload=[[0.1] * emb.C.EMBEDDING_DIM])
 
 
 class RerankIndexTests(unittest.TestCase):
@@ -75,11 +126,21 @@ class RerankIndexTests(unittest.TestCase):
                 ]
             )
 
-    def test_missing_index_leaves_no_silent_zero(self):
+    def test_bool_index_rejected(self):
+        # bool 是 int 子类，`isinstance(x, int)` 拦不住 True/False
         with self.assertRaises(rr.RerankError):
             self._run(
-                [{"index": 0, "score": 0.1}, {"index": 0, "score": 0.2}, {"index": 1, "score": 0.3}]
+                [
+                    {"index": True, "score": 0.3},
+                    {"index": 1, "score": 0.1},
+                    {"index": 2, "score": 0.2},
+                ]
             )
+
+    def test_missing_index_rejected(self):
+        # 条目缺 index 键时不能被当成默认槽位吞掉
+        with self.assertRaises(rr.RerankError):
+            self._run([{"index": 0, "score": 0.1}, {"score": 0.2}, {"index": 2, "score": 0.3}])
 
     def test_non_finite_score_rejected(self):
         for bad in (float("nan"), float("inf")):
@@ -95,47 +156,11 @@ class RerankIndexTests(unittest.TestCase):
     def test_empty_texts_short_circuits(self):
         self.assertEqual(asyncio.run(rr.arerank_scores("q", [])), [])
 
-
-class _FakeResponse:
-    """足够的 httpx.Response 替身：`_apost` 只读 status_code / text / json()。"""
-
-    def __init__(self, status_code: int = 200, body: bytes = b"", payload=None) -> None:
-        self.status_code = status_code
-        self.content = body
-        self.text = body.decode("utf-8", "replace")
-        self._payload = payload
-
-    def json(self):
-        if self._payload is None:
-            raise json.JSONDecodeError("not json", self.text, 0)
-        return self._payload
-
-
-class _FakeAsyncClient:
-    """只实现 `post()` 与 async 上下文协议：重试循环在 `aembed_texts`，分类在 `_apost`。"""
-
-    def __init__(self, side_effect) -> None:
-        self._side_effect = side_effect
-        self.calls = 0
-
-    async def __aenter__(self) -> _FakeAsyncClient:
-        return self
-
-    async def __aexit__(self, *exc) -> None:
-        return None
-
-    async def post(self, url: str, json: dict | None = None) -> _FakeResponse:
-        self.calls += 1
-        item = self._side_effect
-        if isinstance(item, list):
-            item = item[min(self.calls - 1, len(item) - 1)]
-        if isinstance(item, Exception):
-            raise item
-        return item
-
-
-def _ok_body() -> _FakeResponse:
-    return _FakeResponse(payload=[[0.1] * emb.C.EMBEDDING_DIM])
+    def test_http_error_translated(self):
+        fake = _FakeAsyncClient(_FakeResponse(status_code=500, body=b"boom"))
+        with patch.object(rr.httpx, "AsyncClient", return_value=fake):
+            with self.assertRaises(rr.RerankError):
+                asyncio.run(rr.arerank_scores("q", ["a"]))
 
 
 class EmbeddingRetryTests(unittest.TestCase):
@@ -202,6 +227,21 @@ class EmbeddingRetryTests(unittest.TestCase):
             self._call(_FakeResponse(payload=[{"vec": [0.1]}]))
         self.assertEqual(self.calls, 1)
 
+    def test_count_mismatch_rejected(self):
+        dim = emb.C.EMBEDDING_DIM
+        with self.assertRaises(emb.EmbeddingError):
+            self._call(_FakeResponse(payload=[[0.1] * dim, [0.2] * dim]), texts=["a"])
+        self.assertEqual(self.calls, 1)
+
+    def test_valid_rows_normalized(self):
+        dim = emb.C.EMBEDDING_DIM
+        rows = [[1.0] + [0.0] * (dim - 1)]
+        fake = _FakeAsyncClient(_FakeResponse(payload=rows))
+        with patch.object(emb.httpx, "AsyncClient", return_value=fake):
+            out = asyncio.run(emb.aembed_texts(["a"]))
+        self.assertEqual(out.shape, (1, dim))
+        self.assertAlmostEqual(float(np.linalg.norm(out[0])), 1.0, places=5)
+
     def test_transient_then_success(self):
         fake = _FakeAsyncClient([_FakeResponse(status_code=503, body=b"busy"), _ok_body()])
         with patch.object(emb.httpx, "AsyncClient", return_value=fake):
@@ -212,6 +252,18 @@ class EmbeddingRetryTests(unittest.TestCase):
     def test_probe_translates_transient(self):
         with self.assertRaises(emb.EmbeddingError):
             self._call(_FakeResponse(status_code=503, body=b"busy"), probe=True)
+
+    def test_probe_rejects_non_numeric_rows(self):
+        with self.assertRaises(emb.EmbeddingError):
+            self._call(_FakeResponse(payload=[["bad"], ["bad"], ["bad"]]), probe=True)
+
+    def test_empty_texts_short_circuit(self):
+        out = asyncio.run(emb.aembed_texts([]))
+        self.assertEqual(out.shape, (0, emb.C.EMBEDDING_DIM))
+
+    def test_bad_prefix_mode_rejected(self):
+        with self.assertRaises(ValueError):
+            asyncio.run(emb.aembed_query("q", mode="nonexistent"))
 
 
 class EmbeddingBatchPolicyTests(unittest.TestCase):
@@ -252,6 +304,97 @@ class RerankBatchPolicyTests(unittest.TestCase):
             with self.subTest(bad=bad), patch.object(rr.C, "RERANK_BATCH", bad):
                 with self.assertRaisesRegex(ValueError, "RERANK_BATCH"):
                     asyncio.run(rr.arerank_scores("q", ["a"]))
+
+
+class AsyncVectorstoreTests(unittest.IsolatedAsyncioTestCase):
+    """asearch / ascan_points 的排序口径：(-score, chunk_id)；payload 缺键必须显式报错。"""
+
+    def _points(self):
+        # 故意乱序 + 同分，检验 (-score, chunk_id) 的确定性排序
+        return [
+            SimpleNamespace(score=0.5, payload={"chunk_id": "A02#001", "doc_id": "A02"}),
+            SimpleNamespace(score=0.9, payload={"chunk_id": "A01#002", "doc_id": "A01"}),
+            SimpleNamespace(score=0.9, payload={"chunk_id": "A01#001", "doc_id": "A01"}),
+        ]
+
+    async def test_asearch_deterministic_order(self):
+        class FakeClient:
+            async def query_points(self, **kwargs):
+                return SimpleNamespace(points=self._pts)
+
+            _pts = self._points()
+
+        out = await vs.asearch(np.zeros(4, dtype=np.float32), exact=True, client=FakeClient())
+        self.assertEqual([h["chunk_id"] for h in out], ["A01#001", "A01#002", "A02#001"])
+        self.assertEqual([h["rank"] for h in out], [1, 2, 3])
+
+    async def test_asearch_uses_shared_ranking(self):
+        pts = self._points()
+
+        class FakeAsync:
+            async def query_points(self, **kwargs):
+                return SimpleNamespace(points=pts)
+
+        b = await vs.asearch(np.zeros(4, dtype=np.float32), exact=True, client=FakeAsync())
+        self.assertEqual(b, vs._rank_hits(pts))
+
+    async def test_null_payload_rejected(self):
+        """payload 缺失时旧实现会在 `**` 上抛裸 TypeError，看不出是集合建错。"""
+
+        class FakeClient:
+            async def query_points(self, **kwargs):
+                return SimpleNamespace(points=[SimpleNamespace(score=0.5, payload=None)])
+
+        with self.assertRaises(vs.QdrantPayloadError):
+            await vs.asearch(np.zeros(4, dtype=np.float32), exact=True, client=FakeClient())
+
+    async def test_missing_chunk_id_rejected(self):
+        """缺 chunk_id 时旧实现抛裸 KeyError；排序键都没有，也没法兜底。"""
+
+        class FakeClient:
+            async def query_points(self, **kwargs):
+                return SimpleNamespace(
+                    points=[SimpleNamespace(score=0.5, payload={"doc_id": "A01"})]
+                )
+
+        with self.assertRaises(vs.QdrantPayloadError):
+            await vs.asearch(np.zeros(4, dtype=np.float32), exact=True, client=FakeClient())
+
+    async def test_ascan_points_sorted_by_chunk_id(self):
+        rows = [
+            SimpleNamespace(id=2, payload={"chunk_id": "A02#001", "text": "b"}),
+            SimpleNamespace(id=1, payload={"chunk_id": "A01#001", "text": "a"}),
+        ]
+
+        class FakeClient:
+            async def scroll(self, *args, **kwargs):
+                return rows, None
+
+        out = await vs.ascan_points(client=FakeClient())
+        self.assertEqual([r["chunk_id"] for r in out], ["A01#001", "A02#001"])
+        self.assertEqual([r["point_id"] for r in out], [1, 2])
+
+    async def test_ascan_null_payload_rejected(self):
+        class FakeClient:
+            async def scroll(self, *args, **kwargs):
+                return [SimpleNamespace(id=0, payload=None)], None
+
+        with self.assertRaises(vs.QdrantPayloadError):
+            await vs.ascan_points(client=FakeClient())
+
+    async def test_reset_clears_global_even_when_close_fails(self):
+        class BrokenClient:
+            async def close(self):
+                raise RuntimeError("close failed")
+
+        with (
+            patch.object(vs, "_ASYNC_CLIENT", BrokenClient()),
+            patch.object(vs, "_ASYNC_CLIENT_LOOP", asyncio.get_running_loop()),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "close failed"):
+                await vs.reset_async_client()
+            self.assertIsNone(vs._ASYNC_CLIENT)  # noqa: SLF001
+            self.assertIsNone(vs._ASYNC_CLIENT_LOOP)  # noqa: SLF001
 
 
 if __name__ == "__main__":

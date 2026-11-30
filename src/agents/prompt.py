@@ -1,15 +1,18 @@
-"""Agent 系统提示：`prompts/answer.md` 的 system 段 + 工具使用规则。
+"""Agent 系统提示：`prompts/answer.md`（仅 system 段）+ 工具使用规则。
 
 **为什么复用 answer.md 而不是另写一份**：证据约束（只用证据、逐条标 [编号]、
 版本冲突先说明适用版本）是全项目唯一的事实性护栏，换编排范式不该换掉它。
-`create_agent` 只需要一段 system 字符串，所以这里取模板的 system 段原文，
-user 段（问题/历史/证据）由 agent 的工具结果与消息历史自然承担。
+`create_agent` 只需要一段 system 字符串；问题、历史与证据由 agent 的消息与
+`rag_search` 的 ToolMessage 承担，所以 `answer.md` 不再有 user 段模板。
 
 代价是 `prompt_sha` 只覆盖 `prompts/` 里的文件，不覆盖本文件追加的工具段。
-`route_node` 将 `prompt_sha` 与 `TOOL_GUIDE_VERSION` 组合后写入 meta，保证工具指南变化可溯源。
+`route_node` 将 `prompt_sha`、`TOOL_GUIDE_VERSION` 与 `TOOL_GUIDE_SHA` 组合后写入 meta，
+保证工具指南变化可溯源。
 """
 
 from __future__ import annotations
+
+import hashlib
 
 from src.prompts import load
 from src.tools.contracts import MAX_TOOL_CALLS
@@ -39,6 +42,8 @@ TOOL_GUIDE = f"""
 `claims[].text` 写不带引用标记的结论；`claims[].evidence_ranks` 填对应证据 rank。
 程序会校验 rank 并负责把引用渲染到结论末尾；证据不足时也要通过 AnswerDraft 说明。
 """.strip()
+
+TOOL_GUIDE_SHA = hashlib.sha256(TOOL_GUIDE.encode("utf-8")).hexdigest()[:8]
 
 
 def answer_system_prompt() -> str:

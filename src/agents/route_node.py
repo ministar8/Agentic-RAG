@@ -16,8 +16,8 @@ from src.tools.contracts import RouteTrace
 
 from .messages import last_human_text, recent_dialogue_context
 from .nodes import AgentNode
-from .prompt import TOOL_GUIDE_VERSION
-from .router import route
+from .prompt import TOOL_GUIDE_SHA, TOOL_GUIDE_VERSION
+from .router import ROUTE_PROMPT_SHA, route
 from .schemas import AgentState
 
 logger = logging.getLogger(__name__)
@@ -32,6 +32,7 @@ def make_route_node(model: BaseChatModel) -> AgentNode:
         question = last_human_text(messages)
         context = recent_dialogue_context(messages)
         turn = int(state.get("turn") or 0) + 1
+        started_at = datetime.now(UTC).isoformat()
         result = await route(question, model, context=context)
         logger.info(
             "第 %d 轮：intent=%s source=%s reason=%s",
@@ -53,8 +54,11 @@ def make_route_node(model: BaseChatModel) -> AgentNode:
             "model": getattr(model, "model", ""),
             "channel_id": configurable.get("channel_id") or "",
             "retrieval_tier": PRODUCT_TIER,
-            "prompt_sha": f"{prompt_sha()}+{TOOL_GUIDE_VERSION}",
-            "started_at": datetime.now(UTC).isoformat(),
+            "prompt_sha": (
+                f"{prompt_sha()}+{TOOL_GUIDE_VERSION}"
+                f"+tool:{TOOL_GUIDE_SHA}+route:{ROUTE_PROMPT_SHA}"
+            ),
+            "started_at": started_at,
         }
         return {
             "turn": turn,

@@ -16,6 +16,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import numpy as np
+from qdrant_client import models
 
 from src.infra import settings as C
 from src.ingestion import checks, indexer
@@ -37,15 +38,32 @@ def _result(failing: bool) -> dict:
 
 
 class _Client:
-    def __init__(self, exists: bool = True, count: int = 491) -> None:
+    def __init__(
+        self,
+        exists: bool = True,
+        count: int = 491,
+        dim: int = C.EMBEDDING_DIM,
+        distance: models.Distance = models.Distance.COSINE,
+    ) -> None:
         self._exists = exists
         self._count = count
+        self._dim = dim
+        self._distance = distance
 
     async def collection_exists(self, name):
         return self._exists
 
     async def count(self, name, exact=True):
         return SimpleNamespace(count=self._count)
+
+    async def get_collection(self, name):
+        return SimpleNamespace(
+            config=SimpleNamespace(
+                params=SimpleNamespace(
+                    vectors=models.VectorParams(size=self._dim, distance=self._distance)
+                )
+            )
+        )
 
 
 class MetaGateTests(unittest.IsolatedAsyncioTestCase):
@@ -246,6 +264,16 @@ class HealthCollectionTests(unittest.IsolatedAsyncioTestCase):
         self.meta.write_text(json.dumps({"count": 491}), encoding="utf-8")
         self.assertIn("491", await self._check(_Client(count=491)))
 
+    async def test_wrong_vector_dim_blocked(self):
+        self.meta.write_text(json.dumps({"count": 491}), encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError, "向量维度"):
+            await self._check(_Client(dim=C.EMBEDDING_DIM + 1))
+
+    async def test_wrong_vector_distance_blocked(self):
+        self.meta.write_text(json.dumps({"count": 491}), encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError, "距离度量"):
+            await self._check(_Client(distance=models.Distance.DOT))
+
     async def test_empty_collection_blocked(self):
         with self.assertRaises(RuntimeError):
             await self._check(_Client(count=0))
@@ -253,6 +281,43 @@ class HealthCollectionTests(unittest.IsolatedAsyncioTestCase):
     async def test_no_meta_falls_back_to_nonempty(self):
         # 无元数据时不阻断（例如手工建的集合），保持原行为
         self.assertIn("491", await self._check(_Client(count=491)))
+
+
+class HealthWarmupTests(unittest.IsolatedAsyncioTestCase):
+    """预热扫描块数必须与可信元数据或集合点数一致。"""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.meta = Path(tmp.name) / "index_meta.json"
+        p = patch.object(C, "INDEX_META", self.meta)
+        p.start()
+        self.addCleanup(p.stop)
+
+    @staticmethod
+    def _context(n_chunks: int):
+        return SimpleNamespace(
+            store=SimpleNamespace(
+                warmup=AsyncMock(return_value={"n_chunks": n_chunks, "elapsed_ms": 1.0})
+            )
+        )
+
+    async def test_matching_meta_count_passes(self):
+        self.meta.write_text(json.dumps({"count": 491}), encoding="utf-8")
+        detail = await health._check_warmup(self._context(491))
+        self.assertIn("491", detail)
+
+    async def test_mismatched_meta_count_blocked(self):
+        self.meta.write_text(json.dumps({"count": 491}), encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError, "预热 490 块与元数据/集合 491 点不符"):
+            await health._check_warmup(self._context(490))
+
+    async def test_no_meta_uses_collection_count(self):
+        client = SimpleNamespace(count=AsyncMock(return_value=SimpleNamespace(count=491)))
+        with patch.object(health.vs, "get_async_client", new=AsyncMock(return_value=client)):
+            detail = await health._check_warmup(self._context(491))
+        self.assertIn("491", detail)
+        client.count.assert_awaited_once()
 
 
 class DuplicateImpactTests(unittest.TestCase):

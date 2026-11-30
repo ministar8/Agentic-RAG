@@ -4,7 +4,7 @@
 本脚本走 `POST /api/chat` 全链路，测的是**真实产品路径**，因此额外覆盖
 LangGraph 节点装配、提示词 history、判据分支、SSE 帧序列与首字延迟（TTFT）。
 
-前置：服务已启动（`python -m src.service.app`），Qdrant / TEI 在跑。
+前置：服务已启动（`python -m src.service.main`），Qdrant / TEI 在跑。
 
 用法（**会产生 API 费用**）：
     python -m evals.e2e_probe --per-type 3            # 难集每类取 3 题

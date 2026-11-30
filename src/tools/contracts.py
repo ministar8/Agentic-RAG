@@ -8,7 +8,7 @@ from src.retrieval.contracts import EvidencePack, QueryStatus
 
 MAX_TOOL_CALLS = 2
 
-RouteAction = Literal["policy_qa", "chitchat", "out_of_scope"]
+RouteAction = Literal["policy", "smalltalk", "offtopic"]
 RouteSource = Literal["rule", "model", "fallback"]
 
 

@@ -47,6 +47,15 @@ class _SqliteCase(unittest.IsolatedAsyncioTestCase):
 
 
 class FactoryTests(_SqliteCase):
+    async def test_default_is_sqlite(self):
+        with tempfile.TemporaryDirectory() as d:
+            with patch.object(C, "SESSION_DB", Path(d) / "s.db"):
+                cp = await build_checkpointer()
+                try:
+                    self.assertIsInstance(cp, AsyncSqliteSaver)
+                finally:
+                    await cp.conn.close()
+
     async def test_memory(self):
         self.assertIsInstance(await build_checkpointer("memory"), InMemorySaver)
 

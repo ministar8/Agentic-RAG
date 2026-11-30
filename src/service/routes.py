@@ -1,28 +1,4 @@
-"""HTTP 路由：对话（SSE）+ 会话增删改查 + 元信息。
-
-服务层只做 HTTP 映射：聊天业务由 `ChatService` 执行，路由把 token/done/error
-映射为 SSE 帧；边界校验做成依赖、在响应开始之前完成——SSE 端点一变
-成生成器就开流，流开始之后的异常只能写成帧，写不出 4xx。
-
-**错误契约统一**：非流式端点一律抛 `src.service.errors` 里的 `AppError` 子类，
-由全局 handler 翻成 `{"code","message","request_id"}`；流内错误只能是帧，
-所以帧里带同一份 `type`/`message`（`type` 用错误码，不是异常类名——类名会随重构改名）。
-
-**会话两层真源**：消息/证据/trace 在 checkpoint（唯一真源）；标题与归属在
-`sessions` 表（`store.py`）。列表 = 两者合并：checkpoint 负责「有哪些 thread、
-最后问了什么、什么时候」，store 负责「叫什么、归谁」。只存在于 checkpoint 的
-历史会话（本功能之前建的）用首问兜底当标题，不丢。
-
-**对话即登记**：`/api/chat` 进来先 `authorize_session()` 判归属，再 `touch()`。前端是
-「先发消息、后建会话」，没有这一步侧栏永远空着；已有会话则只刷新活跃时间，
-标题不会被覆盖。**先裁决再登记**：反过来的话，任何用户拿一个「只有 checkpoint、
-没有 store 行」的 thread 发消息，`touch` 都会替他建行，直接改写归属并读到别人的历史。
-
-**归属裁决只有一个入口**（`authorize_session`）：store 有我的行 → 放行；行属于别人 → 404；
-没有行但 checkpoint 存在（升级前的老 thread，没有归属信息）→ 只允许默认用户
-`local` 认领，其他 owner 一律 404。checkpoint 里没有 owner 字段，所以「别人删了
-store 行」与「老会话」在数据上不可区分，只能按这条规则收敛。
-"""
+"""HTTP 路由：SSE 聊天、会话 CRUD、模型与健康检查；业务逻辑由 service 层负责。"""
 
 from __future__ import annotations
 
@@ -30,7 +6,7 @@ import logging
 import re
 import uuid
 from collections.abc import AsyncIterator
-from typing import Annotated, cast
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, FastAPI, Header, Query, Request, Response
 from fastapi.sse import EventSourceResponse, ServerSentEvent
@@ -51,8 +27,9 @@ from src.service.contracts import (
     SessionListResponse,
     SessionResponse,
 )
-from src.service.errors import AppError, BadRequest, request_id_of
+from src.service.errors import GENERIC_500_MESSAGE, AppError, BadRequest, request_id_of
 from src.service.health import preflight
+from src.service.session_service import SessionService
 from src.service.store import DEFAULT_OWNER
 
 logger = logging.getLogger(__name__)
@@ -113,13 +90,14 @@ def _check_uuid(value: str, field: str = "thread_id") -> str:
 
 
 def _error_frame(exc: Exception, request_id: str) -> ServerSentEvent:
-    """流内错误帧：业务异常透传文案，其余只给通用文案（细节进日志）。
-
-    已开流之后写不出 4xx，帧就是唯一出口；但帧同样不该回 SQL/路径原文——
-    HTTP 侧那条「5xx 不回细节」的规矩在这里也要成立，否则换个出口就漏。
-    """
+    """流内错误帧：4xx 透传业务文案，5xx 与未知异常脱敏，细节仅进日志。"""
     if isinstance(exc, AppError):
-        code, message = exc.code, exc.message[:300]
+        code = exc.code
+        if exc.status_code >= 500:
+            logger.error("流内业务异常 %s（request_id=%s）", code, request_id, exc_info=exc)
+            message = GENERIC_500_MESSAGE
+        else:
+            message = exc.message[:300]
     else:
         logger.error("流内未处理异常（request_id=%s）", request_id, exc_info=exc)
         code, message = "INTERNAL_ERROR", "服务器内部错误"
@@ -163,13 +141,13 @@ async def stream_frames(
         channel_id=req.channel_id,
         model=req.model,
     )
-    async for kind, payload in chat_service.stream(command, owner=owner):
-        if kind == "token":
-            yield ServerSentEvent(event="delta", data={"text": payload})
-        elif kind == "done":
-            yield ServerSentEvent(event="done", data=payload)
+    async for event in chat_service.stream(command, owner=owner):
+        if event[0] == "token":
+            yield ServerSentEvent(event="delta", data={"text": event[1]})
+        elif event[0] == "done":
+            yield ServerSentEvent(event="done", data=event[1])
         else:
-            yield _error_frame(cast("Exception", payload), request_id)
+            yield _error_frame(event[1], request_id)
 
 
 @router.post("/api/chat", response_class=EventSourceResponse)
@@ -255,7 +233,8 @@ async def session(
 ) -> SessionDetailResponse:
     """单会话详情：标题 + 历史（3 轮滑窗快照）；不存在返回 404。"""
     tid = _check_uuid(thread_id)
-    return cast("SessionDetailResponse", await request.app.state.session_service.detail(owner, tid))
+    service: SessionService = request.app.state.session_service
+    return await service.detail(owner, tid)
 
 
 @router.patch("/api/sessions/{thread_id}")
@@ -265,11 +244,7 @@ async def rename_session(
     request: Request,
     owner: Annotated[str, Depends(owner_of)],
 ) -> SessionResponse:
-    """重命名会话（只改标题，不动消息）。
-
-    老会话（只有 checkpoint、没有 store 行）也允许改名：先裁决，通过后补建一行元数据，
-    标题直接用这次请求的值。否则它在列表里可见、能点开、能继续问，唯独改不了名。
-    """
+    """重命名会话；老 checkpoint 会话由 SessionService 补建元数据。"""
     tid = _check_uuid(thread_id)
     meta = await request.app.state.session_service.rename(owner, tid, body.title)
     return {"session": meta.as_dict()}
@@ -281,14 +256,7 @@ async def delete_session(
     request: Request,
     owner: Annotated[str, Depends(owner_of)],
 ) -> Response:
-    """删除会话：元数据 + 该 thread 的全部 checkpoint 一起删。
-
-    顺序是**先 checkpoint 再元数据**：反过来的话，checkpoint 删除失败会留下一个
-    已经被摘掉标题、但正文还在的会话（列表里以「首问兜底」复活），比 500 更糟。
-    先删 checkpoint，失败就整体 500，store 行还在——用户重试即可。
-
-    回答中的会话拒绝删除：此刻流还在跑，删完流一落盘就把会话写回来了。
-    """
+    """删除会话；占用、归属与 checkpoint/元数据删除顺序由 SessionService 负责。"""
     tid = _check_uuid(thread_id)
     await request.app.state.session_service.delete(owner, tid)
     return Response(status_code=204)

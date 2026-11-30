@@ -16,10 +16,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import cast
+
+from qdrant_client import models
 
 from src.agents.contracts import ChatModelFactory
 from src.infra import settings as C
@@ -29,6 +32,8 @@ from src.infra.llm import OpenAICompatibleChat, build_chat_model
 from src.infra.reranker import arerank_scores
 from src.retrieval.bootstrap import awarmup as default_warmup
 from src.retrieval.context import RetrievalContext
+
+logger = logging.getLogger(__name__)
 
 PROBE = "自检探针：单位银行结算账户开立材料"
 
@@ -42,6 +47,7 @@ class Check:
     detail: str
     elapsed_ms: float
     blocking: bool = True
+    log_detail: str | None = None
 
 
 class StartupError(RuntimeError):
@@ -50,58 +56,86 @@ class StartupError(RuntimeError):
     def __init__(self, failed: list[Check]) -> None:
         """把全部失败项拼进消息，避免「修一个再起一次」。"""
         self.failed = failed
-        lines = "\n".join(f"  - {c.name}: {c.detail}" for c in failed)
+        lines = "\n".join(f"  - {c.name}: {c.log_detail or c.detail}" for c in failed)
         super().__init__(f"启动自检失败（{len(failed)} 项）：\n{lines}")
 
 
 async def _timed(name: str, fn: Callable[[], Awaitable[str]], *, blocking: bool = True) -> Check:
     """跑一项检查并计时；任何异常都翻译成可读结论，不向外抛。"""
     t0 = time.perf_counter()
+    log_detail = None
     try:
         detail = await fn()
         ok = True
     except Exception as e:  # noqa: BLE001 - 自检要把任何异常翻译成可读结论
-        detail = f"{type(e).__name__}: {str(e)[:200]}"
+        logger.error("自检 %s 失败", name, exc_info=e)
+        detail = "检查失败（详情见服务日志）"
+        log_detail = f"{type(e).__name__}: {str(e)[:200]}"
         ok = False
-    return Check(name, ok, str(detail), round((time.perf_counter() - t0) * 1000, 1), blocking)
+    return Check(
+        name,
+        ok,
+        str(detail),
+        round((time.perf_counter() - t0) * 1000, 1),
+        blocking,
+        log_detail,
+    )
 
 
 async def _check_qdrant() -> str:
     cols = (await (await vs.get_async_client()).get_collections()).collections
-    return f"{C.QDRANT_HOST}:{C.QDRANT_PORT} 可达（{len(cols)} 个集合）"
+    return f"Qdrant 可达（{len(cols)} 个集合）"
+
+
+def _index_meta_count() -> int | None:
+    if not C.INDEX_META.exists():
+        return None
+    count = json.loads(C.INDEX_META.read_text(encoding="utf-8")).get("count")
+    if count is None:
+        return None
+    if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+        raise RuntimeError(f"index_meta.json 的 count 无效：{count!r}")
+    return count
 
 
 async def _check_collection() -> str:
     client = await vs.get_async_client()
     if not await client.collection_exists(vs.COLLECTION):
         raise RuntimeError(f"集合 {vs.COLLECTION} 不存在，先跑 python -m src.ingestion.indexer")
+    info = await client.get_collection(vs.COLLECTION)
+    vectors = info.config.params.vectors
+    if not isinstance(vectors, models.VectorParams):
+        raise RuntimeError("集合必须使用单未命名向量配置")
+    if vectors.size != C.EMBEDDING_DIM:
+        raise RuntimeError(f"集合向量维度 {vectors.size} 与配置 {C.EMBEDDING_DIM} 不符")
+    if vectors.distance != models.Distance.COSINE:
+        raise RuntimeError(f"集合距离度量 {vectors.distance.value} 与配置 Cosine 不符")
     n = (await client.count(vs.COLLECTION, exact=True)).count
     if n == 0:
         raise RuntimeError(f"集合 {vs.COLLECTION} 为空")
     # 只判非空会放过残缺集合：rebuild 是 drop → 分批 upsert，中断后可能只剩几十点。
     # 元数据只在全部断言通过后才写，是可信基准，有就按它核对点数。
-    if C.INDEX_META.exists():
-        want = json.loads(C.INDEX_META.read_text(encoding="utf-8")).get("count")
-        if want is not None and n != want:
-            raise RuntimeError(
-                f"集合 {n} 点与元数据 {want} 点不符（疑似重建中断），"
-                "先跑 python -m src.ingestion.indexer"
-            )
-    return f"{vs.COLLECTION}：{n} 点"
+    want = _index_meta_count()
+    if want is not None and n != want:
+        raise RuntimeError(
+            f"集合 {n} 点与元数据 {want} 点不符（疑似重建中断），"
+            "先跑 python -m src.ingestion.indexer"
+        )
+    return f"集合校验通过：{n} 点 / {vectors.size} 维 / {vectors.distance.value}"
 
 
 async def _check_embedding() -> str:
     vec = await aembed_query(PROBE)
     if vec.shape != (C.EMBEDDING_DIM,):
         raise RuntimeError(f"维度 {vec.shape} 与配置 {C.EMBEDDING_DIM} 不符")
-    return f"{C.EMBEDDING_URL} 可用（{C.EMBEDDING_DIM} 维）"
+    return f"向量服务可用（{C.EMBEDDING_DIM} 维）"
 
 
 async def _check_rerank() -> str:
     scores = await arerank_scores(PROBE, ["单位银行结算账户开立需提交材料", "无关文本"])
     if len(scores) != 2:
         raise RuntimeError(f"返回 {len(scores)} 个分数，期望 2")
-    return f"{C.RERANK_URL} 可用"
+    return "重排服务可用"
 
 
 async def _check_llm(*, probe: bool = False, model_factory: ChatModelFactory | None = None) -> str:
@@ -110,7 +144,7 @@ async def _check_llm(*, probe: bool = False, model_factory: ChatModelFactory | N
     if model._llm_type == "stub":
         return "stub（不联网，仅用于验证图）"
     compatible = cast(OpenAICompatibleChat, model)
-    detail = f"{compatible.model} @ {compatible.base_url}"
+    detail = f"模型 {compatible.model} 配置有效"
     if not probe:
         return f"{detail}（仅配置校验；--probe-llm 才发真实请求）"
     answer = (await model.ainvoke("只回复 OK。")).content
@@ -119,7 +153,14 @@ async def _check_llm(*, probe: bool = False, model_factory: ChatModelFactory | N
 
 async def _check_warmup(context: RetrievalContext | None = None) -> str:
     r = await (context.store.warmup() if context is not None else default_warmup())
-    return f"{r['n_chunks']} 块语料已预热（{r['elapsed_ms']} ms）"
+    n = r["n_chunks"]
+    want = _index_meta_count()
+    if want is None:
+        client = await vs.get_async_client()
+        want = (await client.count(vs.COLLECTION, exact=True)).count
+    if n != want:
+        raise RuntimeError(f"预热 {n} 块与元数据/集合 {want} 点不符")
+    return f"{n} 块语料已预热（{r['elapsed_ms']} ms）"
 
 
 async def preflight(
@@ -153,11 +194,14 @@ async def preflight(
 
 def report(checks: list[Check]) -> str:
     """一行一项，给启动日志用。"""
+    if not checks:
+        return "（无检查项）"
     width = max(len(c.name) for c in checks)
     lines = []
     for c in checks:
         mark = "PASS" if c.ok else ("FAIL" if c.blocking else "WARN")
-        lines.append(f"{mark}  {c.name:<{width}}  {c.elapsed_ms:>7.1f}ms  {c.detail}")
+        detail = c.log_detail or c.detail
+        lines.append(f"{mark}  {c.name:<{width}}  {c.elapsed_ms:>7.1f}ms  {detail}")
     return "\n".join(lines)
 
 

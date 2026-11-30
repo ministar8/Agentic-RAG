@@ -3,9 +3,9 @@
 拓扑（模型驱动的部分只有一格）：
 
 ```
-START → route ─┬─ policy_qa（最近 3 轮 → create_agent）→ finalize → END
-               ├─ chitchat（固定回复）────────────────────────→ finalize → END
-               └─ out_of_scope（固定拒答）────────────────────→ finalize → END
+START → route ─┬─ policy（最近 3 轮 → create_agent）→ finalize → END
+               ├─ smalltalk（固定回复）────────────────────────→ finalize → END
+               └─ offtopic（固定拒答）────────────────────→ finalize → END
 ```
 
 三个刻意的取舍：
@@ -30,7 +30,7 @@ from src.tools.agent_tools import rag_search
 
 from .answer import AnswerDraft
 from .finalize_node import finalize_node
-from .nodes import chitchat_node, out_of_scope_node
+from .nodes import offtopic_node, smalltalk_node
 from .policy_node import PolicyAgentGraph, make_policy_node
 from .prompt import answer_system_prompt
 from .route_node import make_route_node
@@ -42,7 +42,7 @@ logger = logging.getLogger(__name__)
 # 工具调用上限由 tools.contracts.MAX_TOOL_CALLS 控制，这里只提供框架级刹车。
 RECURSION_LIMIT = 25
 
-_BRANCHES: tuple[Intent, ...] = ("policy_qa", "chitchat", "out_of_scope")
+_BRANCHES: tuple[Intent, ...] = ("policy", "smalltalk", "offtopic")
 
 AgentGraph = CompiledStateGraph[AgentState, None, AgentState, AgentState]
 
@@ -81,9 +81,9 @@ def build_graph(
     policy, policy_model = build_policy_agent(model)
     builder = StateGraph(AgentState)
     builder.add_node("route", make_route_node(model))
-    builder.add_node("policy_qa", make_policy_node(policy, policy_model))
-    builder.add_node("chitchat", chitchat_node)
-    builder.add_node("out_of_scope", out_of_scope_node)
+    builder.add_node("policy", make_policy_node(policy, policy_model))
+    builder.add_node("smalltalk", smalltalk_node)
+    builder.add_node("offtopic", offtopic_node)
     builder.add_node("finalize", finalize_node)
 
     builder.add_edge(START, "route")
@@ -103,4 +103,4 @@ def build_graph(
 def _next_branch(state: AgentState) -> Intent:
     """条件边只做翻译：route 节点已经写好 `route` 字段。"""
     name = state.get("route")
-    return name if name in _BRANCHES else "policy_qa"
+    return name if name in _BRANCHES else "policy"

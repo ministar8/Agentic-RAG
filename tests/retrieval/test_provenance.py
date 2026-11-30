@@ -9,9 +9,7 @@ import unittest
 from unittest.mock import patch
 
 import numpy as np
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from src.agents.response import to_response
 from src.retrieval import chain as CH
 from src.retrieval import corpus as PC
 from src.retrieval.context import RetrievalContext
@@ -113,52 +111,11 @@ class EvidenceAnchorTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("chunk_id", b["evidence"][0])
 
 
-class ResponseQueryTests(unittest.TestCase):
-    """B5：出口必须带 query（含 clues 与 filters_applied）。"""
-
-    @staticmethod
-    def _state(pack=None):
-        messages = [HumanMessage(content="原始问题")]
-        if pack is not None:
-            messages.append(
-                ToolMessage(content="证据", tool_call_id="c", name="rag_search", artifact=pack)
-            )
-        messages.append(AIMessage(content="a"))
-        return {"messages": messages, "last_pack": pack, "status": "ok"}
-
-    def test_query_projected_from_pack(self):
-        pack = {
-            "evidence": [],
-            "sources": [],
-            "query": {
-                "raw": "原始问题",
-                "normalized": "归一后",
-                "clues": {"time_mode": "current"},
-                "filters_applied": {"status": "现行有效"},
-            },
-        }
-        r = to_response(self._state(pack))
-        self.assertEqual(r["query"]["filters_applied"], {"status": "现行有效"})
-        self.assertEqual(r["query"]["clues"]["time_mode"], "current")
-        self.assertEqual(r["query"]["normalized"], "归一后")
-
-    def test_no_filter_is_visible_as_empty(self):
-        pack = {"query": {"filters_applied": {}, "clues": {"time_mode": "historical"}}}
-        r = to_response(self._state(pack))
-        self.assertEqual(r["query"]["filters_applied"], {})
-        self.assertEqual(r["query"]["clues"]["time_mode"], "historical")
-
-    def test_missing_pack_degrades_to_empty_dict(self):
-        r = to_response(self._state())
-        self.assertEqual(r["query"], {})
-        self.assertEqual(r["evidence"], [])
-
-
 class MetaTierTests(unittest.IsolatedAsyncioTestCase):
     """A2：检索档位必须真被记录，且与检索链同源。
 
     编排入口的 `meta.retrieval_tier` 由
-    `tests/agents/test_agents.py::test_route_meta_carries_retrieval_tier` 守住；
+    `tests/agents/test_flow.py::test_route_meta_carries_retrieval_tier` 守住；
     这里只验证产品入口的默认档位没有漂移。
     """
 

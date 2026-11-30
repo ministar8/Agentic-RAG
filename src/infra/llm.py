@@ -534,9 +534,6 @@ class OpenAICompatibleChat(BaseChatModel):
             raise LLMError("模型返回空内容（reasoning_content 不作为答案）")
 
 
-_ORIG_RE = re.compile(r"原始问题：(.+)")
-
-
 class StubChat(BaseChatModel):
     """确定性假模型：按提示词里的任务标记返回固定文本。
 
@@ -605,7 +602,7 @@ class StubChat(BaseChatModel):
         name = "rag_search" if "rag_search" in names else names[0]
         args: JsonDict = {"query": question}
         if name == "RouteResult":
-            args = {"intent": "policy_qa", "reason": "stub 恒判业务问题"}
+            args = {"intent": "policy", "reason": "stub 恒判业务问题"}
         elif name == "AnswerDraft":
             args = {"claims": [{"text": question, "evidence_ranks": []}]}
         return [
@@ -691,45 +688,25 @@ class StubChat(BaseChatModel):
 
     @classmethod
     def _dispatch(cls, text: str, system_text: str = "") -> str:
-        """按提示词里的稳定标记分派到三个任务的固定输出。
+        """按提示词里的稳定标记分派到路由或答案的固定输出。
 
-        **任务标记只在 system 段认**：证据正文与用户问题都在 user 段，早期实现
-        拿全文做子串匹配，用户问题里出现「证据评判器」就会被误判成判据任务、
-        返回「充分」而不是答案。没有 system 消息时（测试直接传字符串或单条
-        HumanMessage）退回全文，保持旧行为兼容——生产提示词始终有 system 段。
-
-        「证据评判器」恒判**充分**，所以 stub 下 `assess_mode="llm"` 不会走 expand
-        分支——stub 的职责只是验证状态流转，不是验证判据质量。扩覆盖路径由
-        `tests/test_assess_llm.py` 里的假模型覆盖（那里能注入「不足」）。
+        **任务标记只在 system 段认**：早期实现拿全文做子串匹配，用户问题里出现
+        任务标记就会被误判成另一个任务。没有 system 消息时（测试直接传字符串或
+        单条 HumanMessage）退回全文——生产提示词始终有 system 段。
         """
         scope = system_text if system_text.strip() else text
         if "意图路由节点" in scope:
             return cls._route()
-        if "任务：改写查询" in scope:
-            return cls._rewrite(text)
-        if "证据评判器" in scope:
-            return cls._assess()
         return cls._answer(text)
-
-    @staticmethod
-    def _rewrite(text: str) -> str:
-        # 必须产出与原文不同的查询，否则会被防重复改写规则判为放弃
-        m = _ORIG_RE.search(text)
-        return f"{m.group(1).strip()} 操作规程" if m else "基本存款账户 开立 材料"
 
     @staticmethod
     def _route() -> str:
         """路由任务的固定输出：stub 恒判业务问题（离线可跑，且方向安全）。"""
-        return '{"intent": "policy_qa", "reason": "stub 恒判业务问题"}'
+        return '{"intent": "policy", "reason": "stub 恒判业务问题"}'
 
     @staticmethod
     def _answer(text: str) -> str:
         return "（stub 答案）依据 [1] 与 [2]，办理前应完成客户身份识别与材料核验。"
-
-    @staticmethod
-    def _assess() -> str:
-        # 与 prompts/assess.md 的输出契约一致：三行，首行判充分性
-        return "充分\n缺少：无\n理由：stub 恒判充分（只验证状态流转）"
 
 
 def build_chat_model(channel_id: str | None = None, model: str | None = None) -> BaseChatModel:

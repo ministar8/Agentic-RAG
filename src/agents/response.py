@@ -7,14 +7,14 @@ from src.agents.contracts import AgentMeta, ResponseError, ResponseQuery
 from src.agents.messages import current_turn_messages, last_answer_text, latest_evidence_pack
 from src.agents.schemas import AgentState, Status
 from src.retrieval.contracts import EvidenceItem
-from src.tools.contracts import RouteTrace, ToolTrace
+from src.tools.contracts import RouteSource, RouteTrace, ToolTrace
 
 
 class Verdict(TypedDict):
     """路由与模型自主调用的归因结论。"""
 
     mode: Literal["agent"]
-    judge: Literal["rule", "model", "fallback"]
+    judge: RouteSource
     route: str
     reason: str
 
@@ -50,7 +50,7 @@ def _response_errors(
     ]
     if errors:
         return errors
-    node = "policy_qa" if status == "generate_error" else "rag_search"
+    node = "policy" if status == "generate_error" else "rag_search"
     error_type = "EmptyAnswer" if status == "generate_error" else "RetrievalError"
     return [ResponseError(turn=turn, node=node, type=error_type)]
 
@@ -71,7 +71,7 @@ def to_response(state: AgentState) -> ChatResponse:
         meta["route_source"] = route_trace["source"]
     status = state.get("status") or "generate_error"
     source = route_trace.get("source")
-    judge = source if source in ("rule", "model", "fallback") else "model"
+    judge: RouteSource = source if source in ("rule", "model", "fallback") else "fallback"
     return {
         "answer": last_answer_text(current_turn_messages(messages)),
         "status": status,
@@ -101,5 +101,5 @@ def empty_response(status: Status = "empty_query") -> ChatResponse:
         "trace": [],
         "errors": [],
         "meta": {},
-        "verdict": {"mode": "agent", "judge": "model", "route": "", "reason": ""},
+        "verdict": {"mode": "agent", "judge": "fallback", "route": "", "reason": ""},
     }

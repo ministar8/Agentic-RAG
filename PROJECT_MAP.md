@@ -35,7 +35,7 @@
 
 | 不用 | 它的契约 | 为什么不用 |
 |---|---|---|
-| **LCEL**（`.\|.` 管道） | 线性数据流组合 | 外层图要按 `route` 分三支，`policy_qa` 内部还是「模型 ⇄ 工具」循环；线性管道表达不了条件分支与环 |
+| **LCEL**（`.\|.` 管道） | 线性数据流组合 | 外层图要按 `route` 分三支，`policy` 内部还是「模型 ⇄ 工具」循环；线性管道表达不了条件分支与环 |
 | **`BaseRetriever`** | `_get_relevant_documents(query) -> list[Document]` | ① 装不下 `query_status` / `stats` / `trace`；② **会把「检索故障 / 查询无效 / 证据为空」三种失败形态压平成同一个 `[]`**，而这三者干预策略互不相同；③ 不支持 `TIER_FEATURES` 的配置化变体 |
 
 **用了 `create_agent`**：检索决策（调不调工具、调几次、换不换问法）交给模型，因为自纠正
@@ -98,11 +98,11 @@
 | `retrieval/` | 14 | contracts / ports / context / corpus / bootstrap / chain / pipeline / 策略模块 | 零框架；策略不直接 import infra |
 | `tools/` | 3 | agent_tools / contracts | 模型唯一能力面 |
 | `agents/` | 15 | contracts / schemas / messages / answer / router / route_node / policy_node / finalize_node / nodes / graph / response / run / prompt / metrics | 模型自主调工具；路由与最终答案 Structured Output |
-| `service/` | 10 | app / routes / chat / session_service / session_access / health / store / errors / contracts | 最上层 |
+| `service/` | 10（含 `__init__`） | main / routes / chat / session_service / session_access / health / store / errors / contracts | 最上层 |
 | `memory/` | 3 | sessions checkpoint 投影 | 不另建消息索引表 |
 
-测试：31 个 Python 文件 / 469 项 / 约 4 秒；评测脚本 25 个 / 6941 行；报告 32 份。
-`check_deps.py` 检查 78 个在线链文件、14 个 retrieval 文件。
+测试：38 个 Python 文件 / 515 项 / 约 7 秒；评测脚本 11 个 / 2663 行；报告 32 份。
+`check_deps.py` 检查 77 个在线链文件、13 个 retrieval 文件。
 
 **四条边界中最有价值的一条**：`retrieval/` 从设计上就拿不到 `infra.llm` 和
 `infra.checkpointer`，所以它不可能是「偷偷调了模型」的——这让检索指标具备独立可信度。
@@ -154,14 +154,14 @@
 ## 6. 编排（`agents/`，模型驱动）
 
 ```
-START → route ─┬─ policy_qa ──(create_agent: 模型 ⇄ rag_search 循环)──→ finalize → END
-               ├─ chitchat（固定回复）──────────────────────────────→ finalize → END
-               └─ out_of_scope（固定拒答）───────────────────────────→ finalize → END
+START → route ─┬─ policy ──(create_agent: 模型 ⇄ rag_search 循环)──→ finalize → END
+               ├─ smalltalk（固定回复）──────────────────────────────→ finalize → END
+               └─ offtopic（固定拒答）───────────────────────────→ finalize → END
 ```
 
 ### 6.1 路由
 
-三分类：规则寒暄短路 → 模型 JSON 判定 → 兜底**升格**到 `policy_qa`。
+三分类：规则寒暄短路 → 模型 JSON 判定 → 兜底**升格**到 `policy`。
 失败方向选「升格」而不是「拒答」：路由错了顶多答得不好，落到拒答则是用户无法解释的失败。
 `route` 的模型调用带 `tags=["nostream"]`，它吐的 JSON 不进答案流。
 
@@ -179,7 +179,7 @@ START → route ─┬─ policy_qa ──(create_agent: 模型 ⇄ rag_search �
 
 `finalize` 只写 `status` / `trace` / history；答案与证据从当前轮 messages / ToolMessage artifact 派生。
 `status` 九态：`ok` / `empty_query` / `no_retrieval` / `retrieval_error` / `no_evidence` /
-`insufficient_evidence` / `citation_invalid` / `generate_error` / `out_of_scope`。其中 **`no_retrieval` 是模型驱动特有的失败形态**——模型一次工具都没调；
+`insufficient_evidence` / `citation_invalid` / `generate_error` / `offtopic`。其中 **`no_retrieval` 是模型驱动特有的失败形态**——模型一次工具都没调；
 `insufficient_evidence` 表示有证据但模型明确承认不足以回答；`citation_invalid` 表示答案引用编号超出当前证据范围。
 
 归因不靠模型自述：trace 分为 `RouteTrace` / `ToolSuccessTrace` / `ToolErrorTrace`，
@@ -223,7 +223,7 @@ START → route ─┬─ policy_qa ──(create_agent: 模型 ⇄ rag_search �
 ## 8. 提示词体系
 
 在线只用 `answer.md`（`agents/prompt.py` 取 system 段再拼工具使用规则）+ 3 个共享片段
-（`domain` / `history` / `degraded`）。`assess.md` / `rewrite.md` 不在在线路径，仅作历史设计资料。
+（`domain` / `history`）。`answer.md` 只有 system 段，问题与证据由 agent 消息与 ToolMessage 承担；`assess.md` / `rewrite.md` 不在在线路径，仅作历史设计资料。
 `prompt_sha` 进 `meta` 做溯源。
 
 **`answer.md` 的三条硬约束**（这是「证据约束生成」的落地）；工具使用规则不写在提示词文件里，
@@ -307,7 +307,7 @@ START → route ─┬─ policy_qa ──(create_agent: 模型 ⇄ rag_search �
 | 项 | 状态 |
 |---|---|
 | 离线链 / 六步检索 / **模型驱动编排（agents）** / FastAPI+SSE / 前端 / 会话记忆 | 完成 |
-| 单元测试 486 项、`check_deps` exit 0、Ruff / format / mypy 全过 | 实测通过 |
+| 单元测试 515 项、`check_deps` exit 0、Ruff / format / mypy 全过 | 实测通过 |
 | 真模型三渠道（aliyun / deepseek / xiaomi） | 已打通；HM003/HC006 最终验收通过 |
 | 多意图/多地域分解 | 已接线，合并题 +6.40pp、难集 +1.60pp、450 题零回归；显式多地域按地域并发拆分 |
 | **LLM 判据（ISSUP）** | 已随 workflow 删除；报告结论保留，复现脚本已清理 |
@@ -333,7 +333,7 @@ START → route ─┬─ policy_qa ──(create_agent: 模型 ⇄ rag_search �
 
 3. **C3 块级可答性指标**：当前 `doc_recall@5 = 0.8339` 是文档级，块级支撑不足。
 4. **前端渲染实测**：答辩演示最易翻车点。
-5. **多 worker 会话与 PostgreSQL checkpointer**：当前锁与单进程 checkpointer（memory/sqlite）仅适合单进程。
+5. **多 worker 会话与 PostgreSQL checkpointer**：当前锁与单进程 SQLite checkpointer 仅适合单进程。
 
 ### P2（提升）
 

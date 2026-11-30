@@ -27,6 +27,11 @@ class RenderAnswerTests(unittest.TestCase):
         with self.assertRaisesRegex(AnswerValidationError, "不得自行书写引用编号"):
             render_answer(draft, 1)
 
+    def test_long_model_written_citation_rejected(self):
+        draft = AnswerDraft(claims=[AnswerClaim(text="结论 [1000]。", evidence_ranks=[])])
+        with self.assertRaisesRegex(AnswerValidationError, "不得自行书写引用编号"):
+            render_answer(draft, 1)
+
     def test_blank_claim_rejected(self):
         draft = AnswerDraft(claims=[AnswerClaim(text="   ", evidence_ranks=[])])
         with self.assertRaisesRegex(AnswerValidationError, "claim 为空"):

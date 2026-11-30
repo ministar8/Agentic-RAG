@@ -78,10 +78,10 @@ def _derive_status(
     route_name: str, records: TraceRecorder, pack: EvidencePack | None, answer: str
 ) -> Status:
     """终态判定。顺序即优先级：分支 → 检索 → 证据形态 → 模型是否明确承认证据不足。"""
-    if route_name == "chitchat":
+    if route_name == "smalltalk":
         return "ok"
-    if route_name == "out_of_scope":
-        return "out_of_scope"
+    if route_name == "offtopic":
+        return "offtopic"
     if not answer:
         return "generate_error"
     if not records:
@@ -110,6 +110,7 @@ def finalize_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
     answer = last_answer_text(current_turn_messages(messages))
     status = _derive_status(str(state.get("route") or ""), records, pack, answer)
     sources = list(pack["sources"]) if pack is not None else []
+    n_evidence = len(pack["evidence"]) if pack is not None else 0
     trace = list(state.get("trace") or []) + _record_trace(records, turn)
     entry: HistoryItem = {
         "turn": turn,
@@ -118,7 +119,7 @@ def finalize_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
         "sources": sources,
     }
     logger.info(
-        "第 %d 轮终态：status=%s 证据=%d 工具调用=%d", turn, status, len(sources), len(records)
+        "第 %d 轮终态：status=%s 证据=%d 工具调用=%d", turn, status, n_evidence, len(records)
     )
     return {
         "status": status,

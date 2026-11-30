@@ -41,7 +41,7 @@ REQUEST_ID_HEADER = "X-Request-ID"
 # 空白/引号/控制字符一律不认（不靠传输层帮忙清洗）。
 _REQUEST_ID_PATTERN = re.compile(r"[A-Za-z0-9._:-]{1,64}")
 _HEADER_BYTES = REQUEST_ID_HEADER.lower().encode("ascii")
-_GENERIC_500 = "服务器内部错误"
+GENERIC_500_MESSAGE = "服务器内部错误"
 
 # HTTP 状态码 → 错误码。业务异常自带 code，这里只服务框架抛出的 HTTPException。
 _STATUS_CODES = {
@@ -174,7 +174,7 @@ async def _handle_app_error(request: Request, exc: Exception) -> JSONResponse:
         )
         return JSONResponse(
             status_code=exc.status_code,
-            content=_body(exc.code, _GENERIC_500, request),
+            content=_body(exc.code, GENERIC_500_MESSAGE, request),
             headers=_rid_headers(request),
         )
     logger.warning(
@@ -217,7 +217,18 @@ async def _handle_http(request: Request, exc: Exception) -> JSONResponse:
     """
     assert isinstance(exc, StarletteHTTPException)  # noqa: S101
     code = _STATUS_CODES.get(exc.status_code, "HTTP_ERROR")
-    message = str(exc.detail) if exc.detail else code
+    if exc.status_code >= 500:
+        logger.error(
+            "框架 HTTP 异常 %s %s（request_id=%s）→ %s",
+            request.url.path,
+            code,
+            request_id_of(request),
+            exc.detail,
+            exc_info=exc,
+        )
+        message = GENERIC_500_MESSAGE
+    else:
+        message = str(exc.detail) if exc.detail else code
     return JSONResponse(
         status_code=exc.status_code,
         content=_body(code, message, request),
@@ -239,7 +250,7 @@ async def _handle_unexpected(request: Request, exc: Exception) -> JSONResponse:
     )
     return JSONResponse(
         status_code=500,
-        content=_body("INTERNAL_ERROR", _GENERIC_500, request),
+        content=_body("INTERNAL_ERROR", GENERIC_500_MESSAGE, request),
         headers=_rid_headers(request),
     )
 

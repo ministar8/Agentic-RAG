@@ -1,4 +1,9 @@
-"""生成侧评测 + 自纠正判据信号挖掘（填补此前被引用却缺失的 graph_eval）。
+"""生成侧评测 + 自纠正判据信号挖掘（**已停用**，仅保留分析函数供历史报告复算）。
+
+> 2026-11-30 停用：本脚本复现的是已删除的五节点 `generate` 节点（把证据渲染进
+> `answer.md` 的 user 段直接调模型）。`answer.md` 已精简为仅 system 段，再跑只会
+> 丢掉证据、静默产出无效结果。`main()` 现在直接退出；端到端评测请用 `e2e_probe`。
+> 历史报告 `graph_eval_*.json` 仍是有效证据，口径见下。
 
 两个目的，即使判据不成立也有交付：
 1. **生成侧质量评测**：引用合法率、无引用断言率、 hedging 率——此前完全空白。
@@ -13,8 +18,9 @@
   检索命中但模型没用好 → 误报；检索没命中但模型引用模板块编出看似有据的答案 → 漏检。
   后者正是本语料的主要失败模式，故生成侧信号也可能无力，这是本实验要检验的。
 
-用法（**会产生 API 费用，必须显式指定渠道与模型**）：
-    python -m evals.graph_eval --channel-id xiaomi --model mimo-v2.6-flash --limit 10
+用法：
+    python -m evals.graph_eval --reeval      # 仅复算已有报告的汇总，不调模型
+（付费评测入口已停用，见下）
 产出：data/eval/reports/graph_eval.md / .json
 """
 
@@ -25,11 +31,9 @@ import asyncio
 import json
 import re
 import sys
-import time
 
 import numpy as np
 
-from evals.metrics import EVAL_K, score_case
 from src.agents.metrics import (
     bad_citations as _bad_citations,
 )
@@ -37,11 +41,6 @@ from src.agents.metrics import (
     uncited_claims as _uncited_claims,
 )
 from src.infra import settings as C
-from src.infra.llm import LLMError, build_chat_model
-from src.ingestion.contract import load_chunks
-from src.prompts import load as load_prompt
-from src.retrieval.chain import aretrieve
-from src.tools.agent_tools import render_evidence as _render_evidence
 
 # 模型自认证据不足的表述（hedging）。命中说明它意识到答不了，是候选判据信号。
 _HEDGE_RE = re.compile(
@@ -243,115 +242,12 @@ async def main(argv: list[str] | None = None) -> int:
 
     if args.reeval:
         return reeval_reports()
-    if not args.channel_id or not args.model:
-        ap.error("--channel-id 与 --model 必填（--reeval 除外）")
-
-    model = build_chat_model(args.channel_id, args.model)
-    print(f"模型 {args.channel_id}/{args.model}（{_llm_type(model)}）", file=sys.stderr)
-
-    _, chunks = load_chunks()
-    idx_of = {c["chunk_id"]: i for i, c in enumerate(chunks)}
-    path = C.BENCH_HARD if args.bench == "hard" else C.BENCH
-    all_cases = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
-    if args.per_type > 0:
-        by_type: dict[str, list[dict]] = {}
-        for c in all_cases:
-            by_type.setdefault(c.get("perturbation", c.get("qtype", "")), []).append(c)
-        cases = [
-            c
-            for group in by_type.values()
-            for c in group[args.per_type_offset : args.per_type_offset + args.per_type]
-        ]
-        sample = f"strat{args.per_type}skip{args.per_type_offset}"
-        print(
-            f"分层抽样：{ {k: min(len(v), args.per_type) for k, v in by_type.items()} }",
-            file=sys.stderr,
-        )
-    else:
-        cases = all_cases[args.offset : args.offset + args.limit]
-        sample = f"n{len(cases)}o{args.offset}"
-    print(f"题库 {path.name}，取 {len(cases)} 题", file=sys.stderr)
-
-    template = load_prompt("answer")
-    rows = []
-    t0 = time.perf_counter()
-    for i, case in enumerate(cases, 1):
-        pack = await aretrieve(case["question"], top_k=EVAL_K, group_docs=args.group_docs)
-        ev = pack["evidence"]
-        # 用与生产 generate 节点完全一致的渲染与提示词
-        msgs = template.format_messages(
-            question=case["question"],
-            history="（无）",
-            evidence=_render_evidence(ev),
-            degraded_note="",
-        )
-        rec = {
-            "case_id": case.get("case_id"),
-            "perturbation": case.get("perturbation", ""),
-            "qtype": case.get("qtype", ""),
-            "n_evidence": len(ev),
-        }
-        try:
-            answer = (await model.ainvoke(msgs)).content.strip()
-            rec["answer"] = answer
-            rec.update(gen_signals(answer, len(ev)))
-            rec["llm_error"] = None
-        except LLMError as e:
-            rec["answer"] = ""
-            rec.update(gen_signals("", len(ev)))
-            rec["llm_error"] = str(e)[:200]
-        # 检索侧标签：把 evidence 的 chunk_id 映射回块序算 recall
-        order = np.array(
-            [idx_of[e["chunk_id"]] for e in ev if e.get("chunk_id") in idx_of], dtype=np.int64
-        )
-        r, s, m = score_case(order, chunks, case, EVAL_K)
-        rec.update({"recall": r, "strict": s, "mrr": m, "failed": r < 1.0})
-        rows.append(rec)
-        print(
-            f"  {i}/{len(cases)} {rec['case_id']} recall={r:.2f} "
-            f"bad={rec['n_bad_citations']} uncited={rec['n_uncited_claims']} "
-            f"hedge={rec['hedge']} err={bool(rec['llm_error'])}",
-            file=sys.stderr,
-            flush=True,
-        )
-
-    ok = [r for r in rows if not r["llm_error"]]
-    out = {
-        "channel_id": args.channel_id,
-        "model": args.model,
-        "bench": str(path),
-        "sample": sample,
-        "n_cases": len(rows),
-        "n_llm_error": len(rows) - len(ok),
-        "elapsed_s": round(time.perf_counter() - t0, 1),
-        "quality": summarize_quality(ok),
-        "discrimination": summarize_discrimination(ok),
-        "frozen_rule": rule_confusion(rows),
-        "by_perturbation": {
-            p: {
-                "n": len(g),
-                "n_failed": sum(r["failed"] for r in g),
-                "hedge_rate": sum(r["hedge"] for r in g) / len(g),
-                "mean_chars": float(np.mean([r["answer_chars"] for r in g])),
-                "rule_triggered": sum(frozen_rule(r) for r in g),
-            }
-            for p in sorted({r["perturbation"] for r in rows if r["perturbation"]})
-            for g in [[r for r in rows if r["perturbation"] == p]]
-        },
-        "rows": rows,
-    }
-    C.REPORT_DIR.mkdir(parents=True, exist_ok=True)
-    tag = f"graph_eval_{args.channel_id}_{args.model}_{sample}".replace("/", "_")
-    C.REPORT_DIR.joinpath(f"{tag}.json").write_text(
-        json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8"
+    # 本脚本复现的是已删除的 generate 节点（模板渲染 user 段喂证据）。answer.md 现只有
+    # system 段，继续跑只会把证据丢掉、静默产出无效结果；端到端评测请用 e2e_probe。
+    raise SystemExit(
+        "graph_eval 依赖已删除的 generate 节点模板（answer.md user 段），已停用；"
+        "请改用 python -m evals.e2e_probe 走真实 agent 链路。"
     )
-    print(f"\n明细 → {C.REPORT_DIR / (tag + '.json')}（{out['elapsed_s']}s）", file=sys.stderr)
-    print(json.dumps(out["quality"], ensure_ascii=False, indent=1), file=sys.stderr)
-    print(json.dumps(out["discrimination"], ensure_ascii=False, indent=1), file=sys.stderr)
-    print(
-        "冻结判据:", json.dumps(out["frozen_rule"], ensure_ascii=False, indent=1), file=sys.stderr
-    )
-    return 0
 
 
 def _llm_type(model: object) -> str:

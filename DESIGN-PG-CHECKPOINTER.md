@@ -137,12 +137,12 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS checkpoint_writes_thread_id_idx  ON chec
 
 这是设计表结构时必须先算清的账，否则容量和索引都是拍脑袋。
 
-以本项目当前拓扑为例（`route → policy_qa(create_agent) → finalize`），一次带一轮工具调用的问答：
+以本项目当前拓扑为例（`route → policy(create_agent) → finalize`），一次带一轮工具调用的问答：
 
 | super-step | 节点 | checkpoints | checkpoint_writes |
 |---|---|---|---|
 | 1 | `route` | +1 | +2~3 |
-| 2 | `policy_qa` 内 agent 决策 | +1 | +1~2 |
+| 2 | `policy` 内 agent 决策 | +1 | +1~2 |
 | 3 | 工具执行 | +1 | +1 |
 | 4 | agent 出答案 | +1 | +1~2 |
 | 5 | `finalize` | +1 | +3~5 |
@@ -364,7 +364,7 @@ async def open_checkpointer(kind: str | None = None) -> AsyncIterator[BaseCheckp
     postgres 分支用池而不是单连接：SSE 下并发请求各自 acquire，单连接会互相排队。
     池必须在当前事件循环内 open，因为 psycopg 的连接池绑定创建它的 loop。
     """
-    name = (kind or C.CHECKPOINTER_KIND or "memory").strip().lower()
+    name = (kind or "sqlite").strip().lower()
     if name == "postgres":
         pool = AsyncConnectionPool(
             conninfo=C.POSTGRES_URI,
@@ -407,7 +407,7 @@ async def open_checkpointer(kind: str | None = None) -> AsyncIterator[BaseCheckp
 acquire / release，不长期持有连接，所以 store 用 `async with pool.connection() as conn`
 共享是安全的。但注意这与 §6.2 不矛盾——共享池只是共享连接来源，不是共享事务。
 
-### 8.2 `app.py` 的 lifespan
+### 8.2 `main.py` 的 lifespan
 
 ```python
 async with open_checkpointer() as cp:
@@ -433,7 +433,7 @@ async with open_checkpointer() as cp:
 | `service/session_access.py::thread_exists` | 已用 `cp.aget_tuple` | 关注连接池生命周期 |
 | `service/session_service.py::_delete_thread_state` | 已探测 `adelete_thread` / `delete_thread` | PG 走 `adelete_thread`，验证三表删净 |
 | `service/routes.py` 会话端点 | 已全部 `async def` | 关注错误映射与删除顺序 |
-| `service/app.py` lifespan | 手动关闭 SQLite `conn` | 换成 §8.1 的 async context manager |
+| `service/main.py` lifespan | 手动关闭 SQLite `conn` | 换成 §8.1 的 async context manager |
 
 当前代码已经完成异步化，PG 迁移不再需要“端点同步转异步”的连锁改造。
 
@@ -473,8 +473,8 @@ with self.assertRaises(ValueError):
 - `tests/memory/test_sessions.py` 的 `sqlite` fixture 也走这条分支。
 
 砍掉分支要同时删改这 6–7 个用例，而且会失去「本机没有 Docker / PG 时唯一的持久化后端」——
-答辩机器不一定会起容器。折中做法是：**生产默认 postgres，单测默认 memory，sqlite 保留为
-离线持久化选项**，只把 `CHECKPOINTER_KIND` 的默认值改掉，不动分支本身。
+答辩机器不一定会起容器。当前生产已固定使用 SQLite，测试显式使用 memory；未来切换
+PostgreSQL 时保留 SQLite 作为无容器部署的持久化后端，不改动现有分支。
 
 ---
 
@@ -487,13 +487,13 @@ with self.assertRaises(ValueError):
 2. **容器与建表**：起容器，写一个一次性脚本 `scripts/pg_setup.py`（`await saver.setup()` + 建
    `session_heads` 视图）。
    - 验收：`\dt` 看到四张表 + `sessions`；`SELECT v FROM checkpoint_migrations ORDER BY v DESC LIMIT 1` 返回 9。
-3. **checkpointer 切换**：`open_checkpointer()` + `app.py` lifespan。
+3. **checkpointer 切换**：`open_checkpointer()` + `main.py` lifespan。
    - 验收：起服务跑 3 轮问答，`SELECT thread_id, count(*) FROM checkpoints GROUP BY 1` 有非零行；
      第二轮能正确指代第一轮（说明 messages 回读成功）；重启服务后会话仍在。
 4. **sessions 表迁移（可独立延后）**：重写 `store.py`。
    - 验收：`tests/service/test_sessions.py` 全过，会话列表/改名/删除端点在 PG 上走一遍。
 
-全套回归：`python -m unittest discover -s tests -t tests` 应仍为 469 项、`check_deps.py` exit 0。
+全套回归：`python -m unittest discover -s tests -t tests` 应仍为 515 项、`check_deps.py` exit 0。
 新增测试至少要覆盖三条：`setup()` 幂等、`adelete_thread` 删净三表、断连后池能正常关闭。
 
 ---

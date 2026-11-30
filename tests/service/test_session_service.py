@@ -100,7 +100,7 @@ class SessionServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_unsupported_checkpoint_delete_keeps_metadata(self):
         class NoDelete:
             async def aget_tuple(self, config):
-                return object()
+                raise AssertionError("删除前不应预读 checkpoint")
 
         tid = "t1"
         self.service.create("local", "标题", tid)

@@ -20,12 +20,12 @@ from typing import Annotated, Literal
 from langgraph.graph import MessagesState
 
 from src.agents.contracts import AgentMeta, HistoryItem
-from src.tools.contracts import ToolTrace
+from src.tools.contracts import RouteAction, ToolTrace
 
 # 侧栏保留的轮数。旧编排曾共用同一窗口，删除后这里是唯一约定。
 HISTORY_TURNS = 3
 
-Intent = Literal["policy_qa", "chitchat", "out_of_scope"]
+Intent = RouteAction
 
 # 终态标签。九态必须与 finalize_node._derive_status 的返回分支一一对应——
 # 少一个态，前端按 status 着色时会静默落到 default 分支。
@@ -38,7 +38,7 @@ Status = Literal[
     "insufficient_evidence",
     "citation_invalid",
     "generate_error",
-    "out_of_scope",
+    "offtopic",
 ]
 
 
@@ -77,7 +77,7 @@ class AgentState(MessagesState, total=False):
 
     # ── 当前轮控制 ───────────────────────────────────────────
     turn: int  # 第几轮，route 节点自增；side bar 与 trace 靠它分轮
-    route: Intent  # policy_qa | chitchat | out_of_scope
+    route: Intent  # policy | smalltalk | offtopic
     status: Status  # 九态见 Status；与 finalize_node._derive_status 一一对应
     trace: list[ToolTrace]  # 本轮发生了什么：route + 每次工具调用
     meta: AgentMeta  # 模型 / 渠道 / 档位 / 提示词 / 开始时间

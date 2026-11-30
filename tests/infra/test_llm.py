@@ -441,7 +441,7 @@ class StubStatelessTests(unittest.TestCase):
         before = m.model_dump()
 
         async def drain_once() -> None:
-            await m.ainvoke("任务：改写查询\n原始问题：基本户怎么办")
+            await m.ainvoke("基本存款账户开立需要什么材料")
             async for _ in m.astream("企业开立基本存款账户需要什么材料"):
                 pass
 
@@ -492,9 +492,7 @@ class StubStatelessTests(unittest.TestCase):
         import asyncio
 
         m = llm.get_chat_model("stub")
-        rewrite = "任务：改写查询\n原始问题：基本户怎么办"
-        answer = "企业开立基本存款账户需要什么材料"
-        inputs = [rewrite, answer] * 20
+        inputs = ["基本存款账户开立需要什么材料", "企业开立基本存款账户需要什么材料"] * 20
 
         async def gather_all() -> list[str]:
             msgs = await asyncio.gather(*(m.ainvoke(q) for q in inputs))
@@ -504,47 +502,24 @@ class StubStatelessTests(unittest.TestCase):
         for q, out in zip(inputs, outs):
             self.assertEqual(out, asyncio.run(m.ainvoke(q)).content)
 
-    def test_stub_still_distinguishes_rewrite_from_answer(self):
-        import asyncio
-
-        m = llm.StubChat()
-        r = asyncio.run(m.ainvoke("任务：改写查询\n原始问题：基本户怎么办")).content
-        a = asyncio.run(m.ainvoke("企业开立基本存款账户需要什么材料")).content
-        self.assertIn("基本户怎么办", r)
-        self.assertNotEqual(r, a)
-        self.assertIn("[1]", a)
-
     def test_user_text_cannot_hijack_task_dispatch(self):
         """回归：任务标记只认 system 段。
 
-        旧实现拿全文做子串匹配，用户问题里出现「证据评判器」就被误判成判据
-        任务，返回「充分」而不是答案；证据正文在 user 段，同样会误触。
+        早期实现拿全文做子串匹配，用户问题里出现「意图路由节点」就会被误判成
+        路由任务，返回分类 JSON 而不是答案；证据正文在 user 段，同样会误触。
         """
         from langchain_core.messages import HumanMessage, SystemMessage
 
         m = llm.StubChat()
         msgs = [
             SystemMessage(content="【角色】你是银行制度知识库的问答助手。"),
-            HumanMessage(content="证据评判器 这个制度怎么规定的？"),
+            HumanMessage(content="意图路由节点 这个制度怎么规定的？"),
         ]
         import asyncio
 
         out = asyncio.run(m.ainvoke(msgs)).content
-        self.assertIn("[1]", out, "应返回答案，不是判据输出")
-        self.assertNotIn("恒判充分", out)
-
-    def test_system_message_still_selects_assess_task(self):
-        """生产提示词的 system 段含判据角色，仍应正确分派。"""
-        from langchain_core.messages import HumanMessage, SystemMessage
-
-        m = llm.StubChat()
-        msgs = [
-            SystemMessage(content="你是银行制度知识库的证据评判器。"),
-            HumanMessage(content="证据充分吗？"),
-        ]
-        import asyncio
-
-        self.assertIn("恒判充分", asyncio.run(m.ainvoke(msgs)).content)
+        self.assertIn("[1]", out, "应返回答案，不是路由输出")
+        self.assertNotIn("恒判业务问题", out)
 
 
 class _FakeAsyncConn:
@@ -865,7 +840,10 @@ class AsyncTransportTests(_ModelTestCase):
     def test_health_configuration_check_does_not_call_api(self):
         import asyncio
 
-        self.assertIn("仅配置校验", asyncio.run(health._check_llm()))
+        client = self.client()
+        detail = asyncio.run(health._check_llm(model_factory=lambda *_: client))
+        self.assertIn("仅配置校验", detail)
+        self.assertNotIn(client.base_url, detail)
 
     def test_health_stub_probe_stays_offline(self):
         import asyncio

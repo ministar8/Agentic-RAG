@@ -25,12 +25,12 @@ from src.infra import settings as C
 
 
 async def build_checkpointer(kind: str | None = None) -> BaseCheckpointSaver[str]:
-    """按类型返回 checkpointer：memory（默认，进程内）/ sqlite（持久化，重启不丢）。
+    """按类型返回 checkpointer：sqlite（默认，持久化）/ memory（显式测试用）。
 
     sqlite 分支惰性 import，memory 分支不拖 `aiosqlite` 依赖。
 
     Args:
-        kind: memory / sqlite；None 时取 `C.CHECKPOINTER_KIND`，缺省 memory。
+        kind: sqlite / memory；None 时使用 sqlite，memory 只供测试显式创建。
 
     Returns:
         已 `setup()` 完成的异步 saver。
@@ -38,7 +38,7 @@ async def build_checkpointer(kind: str | None = None) -> BaseCheckpointSaver[str
     Raises:
         ValueError: `kind` 不在支持列表里。
     """
-    name = (kind or C.CHECKPOINTER_KIND or "memory").strip().lower()
+    name = (kind or "sqlite").strip().lower()
     if name == "memory":
         # InMemorySaver 是 1.x 的正名，MemorySaver 只是它的历史别名
         return InMemorySaver()

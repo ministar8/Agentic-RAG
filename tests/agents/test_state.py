@@ -22,7 +22,9 @@ from src.agents.messages import (
     MODEL_CONTEXT_TURNS,
     current_turn_messages,
     last_answer_text,
+    last_human_text,
     latest_evidence_pack,
+    recent_dialogue_context,
     recent_turn_messages,
 )
 from src.agents.schemas import HISTORY_TURNS, AgentState, keep_recent_turns
@@ -119,6 +121,77 @@ class StateProjectionTests(unittest.TestCase):
         ]
         self.assertIs(latest_evidence_pack(messages), second)
         self.assertEqual(last_answer_text(current_turn_messages(messages)), "答案")
+
+
+class MessageBoundaryTests(unittest.TestCase):
+    def test_current_turn_without_human_is_empty(self):
+        messages = [
+            AIMessage(content="旧答案"),
+            ToolMessage(
+                content="旧证据",
+                tool_call_id="old",
+                name="rag_search",
+                artifact={"evidence": []},
+            ),
+        ]
+        self.assertEqual(current_turn_messages(messages), [])
+        self.assertIsNone(latest_evidence_pack(messages))
+        self.assertEqual(last_answer_text(current_turn_messages(messages)), "")
+        self.assertEqual(last_human_text(messages), "")
+
+    def test_recent_dialogue_context_excludes_tools_and_current_question(self):
+        messages = [
+            HumanMessage(content="基本户怎么开？"),
+            AIMessage(
+                content="",
+                tool_calls=[{"name": "rag_search", "args": {}, "id": "call-1"}],
+            ),
+            ToolMessage(content="内部证据", tool_call_id="call-1", name="rag_search"),
+            AIMessage(content="需要营业执照。"),
+            HumanMessage(content="那材料呢？"),
+        ]
+        context = recent_dialogue_context(messages)
+        self.assertEqual(context, "用户：基本户怎么开？\n助手：需要营业执照。")
+        self.assertNotIn("内部证据", context)
+        self.assertNotIn("那材料呢", context)
+
+    def test_recent_dialogue_context_limits_turns_and_characters(self):
+        messages = []
+        for index in range(4):
+            messages.extend([HumanMessage(content=f"q{index}"), AIMessage(content=f"a{index}")])
+        context = recent_dialogue_context(messages, n=2, max_chars=2000)
+        self.assertNotIn("q0", context)
+        self.assertIn("q1", context)
+        self.assertIn("q2", context)
+        limited = recent_dialogue_context(messages, n=2, max_chars=12)
+        self.assertEqual(limited, context[-12:])
+
+    def test_recent_dialogue_context_requires_two_user_turns(self):
+        self.assertEqual(recent_dialogue_context([]), "")
+        self.assertEqual(recent_dialogue_context([HumanMessage(content="只有一个问题")]), "")
+
+    def test_latest_evidence_pack_ignores_other_tools_and_non_dict_artifacts(self):
+        messages = [
+            HumanMessage(content="问题"),
+            ToolMessage(
+                content="其他工具",
+                tool_call_id="other",
+                name="other_tool",
+                artifact={"evidence": ["错误证据"]},
+            ),
+            ToolMessage(
+                content="坏 artifact",
+                tool_call_id="bad",
+                name="rag_search",
+                artifact="not-a-dict",
+            ),
+        ]
+        self.assertIsNone(latest_evidence_pack(messages))
+        pack = {"evidence": [{"chunk_id": "A01#001"}], "sources": ["A01"]}
+        messages.append(
+            ToolMessage(content="证据", tool_call_id="good", name="rag_search", artifact=pack)
+        )
+        self.assertIs(latest_evidence_pack(messages), pack)
 
 
 class ModelContextTests(unittest.TestCase):

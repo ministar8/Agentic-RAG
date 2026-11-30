@@ -42,7 +42,7 @@
 | `qdrant_consistency` | `python -m evals.qdrant_consistency` | 换后端是否改变语义（450/450 分数一致） |
 | `dup_cap_scan` | `python -m evals.dup_cap_scan` | 近重复 gram 频次上限的标定曲线 |
 | `group_docs_scan` | `python -m evals.group_docs_scan` | 文档分组份数、覆盖与 token 成本 |
-| `graph_eval` | `python -m evals.graph_eval --channel-id X --model Y --limit N` | 生成侧质量与判据信号（**会产生 API 费用**） |
+| `graph_eval` | `python -m evals.graph_eval --reeval` | 仅复算已有报告的汇总；**付费入口已停用**（复现的是已删除的 generate 节点模板），真模型评测走下行 `e2e_probe` |
 | `decomposition_eval` | `python -m evals.decomposition_eval` | 多意图/多地域分解的触发器、合并策略与净效果 |
 | `graph_eval_e2e_*` | `python -m evals.e2e_probe --cases ...` | FastAPI/SSE 全链路真模型验收（付费） |
 

@@ -23,9 +23,11 @@ rowid 不需要显式选出来也能排序。注意：末尾这个兜底键不�
 筛选的事，不是重新建表。`X-User-Id` 头存在时按它归属（见 routes）。`owner_of()`
 是**不带 owner 过滤**的反查，用于把「不存在」与「不属于你」裁决成同一个 404。
 
-**schema 迁移**：用 `PRAGMA user_version` 记版本。`CREATE TABLE IF NOT EXISTS` 的
-语义是「表在就什么都不做」，所以**加列必须写带版本号的迁移分支**，否则老库升级后
-运行期才报 `no such column`。
+**schema 迁移**：版本记在表级 `schema_migrations(scope, version)`，**不占用库级
+`PRAGMA user_version`**——那个槽位整库共享，同库的 checkpoint saver 或其它组件一旦写了
+更高的值，我们的「version < N 才建表」就会跳过建表，运行期才报 `no such table`。
+`CREATE TABLE IF NOT EXISTS` 的语义是「表在就什么都不做」，所以**加列仍必须写带版本号的
+迁移分支**，否则老库升级后运行期才报 `no such column`。
 """
 
 from __future__ import annotations
@@ -64,10 +66,19 @@ DEFAULT_TITLE = "新会话"
 TITLE_MAX = 200
 _TITLE_FROM_QUESTION = 24  # 首问截断长度：够看清在问什么，又不至于撑爆侧栏
 
-# 当前 schema 版本；加列/改索引时 +1，并在 `_setup` 里补对应分支。
+# 当前 schema 版本（表级，scope='sessions'）；加列/改索引时 +1，并在 `_setup` 里补分支。
 #   v1：sessions(thread_id, owner, title, created_at, updated_at)
 #   v2：thread_id 改名 session_id——业务层统一用会话语汇，框架的 thread 只留在 checkpoint 边界
 _SCHEMA_VERSION = 2
+
+# 表级版本登记。库级的 `PRAGMA user_version` 让给同库的其它组件（checkpoint saver 等）：
+# 一个整库共享的槽位不该承载单张表的迁移状态。
+_VERSIONS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    scope   TEXT PRIMARY KEY,
+    version INTEGER NOT NULL
+);
+"""
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions (
@@ -145,6 +156,21 @@ def _migrate_v1_to_v2(conn: sqlite3.Connection) -> None:
     """`sessions.thread_id` 改名 `session_id`；SQLite 3.25+ 支持 RENAME COLUMN，原行数据保留。"""
     if "thread_id" in _columns(conn, "sessions"):
         conn.execute("ALTER TABLE sessions RENAME COLUMN thread_id TO session_id")
+
+
+def _read_schema_version(conn: sqlite3.Connection, scope: str) -> int:
+    """读某张表登记的版本；没有登记视为 0（新库或表级版本表刚启用）。"""
+    row = conn.execute("SELECT version FROM schema_migrations WHERE scope=?", (scope,)).fetchone()
+    return int(row["version"]) if row else 0
+
+
+def _write_schema_version(conn: sqlite3.Connection, scope: str, version: int) -> None:
+    """登记/更新某张表的目标版本；幂等。"""
+    conn.execute(
+        "INSERT INTO schema_migrations(scope, version) VALUES(?, ?)"
+        " ON CONFLICT(scope) DO UPDATE SET version=excluded.version",
+        (scope, version),
+    )
 
 
 _READONLY_MESSAGE = "attempt to write a readonly database"
@@ -244,23 +270,26 @@ class SessionStore(SqliteStoreBase):
         self._setup()
 
     def _setup(self) -> None:
-        """按 `user_version` 迁移 schema；在库级 PRAGMA 之后执行。
+        """按表级版本迁移 schema；库级 `user_version` 不参与，留给同库的其它组件。
 
-        迁移分支只往后加，不改历史分支——已经升级过的库不该被新代码重新跑一遍
-        「建表」，更不能让两个版本的分支互相覆盖。
+        三步都是幂等的，可以在任何残局上重跑：
+
+        1. 建版本表并读版本（没有行视为 0）；
+        2. 老列改名（`thread_id` → `session_id`，按列探测而非版本判断）；
+        3. 无条件建表/索引（全是 `IF NOT EXISTS`）——版本行丢了、表被人工删了也能自愈。
+
+        老列必须先改名再建索引：`_SCHEMA` 的索引引用 `session_id`，v1 表上直接建会失败。
         """
         with self._conn() as conn:
             if self._mem is None:
                 # 库级持久属性：设一次，之后所有连接都还是 WAL
                 conn.execute("PRAGMA journal_mode=WAL")
-            version = int(conn.execute("PRAGMA user_version").fetchone()[0])
+            conn.executescript(_VERSIONS_SCHEMA)
+            version = _read_schema_version(conn, "sessions")
+            _migrate_v1_to_v2(conn)
+            conn.executescript(_SCHEMA)
             if version < _SCHEMA_VERSION:
-                # 先迁移再建索引：_SCHEMA 里的语句若引用新列名，老列还在时会失败
-                if version < 2:
-                    _migrate_v1_to_v2(conn)
-                # 新库：建表；老库：IF NOT EXISTS 全部 no-op
-                conn.executescript(_SCHEMA)
-                conn.execute(f"PRAGMA user_version={_SCHEMA_VERSION}")
+                _write_schema_version(conn, "sessions", _SCHEMA_VERSION)
 
     @staticmethod
     def _row(row: sqlite3.Row | None) -> SessionMeta | None:

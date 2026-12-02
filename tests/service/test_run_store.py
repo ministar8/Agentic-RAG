@@ -48,6 +48,35 @@ class RunStoreTests(unittest.TestCase):
     def setUp(self):
         self.store = RunStore(":memory:")
 
+    def test_placeholder_trace_is_stored_as_empty_object(self):
+        """占位行用 `{}` 标记「还没产生 trace」，读回统一成空列表。"""
+        self.store.add(record_started(run_id="r1", session_id="t1", model="m", channel_id=None))
+        stored = self.store._mem.execute(
+            "SELECT trace_json FROM runs WHERE run_id='r1'"
+        ).fetchone()[0]
+        self.assertEqual(stored, "{}")
+        self.assertEqual(self.store.list_by_session("t1")[0].trace, [])
+
+    def test_finished_run_replaces_placeholder_with_array(self):
+        """终态 upsert 必须把 `{}` 改写成数组，否则占位标记会留在已完成的行上。"""
+        self.store.add(record_started(run_id="r1", session_id="t1", model="m", channel_id=None))
+        self.store.add(_record("t1", run_id="r1"))
+        stored = self.store._mem.execute(
+            "SELECT trace_json FROM runs WHERE run_id='r1'"
+        ).fetchone()[0]
+        self.assertEqual(stored, "[]")
+
+    def test_corrupted_trace_json_is_skipped_not_fatal(self):
+        """一行坏 JSON 不能拖垮整页：完好的行照常返回，日志里带 run_id。"""
+        self.store.add(_record("t1", run_id="good"))
+        self.store.add(_record("t1", run_id="bad"))
+        self.store._mem.execute("UPDATE runs SET trace_json='{broken' WHERE run_id='bad'")
+        self.store._mem.commit()
+        with self.assertLogs("src.stores.runs", level="WARNING") as logs:
+            records = self.store.list_by_session("t1")
+        self.assertEqual([record.run_id for record in records], ["good"])
+        self.assertIn("bad", logs.output[0])
+
     def test_add_then_read_back_preserves_trace(self):
         trace: list[ToolSuccessTrace] = [
             {
@@ -132,15 +161,19 @@ class SharedFileTests(unittest.TestCase):
                     for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
                 }
                 version = conn.execute("PRAGMA user_version").fetchone()[0]
+                scope = conn.execute(
+                    "SELECT version FROM schema_migrations WHERE scope='sessions'"
+                ).fetchone()[0]
             finally:
                 conn.close()
             self.assertIn("sessions", tables)
             self.assertIn("runs", tables)
-            self.assertEqual(version, 2)
+            self.assertEqual(version, 0, "库级版本槽位不归本项目")
+            self.assertEqual(scope, 2)
             self.assertEqual(len(runs.count_by_status()), 1)
 
     def test_v1_database_is_migrated_to_session_id_column(self):
-        """老库（thread_id 列、user_version=1）打开后列名改成 session_id，原行保留。"""
+        """老库（thread_id 列）打开后列名改成 session_id，原行保留，版本记到表级。"""
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "sessions.db"
             conn = sqlite3.connect(path)
@@ -148,7 +181,7 @@ class SharedFileTests(unittest.TestCase):
                 "CREATE TABLE sessions (thread_id TEXT PRIMARY KEY, owner TEXT NOT NULL,"
                 " title TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);"
                 "INSERT INTO sessions VALUES('t-old', 'local', '老标题', 'a', 'b');"
-                "PRAGMA user_version=1;"
+                "PRAGMA user_version=99;"  # 别的组件占着这个槽位，也不能影响迁移
             )
             conn.commit()
             conn.close()
@@ -160,11 +193,15 @@ class SharedFileTests(unittest.TestCase):
             try:
                 cols = {row[1] for row in conn.execute("PRAGMA table_info(sessions)")}
                 version = conn.execute("PRAGMA user_version").fetchone()[0]
+                scope = conn.execute(
+                    "SELECT version FROM schema_migrations WHERE scope='sessions'"
+                ).fetchone()[0]
             finally:
                 conn.close()
             self.assertIn("session_id", cols)
             self.assertNotIn("thread_id", cols)
-            self.assertEqual(version, 2)
+            self.assertEqual(version, 99, "库级版本不被改写")
+            self.assertEqual(scope, 2)
 
     def test_build_run_store_targets_session_db(self):
         with (

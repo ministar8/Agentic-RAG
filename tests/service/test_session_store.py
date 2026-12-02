@@ -125,11 +125,41 @@ class StoreTests(unittest.TestCase):
         self.assertIn("USING INDEX", plan, f"排序应走索引，实际计划：{plan}")
         self.assertNotIn("SCAN sessions", plan, f"不能退化成全表扫描：{plan}")
 
-    def test_schema_version_is_recorded(self):
-        # v2：thread_id 改名 session_id；以后再加迁移分支，这里跟着 _SCHEMA_VERSION 走
+    def test_schema_version_is_recorded_per_table(self):
+        """版本记在 schema_migrations；库级 user_version 保持 0，留给同库其它组件。"""
+        row = self.store._mem.execute(
+            "SELECT version FROM schema_migrations WHERE scope='sessions'"
+        ).fetchone()
+        self.assertEqual(row[0], _SCHEMA_VERSION)
         self.assertEqual(
-            self.store._mem.execute("PRAGMA user_version").fetchone()[0], _SCHEMA_VERSION
+            self.store._mem.execute("PRAGMA user_version").fetchone()[0],
+            0,
+            "本项目不再占用库级版本槽位",
         )
+
+    def test_foreign_user_version_does_not_block_schema(self):
+        """别的组件把 user_version 写到 99，也不能让 sessions 建表被跳过。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "shared.db"
+            conn = sqlite3.connect(path)
+            conn.execute("PRAGMA user_version=99")
+            conn.commit()
+            conn.close()
+
+            store = SessionStore(path)
+            meta = store.create("local", "标题")
+            self.assertEqual(store.get("local", meta.session_id).title, "标题")
+
+            conn = sqlite3.connect(path)
+            try:
+                version = conn.execute("PRAGMA user_version").fetchone()[0]
+                row = conn.execute(
+                    "SELECT version FROM schema_migrations WHERE scope='sessions'"
+                ).fetchone()
+            finally:
+                conn.close()
+            self.assertEqual(version, 99, "不能改写别人占用的库级版本")
+            self.assertEqual(row[0], _SCHEMA_VERSION)
 
 
 class FileStoreConcurrencyTests(unittest.TestCase):

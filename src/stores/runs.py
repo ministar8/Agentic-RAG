@@ -12,18 +12,22 @@
 只能翻旧快照。这里只存**每轮一行的摘要**并把 trace 整体落成 JSON，让跨会话统计
 一条 SQL 就能完成，而不触碰 checkpoint 的单一真源地位。
 
-**为什么不用 `PRAGMA user_version` 迁移**：`user_version` 是库级属性，已被 `sessions`
-表的管理逻辑占用。若 `runs` 表也依赖它，老库先被升级到更高版本后，新建的 `runs`
-表会被版本判断跳过。本表只执行 `CREATE TABLE IF NOT EXISTS`，幂等且不碰版本号；
-将来需要加列时再单独引入按表的迁移。
+**为什么不记 schema 版本**：本表只有 `CREATE TABLE IF NOT EXISTS`，没有迁移需求。
+库级 `PRAGMA user_version` 不属于本项目（`sessions` 用表级 `schema_migrations`，那个
+槽位留给同库的 checkpoint saver 等组件）。将来本表要加列时，在同一张版本表里登记
+`scope='runs'` 即可。
 
 **连接策略与 `SessionStore` 相同**：同一张 SQLite 文件（`data/sessions.db`），文件模式
 每次操作开一个短连接，内存模式持一条长连接供测试使用。
+
+**token 两列暂为预留**：当前不采集模型 usage，`input_tokens` / `output_tokens` 恒为
+NULL；接统计时由 `record_from_state` 从 `state.meta` 读取填入，不需要改表。
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -34,6 +38,8 @@ from src.agents.schemas import AgentState, Status
 from src.infra import settings as C
 from src.stores.sessions import SqliteStoreBase, _columns, retry_readonly
 from src.tools.contracts import ToolTrace
+
+logger = logging.getLogger(__name__)
 
 # 库里的 status 比 `Status` 多三个瞬态/旁路值：`running`（已发 start、还没收尾）、
 # `cancelled`（用户点了停止）与 `interrupted`（连接断了，不是用户主动停）。都不往
@@ -87,6 +93,8 @@ class RunRecord:
     tool_calls: int
     trace: list[ToolTrace]
     created_at: str
+    # 预留：当前不采集模型 usage，两列恒为 None；接统计时由 record_from_state 填入，
+    # 不需要改表。
     input_tokens: int | None = None
     output_tokens: int | None = None
     error: str | None = None
@@ -133,7 +141,9 @@ def record_started(
     """`start` 帧发出前的占位行：只写已经确定的事实。
 
     `turn` / `route` / `trace` / 延迟此刻都不存在，一律给空值，宁可是零也不猜——
-    这些字段由终态的 upsert 覆盖。`model` 用 `start` 帧里那个标签，两处同源，
+    这些字段由终态的 upsert 覆盖。`trace` 落库时写成 `{}`（而不是 `[]`），读回时
+    再统一成空列表，这样「还没产生」与「跑过但没调工具」在库里可区分。
+    `model` 用 `start` 帧里那个标签，两处同源，
     出问题时能直接对比「客户端看到的模型」与「记录里的模型」。
     """
     return RunRecord(
@@ -250,6 +260,17 @@ def record_interrupted(
     )
 
 
+def _trace_payload(record: RunRecord) -> str:
+    """落库用的 trace 文本。
+
+    占位行（`running`）写 `{}` 而不是 `[]`：`[]` 表示「跑过了但没有工具调用」，
+    `{}` 表示「这轮还没产生 trace」。两者在观测上含义不同，读回时统一成空列表。
+    """
+    if record.status == "running":
+        return "{}"
+    return json.dumps(record.trace, ensure_ascii=False)
+
+
 class RunStore(SqliteStoreBase):
     """SQLite 上的 `runs` 表；方法全部同步（单行读写，调用方在服务层直接调）。"""
 
@@ -259,7 +280,7 @@ class RunStore(SqliteStoreBase):
         self._setup()
 
     def _setup(self) -> None:
-        """建表与索引；幂等，不碰 `user_version`（原因见模块说明）。
+        """建表与索引；幂等，不碰任何版本槽位（原因见模块说明）。
 
         开发期曾有库用 `thread_id` 建过 `runs` 表：若老列还在就改名，和 `sessions` 的
         v2 迁移保持同一套列名。
@@ -274,7 +295,29 @@ class RunStore(SqliteStoreBase):
             conn.executescript(_SCHEMA)
 
     @staticmethod
-    def _row(row: sqlite3.Row) -> RunRecord:
+    def _row(row: sqlite3.Row) -> RunRecord | None:
+        """行 → 记录；`trace_json` 损坏的行记日志后跳过。
+
+        运行记录是观测数据，一行坏 JSON（手工改库、写入中途断电）不该让整个会话的
+        历史查询抛 `JSONDecodeError`——那会连带把同一页里完好的行也一起废掉。跳过时
+        必须留下 `run_id`，否则「少了一条」无从追查。
+
+        `{}` 是占位行（`running`）的标记，读回成空列表；数组才是真实 trace。
+        """
+        try:
+            raw = json.loads(row["trace_json"])
+        except json.JSONDecodeError:
+            logger.warning("runs.trace_json 损坏，已跳过 run_id=%s", row["run_id"])
+            return None
+        if raw == {}:
+            trace: list[ToolTrace] = []
+        elif isinstance(raw, list):
+            trace = cast("list[ToolTrace]", raw)
+        else:
+            logger.warning(
+                "runs.trace_json 类型异常（期望 [] 或 {}），已跳过 run_id=%s", row["run_id"]
+            )
+            return None
         return RunRecord(
             run_id=row["run_id"],
             session_id=row["session_id"],
@@ -289,7 +332,7 @@ class RunStore(SqliteStoreBase):
             input_tokens=row["input_tokens"],
             output_tokens=row["output_tokens"],
             error=row["error"],
-            trace=cast("list[ToolTrace]", json.loads(row["trace_json"])),
+            trace=trace,
             created_at=row["created_at"],
         )
 
@@ -327,7 +370,7 @@ class RunStore(SqliteStoreBase):
                     record.input_tokens,
                     record.output_tokens,
                     record.error,
-                    json.dumps(record.trace, ensure_ascii=False),
+                    _trace_payload(record),
                     record.created_at,
                 ),
             )
@@ -362,7 +405,7 @@ class RunStore(SqliteStoreBase):
             params = (session_id, limit)
         with self._conn() as conn:
             rows = conn.execute(sql, params).fetchall()
-        return [self._row(r) for r in rows]
+        return [record for record in (self._row(r) for r in rows) if record is not None]
 
     def count_by_status(self) -> dict[str, int]:
         """按终态计数；给健康面板与「失败率」统计用，一条聚合 SQL 完成。"""

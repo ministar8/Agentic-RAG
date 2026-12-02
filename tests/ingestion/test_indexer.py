@@ -20,7 +20,7 @@ from qdrant_client import models
 
 from src.infra import settings as C
 from src.ingestion import checks, indexer
-from src.service import health
+from src.services import health
 
 
 def _result(failing: bool) -> dict:

@@ -16,7 +16,7 @@
 引用越界 1/40、平均 32.0s（TTFT 13.6s，p90 46.9s）、覆盖率 0.622，
 生成侧 100 题引用合法率 100%、引用覆盖率留出集 0.600。
 上述真模型结果早于最近的类型契约整理、messages 上下文裁剪、路由 Structured Output 与异步回调修复，尚未重跑。
-当前工程闸门：**515 项离线测试、`mypy src` 零错误、Ruff、check_deps 均通过**。
+当前工程闸门：**589 项离线测试、`mypy src` 零错误、Ruff、check_deps 均通过**。
 
 > ✅ **Batch B 已回退（2026-11-27）**：表格渲染在 450 题上 tier1 −3.56pp，生成侧 12 题 A/B
 > 数值正确率无差异（见 `data/eval/reports/table_render_ab.md`），因此撤掉接线、重建回扁平行语料。
@@ -25,7 +25,7 @@
 > tier3 **0.8021** / tier4 **0.8204**、strict **0.5844**、MRR **0.9059**、U05 **0.8339**。
 > 引用指标时必须注明报告与跑次，不能把历史数字混为同一基线。
 > ⚠️ **外部服务不保证在跑**：Qdrant `6333/6334`、TEI embed `11435`、rerank `11436`
-> 全部由本机容器提供，机器重启后不会自动起。用前先起容器再跑 `python -m src.service.health`。
+> 全部由本机容器提供，机器重启后不会自动起。用前先起容器再跑 `python -m src.services.health`。
 > 服务启动会被 `preflight(strict=True)` 把关——容器没起就不接流量，这是刻意设计。
 
 | 层 | 产出 | 状态 |
@@ -33,15 +33,15 @@
 | 文档加载 | 100 个 Markdown + 指纹清单 | ✅ 14 项断言全过 |
 | 切分 | 491 块 + 近重复标注（78 组 / 310 块） | ✅ 12 项断言全过 |
 | 索引 | 491×1024 向量 + Qdrant 集合 | ✅ 13 项断言全过 |
-| 检索链 | 六步 + 证据包 + 分档评测 + 多意图分解（`src/retrieval/`，14 文件） | ✅ 最新报告 tier4 0.8204；难集另 +1.60pp |
+| 检索链 | 六步 + 证据包 + 分档评测 + 多意图分解（`src/retrieval/`，13 文件） | ✅ 最新报告 tier4 0.8204；难集另 +1.60pp |
 | 基础设施 | `src/infra/`（9 文件：配置 / 日志 / adapters / embeddings / reranker / vectorstore / llm / checkpointer） | ✅ 完成；类型零错误 |
 | 编排与工具 | `src/agents/`（15 文件）+ `src/tools/`：意图路由、Structured Output、`create_agent` 工具循环、流式、出口投影 | ✅ stub 闸门通过 |
 | 提示词 | `src/prompts/`：answer / rewrite + 3 个共享片段 + `prompt_sha` 溯源 | ✅ 完成 |
 | 会话记忆 | `src/memory/sessions.py`：checkpoint 读投影 + 3 轮侧栏窗口；模型上下文最近 3 轮 | ✅ 短期完成 |
 | 评测数据 | `benches/bench_450.jsonl`（450）+ `benches/bench_hard.jsonl`（100，规则扰动） | ✅ 已生成，可复现 |
-| 服务 / 前端 | `src/service/`（9 个功能文件 + `__init__.py`）：`main` 组合根、8 个路由、SSE、会话 CRUD、统一异常、健康自检、模型选择 | ✅ stub 下验通 |
-| 单元测试 | `tests/`：38 个 Python 文件 | ✅ **515 项全过**（约 7 秒，不联网） |
-| 类型检查 | `mypy src` | ✅ **62 个源文件零错误** |
+| 服务 / 前端 | 三层：`src/api/`（routes / deps / sse / contracts / errors）、`src/services/`（chat / sessions / access / run_control / health / models / errors / dto）、`src/stores/`（sessions / runs）+ `src/main.py` 组合根；10 个路由、SSE、运行取消、会话 CRUD、统一异常、健康自检、模型选择 | ✅ stub 下验通 |
+| 单元测试 | `tests/`：41 个 Python 文件 | ✅ **589 项全过**（约 9 秒，不联网） |
+| 类型检查 | `mypy src` | ✅ **70 个源文件零错误** |
 | 生成（真模型） | 请求带 `channel_id` + `model`，或 `LLM_PROVIDER=openai` + `.env.local` | ✅ 三渠道可用（aliyun / deepseek / xiaomi）；默认 provider 仍 stub |
 | 生成侧评测 | `evals/graph_eval.py`：引用合法率 / 无引用断言 / hedging / 答案长度 | ✅ 100 题实测（10 试点 + 20 开发 + 80 留出），引用合法率 100%、覆盖率 0.553/0.617/0.600 |
 | 端到端真模型 | `evals/e2e_probe.py`：FastAPI + LangGraph + SSE 全链路；完整保存 evidence/trace/meta/query/verdict 与 SSE error，默认单请求超时 600 秒 | ✅ 40 题零错误、越界 1/40、32.0s / TTFT 13.6s（`graph_eval_end_to_end.md`） |
@@ -86,7 +86,7 @@ httpx>=0.28,<1
 | 检索 | 零框架 | 六步链、`retrieval/` 零框架依赖，封装成一个 `StructuredTool` |
 | 模型 | 自实现 OpenAI 兼容 `BaseChatModel` | 原生 `_agenerate` / `_astream`；429/5xx/网络重试，4xx 不重试 |
 | 会话状态 | LangGraph checkpointer | `sqlite`（服务默认，重启不丢）；`memory` 仅测试显式使用；模型只读最近 3 轮，checkpoint 全量保存 |
-| 服务 | FastAPI + uvicorn | 8 个路由；SSE + 静态页；`ChatService` / `SessionService` 分层 |
+| 服务 | FastAPI + uvicorn | 9 个路由；SSE + 静态页；`ChatService` / `SessionService` 分层 |
 | 前端 | 纯 HTML / CSS / JS | 无构建、无 CDN，图标内联 |
 
 ## 目录
@@ -101,36 +101,42 @@ Agentic-RAG/
 ├── src/
 │   ├── infra/               9 文件：配置 / 日志 / adapters / embeddings / reranker / vectorstore / llm / checkpointer
 │   ├── ingestion/           6 文件：加载 → 切分 → 校验 → 索引
-│   ├── retrieval/           14 文件：contracts / ports / context / corpus / bootstrap / 六步策略
+│   ├── retrieval/           13 文件：contracts / ports / context / corpus / bootstrap / 六步策略
 │   ├── tools/               agent_tools.py + contracts.py（唯一 `rag_search`）
 │   ├── agents/              contracts / schemas / messages / router / prompt /
 │   │                         route_node / policy_node / finalize_node / nodes / graph /
 │   │                         response / run / metrics
 │   ├── prompts/             answer.md / rewrite.md / assess.md + _partials/
-│   ├── service/             9 功能文件 + __init__：main / routes / chat /
-│   │                         session_service / session_access / contracts / errors /
-│   │                         health / store
+│   ├── api/                 6 文件：routes / deps / sse / contracts / errors（HTTP 层）
+│   ├── services/            9 文件：chat / sessions / access / run_control /
+│   │                         health / models / errors / dto（用例与事务）
+│   ├── stores/              3 文件：sessions / runs（只管 SQL）
 │   └── memory/              sessions.py（checkpoint 读投影）
 ├── evals/                   25 个评测与数据生成脚本（不进服务进程）
 ├── data/eval/               benches/（题库）+ reports/（32 份报告）
 ├── scripts/                 check_deps.py + 数据运维脚本
 ├── static/                  index.html · app.js · style.css（纯 HTML 前端）
-└── tests/                   38 个 Python 文件，515 个测试方法
+└── tests/                   41 个 Python 文件，589 个测试方法
 ```
 
-**依赖方向**（由 `scripts/check_deps.py` 静态检查，78 个在线链文件、14 个 retrieval 文件）：
+`src/main.py` 是组合根（唯一同时 import 三层的地方）；入口 `python -m src.main`。
+
+**依赖方向**（由 `scripts/check_deps.py` 静态检查，61 个在线链文件、13 个 retrieval 文件）：
 
 ```
 ingestion/ ──写入──→ infra.vectorstore
 retrieval/ ──→ ports + context；bootstrap/pipeline 组合 infra adapters
 agents/    ──→ tools.agent_tools ──→ retrieval.chain.aretrieve()
 agents/    ──→ infra.llm / infra.checkpointer / prompts
-service/   ──→ agents.run / memory.sessions / infra（最上层）
+api/       ──→ services（HTTP 细节只在这一层）
+services/  ──→ agents.run / memory.sessions / stores / infra
+stores/    ──→ sqlite（不 import services / api）
 evals/     ──→ infra + retrieval + ingestion（仅开发期）
 ```
 
 硬约束：`retrieval/` 不 import 框架、上层包或 `ingestion/`；策略模块不直接 import infra，
-具体实现只在 `bootstrap` / `pipeline` 组合；`infra/` 不反向依赖上层。
+具体实现只在 `bootstrap` / `pipeline` 组合；`infra/` 不反向依赖上层；
+`services`/`stores` 不 import `api`，领域异常不带 `status_code`（映射只在 `api/errors.py`）。
 
 ## 文档
 
@@ -278,17 +284,26 @@ policy 未返回 `AnswerDraft` 或 rank 校验失败时，仅用已有消息做�
 `messages` 全量进入外层 checkpoint，policy 子图不重复持久化，模型只读最近 3 个完整轮次。
 旧 workflow 与复现脚本已删除，相关实验报告保留为历史证据。
 
-**服务与会话**（已实现）：8 个路由——`POST /api/chat`（SSE）、`GET /api/models`、`/api/health`，以及会话 CRUD：`POST /api/sessions`（建，可带标题/已有 UUID）、`GET /api/sessions`（列表，带 `title`/`last_question`/时间）、`GET|PATCH|DELETE /api/sessions/{thread_id}`（详情/重命名/删除）。SSE 走 FastAPI 的 `EventSourceResponse`：端点是异步生成器，逐帧 yield `ServerSentEvent`；保活由路由层负责（`anyio.fail_after(15s)` 只在生成器没吐帧时插 `: ping`，慢 await 不会被取消），不再手写心跳与搬运线程。同一 `thread_id` 用「占用集合 + 短锁」非阻塞串行化，抢不到回 `SESSION_BUSY`；客户端断连 = 取消图运行 + 立刻释放占用，没有孤儿任务。
+**服务与会话**（已实现）：10 个路由——`POST /api/sessions/{session_id}/messages`（SSE；会话须先登记，归属不符在开流前返回 404）、`GET /api/sessions/{session_id}/messages`（历史分页）、`POST /api/runs/{run_id}/cancel`（200，幂等，见下）、`GET /api/models`、`/api/health`，以及会话 CRUD：`POST /api/sessions`（建，可带标题/已有 UUID）、`GET /api/sessions`（列表，带 `title`/`last_question`/时间）、`GET|PATCH|DELETE /api/sessions/{session_id}`（元数据/重命名/删除）。SSE 走 FastAPI 的 `EventSourceResponse`：端点是异步生成器，逐帧 yield `ServerSentEvent`；帧序为 `start`（认证与占用成功后，带 `run_id`）→ `delta*` → 恰好一个 `done` 或 `error`，`error` 载荷是 `{code, message, request_id, run_id, retryable}`；保活是框架内置的 `: ping` 注释行（整行以 `:` 开头，前端解析器天然忽略），慢 await 不会被取消。同一 `session_id` 用「占用集合 + 短锁」非阻塞串行化，占用在路由依赖里完成，抢不到直接 409（JSON 信封、不开流）；客户端断连 = 取消图运行 + 立刻释放占用，没有孤儿任务。
+
+用户主动「停止生成」走 `POST /api/runs/{run_id}/cancel`，全幂等：掐到了回
+`{"run_id":..., "cancelled": true}`，已经结束、从没开始或属于别人回 `{"cancelled": false}`，
+两种都是 200。真正的停止由原流补的 `error(code=CANCELLED)` 收尾，`runs` 行记 `cancelled`
+（不与 `generate_error` 混算失败率）。取消靠 `anyio.CancelScope` 只掐图执行那一段，
+所以还能写出收尾帧——`task.cancel()` 做不到这一点。
 
 会话是**两层真源**：消息/证据/trace 只在 checkpoint；标题、归属、创建/活跃时间在 `sessions` 表
-（`src/service/store.py`，SQLite 单表），列表取并集。`/api/chat` 的顺序是
+（`src/stores/sessions.py`，SQLite 单表），列表取并集。`/api/chat` 的顺序是
 `try_claim → authorize_session → touch → astream`；已有会话只刷新活跃时间、不覆盖标题。
 删除会话同样先占用再授权，先清 checkpoint 再删 store 行；checkpointer 不支持删除时整次失败并保留元数据。
-`history` 走 3 轮侧栏窗口，模型上下文由 policy 节点
-按最近 3 个完整轮次裁剪。模型选择（`channel_id` + `model`）走类型化 `RunnableConfig.configurable`，
+**历史分页**与模型上下文是两条线：`GET /api/sessions/{id}` 只回元数据（`title` / `turn_count` / 时间），
+正文走 `GET /api/sessions/{id}/messages?limit=20&before=<turn>`，`before` 为上一页最小 `turn`，
+页内按 `turn` 升序（前端整页 prepend）。checkpoint 里因此有两个通道：`history` 被 reducer 裁到最近
+3 轮（喂模型、喂改写提示词），`turns` 只追加不裁剪（喂分页）。把两者绑在一个接口上，用户永远只能翻到 3 轮。
+模型选择（`channel_id` + `model`）走类型化 `RunnableConfig.configurable`，
 不随会话固化，下一轮可换模型。
 
-**错误契约统一**：`src/service/errors.py` 定义业务异常（`BadRequest` / `SessionNotFound` / `SessionBusy`）与四类 handler（业务 / pydantic 校验 / 框架 HTTP / 兜底），一律输出 `{"code","message","request_id"}`；`request_id` 由 ASGI 中间件生成并回写 `X-Request-ID`，5xx 只回通用文案、细节进日志。已开流的 SSE 仍只能写 `error` 帧，帧里的 `type` 用错误码而不是异常类名。
+**错误契约统一**：`src/services/errors.py` 只定义领域异常（`code` + 默认文案，不含状态码）：`BadRequest` / `SessionNotFound` / `SessionBusy` / `Conflict` / `RunCancelled`。`src/api/errors.py` 的 `_STATUS_BY_ERROR` + `status_for()` 按 MRO 映射成 400/404/409/499，未登记者按 500——**全仓只有这一处出现状态码**，服务的异常类才能在命令行与评测脚本里复用而不带 HTTP 语义。四类 handler（业务 / pydantic 校验 / 框架 HTTP / 兜底）一律输出 `{"code","message","data","request_id"}`——字段集合恒定，`data` 无内容时为 `null`，校验明细放 `data.errors`。状态码分两档：依赖层「值不能用」（UUID 格式、超长、模型不在白名单、归属头非法）→ 400 `INVALID_REQUEST`，**请求体/查询连 schema 都不合**（缺必填、类型错、`limit` 越界）→ 422 `INVALID_ARGUMENT`；两者信封完全一致，前端只看 `response.ok`。`request_id` 由 ASGI 中间件生成并回写 `X-Request-ID`，5xx 只回通用文案、细节进日志。**只有错误走信封**：成功响应是类型化载荷（`{"session": …}`、`{"sessions": […]}`、`{"run_id","cancelled"}`、`{"messages","has_more","next_cursor","turn_count"}`），创建首次 201、同一 `session_id` 幂等命中 200（不产生第二条、不改标题）、删除 204，前端看 `response.ok` 分流即可。已开流的 SSE 只能写 `error` 帧，其载荷同样是 `code` 起头的扁平结构（另带 `run_id`/`retryable`）。
 
 **历史研究结论（不在当前在线链）**：启发式判据（分数阈值、正则 hedging）已被两条独立路线否证，
 且「改写查询」干预本身也被否证——文档级新口径下 oracle 改写仍是 −5.00pp
@@ -326,7 +341,7 @@ pre-commit install            # 提交闸门：ruff check --fix / ruff format / 
 
 cp .env.example .env          # 本机端点/端口；默认值与代码默认值一致，可先不改
 python -m src.infra.settings  # 打印生效值与来源（shell / env 文件 / 代码默认），密钥只显示末 4 位
-python -m src.service.health  # 启动自检：Qdrant / 集合 / embed / rerank / llm / 预热
+python -m src.services.health  # 启动自检：Qdrant / 集合 / embed / rerank / llm / 预热
 ```
 
 > Git Bash 里 `conda activate` 若报 `Run 'conda init'`，直接用
@@ -350,11 +365,11 @@ python -m src.retrieval.chain "企业开立基本存款账户需要什么材料�
 LLM_PROVIDER=stub python -m src.agents.run "企业开立基本存款账户需要什么材料？" --stream
 
 # 服务 + 前端（需 Qdrant / TEI 已起，否则 lifespan 自检会挡启动）
-python -m src.service.main --host 127.0.0.1 --port 8000
+python -m src.main --host 127.0.0.1 --port 8000
 # 浏览器打开 http://127.0.0.1:8000
 
 # 测试与静态检查（不联网、不需外部服务）
-python -m unittest discover -s tests -t tests          # 515 项，约 7 秒
+python -m unittest discover -s tests -t tests          # 589 项，约 9 秒
 ruff check . && ruff format --check .                  # 当前全过
 python scripts/check_deps.py                           # 架构边界，exit 0 通过
 mypy src                                               # 当前零错误

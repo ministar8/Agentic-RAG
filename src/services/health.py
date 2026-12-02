@@ -2,11 +2,12 @@
 
 **为什么不在 `infra/`**：`infra/` 是底座，`retrieval/` 会 import 它；自检要同时
 摸 Qdrant、TEI、检索链与模型，放回 infra 就成了 `infra → retrieval` 的反向依赖。
-自检只能放在最上层 `service/`。
+自检只能放在最上层 `services/`。
 
 失败分两类，只有一类阻断启动：
 - 阻断（blocking）：缺配置、连不上、集合为空 —— 抛 `StartupError`，进程不该接流量；
-- 提示（advisory）：不影响可用性，只进报告（当前没有，预留给延迟类检查）。
+- 提示（advisory）：不影响可用性，只进报告——例如清理上次进程被杀留下的 `running` 行。
+  清理失败说明不了服务不可用，没理由把进程挡在门外。
 
 自检不做「尽量修好」：连不上就是连不上，报清楚比自动降级更有用——降级会让
 后面的失败看起来像检索质量问题。
@@ -20,7 +21,6 @@ import logging
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import cast
 
 from qdrant_client import models
 
@@ -28,10 +28,11 @@ from src.agents.contracts import ChatModelFactory
 from src.infra import settings as C
 from src.infra import vectorstore as vs
 from src.infra.embeddings import aembed_query
-from src.infra.llm import OpenAICompatibleChat, build_chat_model
+from src.infra.llm import OpenAICompatibleChat, StubChat, build_chat_model
 from src.infra.reranker import arerank_scores
 from src.retrieval.bootstrap import awarmup as default_warmup
 from src.retrieval.context import RetrievalContext
+from src.services.threads import run_db
 
 logger = logging.getLogger(__name__)
 
@@ -139,12 +140,20 @@ async def _check_rerank() -> str:
 
 
 async def _check_llm(*, probe: bool = False, model_factory: ChatModelFactory | None = None) -> str:
+    """检查模型配置；`probe=True` 才发真实请求（可能产生费用）。
+
+    **不用 `_llm_type` 这类私有字段分派，也不强转成具体客户端**：新增一种 provider 时，
+    这里不该因为缺一个 `.model` 属性而抛 `AttributeError`，更不该把它误判成 stub。
+    认识的实现才读具体字段，其余只报类型——自检宁可说得少，也不能说错。
+    """
     factory = model_factory if model_factory is not None else build_chat_model
     model = factory(None, None)
-    if model._llm_type == "stub":
+    if isinstance(model, StubChat):
         return "stub（不联网，仅用于验证图）"
-    compatible = cast(OpenAICompatibleChat, model)
-    detail = f"模型 {compatible.model} 配置有效"
+    if not isinstance(model, OpenAICompatibleChat):
+        return f"{type(model).__name__}（未知客户端：仅校验构造，不探测联网）"
+    label = getattr(model, "model", None) or "未命名"
+    detail = f"模型 {label} 配置有效"
     if not probe:
         return f"{detail}（仅配置校验；--probe-llm 才发真实请求）"
     answer = (await model.ainvoke("只回复 OK。")).content
@@ -170,19 +179,38 @@ async def preflight(
     probe_llm: bool = False,
     retrieval_context: RetrievalContext | None = None,
     model_factory: ChatModelFactory | None = None,
+    cleanup_stale: Callable[[], int] | None = None,
 ) -> list[Check]:
     """跑一遍自检。strict=True 时有阻断项失败就抛 `StartupError`。
 
-    顺序有意为之：先测连接与集合（最快失败、最贵修复），最后才预热语料
+    `cleanup_stale` 给启动路径用：传一个「把残留 running 行标成终态、返回处理条数」的
+    回调（通常是 `RunStore.mark_stale_running`），清理结果作为**非阻断**项进报告。
+    放在自检里而不是单独一步，是因为它和自检回答的是同一个问题——「现在能不能接流量」；
+    多一条日志步骤反而容易被漏看。
+
+    顺序有意为之：先做本地、最快失败的检查（僵尸清理、连接、集合），最后才预热语料
     ——预热会把 491 块全扫进内存，前面已经失败时没必要付这个成本。
     """
-    checks = [
-        await _timed("qdrant", _check_qdrant),
-        await _timed("collection", _check_collection),
-        await _timed("embedding", _check_embedding),
-        await _timed("rerank", _check_rerank),
-        await _timed("llm", lambda: _check_llm(probe=probe_llm, model_factory=model_factory)),
-    ]
+    checks: list[Check] = []
+    if cleanup_stale is not None:
+
+        async def _stale() -> str:
+            # 走 run_db：回调是同步 SQLite（RunStore.mark_stale_running）。启动期虽然
+            # 没有并发，但「同步 DB 一律出事件循环」是本层的不变量，这里不能开特例。
+            n = await run_db(cleanup_stale)
+            return f"清理 {n} 条僵尸 running 记录" if n else "无残留 running 记录"
+
+        checks.append(await _timed("runs", _stale, blocking=False))
+
+    checks.extend(
+        [
+            await _timed("qdrant", _check_qdrant),
+            await _timed("collection", _check_collection),
+            await _timed("embedding", _check_embedding),
+            await _timed("rerank", _check_rerank),
+            await _timed("llm", lambda: _check_llm(probe=probe_llm, model_factory=model_factory)),
+        ]
+    )
     if warmup:
         checks.append(await _timed("warmup", lambda: _check_warmup(retrieval_context)))
 

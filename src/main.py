@@ -1,7 +1,10 @@
-"""FastAPI 应用工厂 + 启动钩子 + uvicorn 入口。
+"""组合根：把 infra / stores / services / api 接成可运行的应用，并给出 uvicorn 入口。
 
-service 是最上层：依赖 memory / infra，把图接成 HTTP。
-路由实现见 routes.py；错误契约见 errors.py；本文件只负责组装、启动自检与生命周期。
+这是唯一允许同时 import 三层的地方——依赖注入需要一个知道全部实现的位置。
+`api` 只认 services 的接口，`services` 只认 stores 的表操作，`stores` 只管 SQL；
+本文件负责选实现（sqlite/memory）、定生命周期、装中间件，然后把 app 交出去。
+
+启动：`python -m src.main --host --port`。
 """
 
 from __future__ import annotations
@@ -11,9 +14,13 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from langgraph.checkpoint.base import BaseCheckpointSaver
 
+from src.api.errors import REQUEST_ID_HEADER
+from src.api.errors import install as install_errors
+from src.api.routes import register
 from src.infra import settings as C
 from src.infra.checkpointer import aclose_checkpointer, build_checkpointer
 from src.infra.llm import build_chat_model
@@ -22,26 +29,26 @@ from src.infra.vectorstore import reset_async_client
 from src.prompts import validate as validate_prompts
 from src.retrieval.bootstrap import build_retrieval_context
 from src.retrieval.context import RetrievalContext
-from src.service.chat import ChatService
-from src.service.errors import install as install_errors
-from src.service.health import preflight
-from src.service.health import report as report_preflight
-from src.service.routes import register
-from src.service.session_service import SessionService
-from src.service.store import build_session_store
+from src.services.chat import ChatService
+from src.services.health import preflight
+from src.services.health import report as report_preflight
+from src.services.sessions import SessionService
+from src.stores.runs import build_run_store
+from src.stores.sessions import build_session_store
 
 logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """启动：日志 → 提示词契约 → 严格自检 → checkpointer + 会话表；关闭时释放连接。
+    """启动：日志 → 提示词契约 → 严格自检（含僵尸运行清理）→ checkpointer + 会话表。
 
     图不在这里建：编排层按请求装配（渠道/模型是请求级参数），
     检索上下文、checkpointer 与会话元数据在启动时组装并跨请求共享。
 
-    顺序有讲究：`validate_prompts` 与 `preflight` 都是本地校验/自检，放在建库之前，
-    配置错了就没必要先落一个 SQLite 文件出来。
+    顺序有讲究：`validate_prompts` 与 `preflight` 都是本地校验/自检，放在建 checkpointer
+    之前，配置错了就没必要先去开 checkpoint 库。唯一的例外是 run store：僵尸运行的清理
+    并进了自检，所以它必须在 `preflight` 之前建好（会话库本来就是持久文件，不算新建）。
     """
     setup_logging()  # 内部 force=True，替换 uvicorn 已装的 handler
     cp: BaseCheckpointSaver[str] | None = None
@@ -49,11 +56,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # 提示词契约是本地校验，放在网络自检之前：占位符/片段错了就没必要等 Qdrant 超时。
         # 不接这一步的话，改坏提示词要等到第一个用户请求才炸。
         validate_prompts()
+        # run store 提前：`mark_stale_running` 作为非阻断项并入自检报告，避免“清理了但没人看见”
+        runs = build_run_store()
         retrieval_context: RetrievalContext = build_retrieval_context()
         checks = await preflight(
             strict=True,
             retrieval_context=retrieval_context,
             model_factory=build_chat_model,
+            cleanup_stale=runs.mark_stale_running,
         )
         logger.info("启动自检通过：\n%s", report_preflight(checks))
         cp = await build_checkpointer("sqlite")
@@ -65,8 +75,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             sessions=store,
             retrieval_context=retrieval_context,
             model_factory=build_chat_model,
+            runs=runs,
         )
-        app.state.session_service = SessionService(checkpointer=cp, sessions=store)
+        app.state.session_service = SessionService(checkpointer=cp, sessions=store, runs=runs)
+        app.state.run_store = runs
         yield
     finally:
         try:
@@ -81,6 +93,18 @@ def create_app() -> FastAPI:
     app = FastAPI(title="Agentic-RAG", lifespan=lifespan)
     install_errors(app)  # 必须在注册路由之前：handler 是应用级配置，顺序无所谓，但先装更直观
     register(app)
+    if C.CORS_ORIGINS:
+        # 只有分域部署（前端在另一个域名）才挂：同源部署留空即可，不引入额外分支。
+        # 预检 OPTIONS 没有对应路由，必须由中间件答掉；后添加的中间件在更外层，
+        # 所以要放在 install_errors / register 之后。
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=list(C.CORS_ORIGINS),
+            allow_credentials=True,
+            allow_methods=["*"],
+            allow_headers=["*"],
+            expose_headers=[REQUEST_ID_HEADER],
+        )
     static = C.ROOT / "static"
     if static.is_dir():
         app.mount("/", StaticFiles(directory=str(static), html=True), name="static")
@@ -88,7 +112,7 @@ def create_app() -> FastAPI:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """启动入口：python -m src.service.main --host --port。"""
+    """启动入口：python -m src.main --host --port。"""
     import argparse
 
     import uvicorn

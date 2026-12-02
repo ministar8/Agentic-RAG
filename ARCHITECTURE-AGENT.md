@@ -1,9 +1,9 @@
-# 当前编排架构：LangGraph + LangChain 模型驱动
+  当前编排架构：LangGraph + LangChain 模型驱动
 
 > 本文描述唯一在线编排。历史五节点 workflow 与复现脚本已删除；相关实验报告保留为历史证据。
 > 设计真源是代码与本文件，`docs/` 不作为事实依据。
 
-## 1. 职责边界
+   1. 职责边界
 
 | 层 | 负责 | 不负责 |
 |---|---|---|
@@ -12,9 +12,12 @@
 | `agents/` | 路由、policy 包装、终态派生、执行入口 | Qdrant / TEI 传输细节 |
 | `tools/` | 模型唯一能力面 `rag_search` | 暴露检索实验参数 |
 | `retrieval/` | 零框架检索策略与 `EvidencePack` | 模型决策、会话状态 |
-| `service/` | HTTP/SSE、会话用例、组合根 | 编排细节 |
+| `api/` | 路由、请求体模型、SSE 帧、状态码映射、信封 | 写 SQL、跑图 |
+| `services/` | 会话用例、事务边界、运行取消、领域异常 | 任何 HTTP 概念（状态码、Header、帧） |
+| `stores/` | SQL 与表结构（sessions / runs） | import 上层 |
+| `src/main.py` | 组合根：选实现、装中间件、生命周期 | 业务逻辑 |
 
-## 2. 拓扑
+   2. 拓扑
 
 ```text
 START → route ─┬─ policy（最近 3 轮 → create_agent）→ finalize → END
@@ -27,7 +30,7 @@ START → route ─┬─ policy（最近 3 轮 → create_agent）→ finalize 
 - `finalize`：派生 `status` / `trace` / `history`，不写重复的答案或证据字段。
 - `RECURSION_LIMIT=25`：框架级工具循环刹车。
 
-## 3. 文件职责
+   3. 文件职责
 
 | 文件 | 职责 |
 |---|---|
@@ -48,7 +51,7 @@ START → route ─┬─ policy（最近 3 轮 → create_agent）→ finalize 
 | `src/tools/agent_tools.py` | 唯一工具 `rag_search(query)` |
 | `src/tools/contracts.py` | ToolTrace 三类契约与 `ToolConfigurable` |
 
-## 4. Tool 契约
+   4. Tool 契约
 
 - 输入 Schema：Pydantic `RagSearchInput`，只有 `query: str`。
 - 执行入口：只挂异步 `apolicy_search`，内部 `await aretrieve(...)`。
@@ -59,7 +62,7 @@ START → route ─┬─ policy（最近 3 轮 → create_agent）→ finalize 
   `evidence_recorder` / `tool_call_budget`。
 - `top_k` / `group_docs` / 档位 / 降权系数不进入模型可见参数。
 
-## 5. State 与消息所有权
+   5. State 与消息所有权
 
 `AgentState` 当前只有 7 类键：
 
@@ -78,7 +81,7 @@ history
 - 证据：当前轮最后一个 `rag_search` ToolMessage artifact，其内容为累计证据包。
 - `question` / `answer` / `last_pack` / `route_reason` / `errors` 不再进 state。
 
-## 6. 观测与配置契约
+   6. 观测与配置契约
 
 - `ToolTrace = RouteTrace | ToolSuccessTrace | ToolErrorTrace`。
 - 路由 trace 必填 `node/turn/action/reason/source`。
@@ -89,20 +92,35 @@ history
 - 路由模型只接收本轮问题与最近 3 轮问答上下文；`source` 由程序强制设置。
 - `meta.prompt_sha` 记录为 `prompt_sha + TOOL_GUIDE_VERSION`，工具指南变化可溯源。
 - `verdict.judge` 随路由来源取 `rule` / `model` / `fallback`；`errors` 从终态与工具 trace 派生。
-- `AgentConfigurable` 扩展 `thread_id` / `channel_id`。
+- `AgentConfigurable` 扩展 `thread_id` / `channel_id`；`thread_id` 是 LangGraph 的键名，业务层统一称 `session_id`，只在 `agents/run.py`、`memory/sessions.py`、`session_access.py` 构造 `configurable` 时映射。
 - `ChatModelFactory` 是 Protocol：`(channel_id, model) -> BaseChatModel`。
+- 会话有两个历史通道：`history`（reducer 只留最近 `HISTORY_TURNS`=3 轮，供路由上下文与改写提示词）
+  与 `turns`（`operator.add` 只追加，供 `GET /api/sessions/{id}/messages` 分页）。终态节点一次写两条，
+  窗口与全量日志不会漂移。老 checkpoint 没有 `turns` 时，分页退回 `history` 那 3 条。
 
-## 7. 执行与 SSE
+   7. 执行与 SSE
 
 - `astream(...)` 产出 `("token", str)` 与 `("done", AgentState)`。
 - `arun(...)` 通过 `to_response` 返回 `ChatResponse`。
-- 服务层 `ChatService` 把 `astream` 的原始终态投影为 `ChatResponse`，再附 `thread_id`。
+- 服务层 `ChatService` 把 `astream` 的原始终态投影为 `ChatResponse`，再附 `session_id`。
 - 路由模型调用带 `tags=["nostream"]`；路由 JSON 不进入答案流。
 - policy 模型副本带 `nostream`；最终答案通过 AnswerDraft 结构化生成，rank 校验前不产 token，校验后从 done 返回完整文本。子图未返回 AnswerDraft 或 rank 校验失败时，仅用已有消息做一次无检索结构化修复，不重新检索。
 - `graph.astream(..., stream_mode=["messages", "values"], subgraphs=True)`。
-- SSE：`delta:{text}` / `done:ChatResponse` / `error:{type,message,request_id}`。
+- SSE 协议（`PROTOCOL_VERSION = 1`，载荷契约见 `api/contracts.py`）：
 
-## 8. 模型协议
+  | 事件 | 次数 | data |
+  |---|---|---|
+  | `start` | 1，认证与占用成功后 | `protocol_version` / `request_id` / `session_id` / `run_id` / `message_id` / `model` |
+  | `delta` | 0～N | `{text}` |
+  | `done` | 1 | `ChatResponse` + `session_id` + `run_id` |
+  | `error` | 1 | `{code, message, request_id, run_id, retryable}`；用户主动停止时为 `code=CANCELLED` |
+  | `: ping` | 任意 | 无 data；SSE 注释行，前端 `parseBlock` 因无 `event` 键自动忽略 |
+
+  帧序 `start → delta* → (done | error)`，之后关流；`run_id` 与 `runs` 表主键同值，
+  占用失败时无 `start`、error 的 `run_id` 为 null。`start` 之前失败只可能是占用/
+  归属类错误，参数类错误在开流前就以 HTTP 4xx 结束。
+
+   8. 模型协议
 
 `OpenAICompatibleChat` 只依赖 `langchain-core`：
 
@@ -115,27 +133,48 @@ history
 - 异步 token 回调使用 `await run_manager.on_llm_new_token(...)`。
 - `StubChat` 保持无状态，只验证图与协议，不代表真实模型效果。
 
-## 9. 服务与组合根
+   9. 服务与组合根
 
 `service.main` lifespan 组装：
 
 - `build_retrieval_context()`
 - `build_chat_model` 作为 `ChatModelFactory`
 - checkpointer + `SessionStore`
-- `ChatService` + `SessionService`
+- `ChatService` + `SessionService` + `RunStore`（`runs` 表，与 `sessions` 同库）
 
 路由只做边界校验和 SSE / HTTP 映射；会话归属裁决在 `session_access.authorize_session`。
+`ChatService` 在发 `start` **之前**先向 `runs` 表插一行 `status="running"` 的占位（`run_id` /
+`session_id` / 模型 / 渠道 / 时间），终态再按 `run_id` upsert 覆盖成真实摘要（终态、路由、`prompt_sha`、
+延迟、工具调用次数、trace JSON）；执行抛异常时同一行改成 `generate_error`。这样 `start` 帧给出的
+`run_id` 在整个流式期间都能查到行，不会出现「有 id 没记录」的窗口。写失败只记日志，不影响回答。
+删除会话时依次清 checkpoint、`runs`、`sessions` 元数据：`runs` 随会话删除而不保留（无会话即
+不可达，留下只会污染全局状态分布统计）。元数据最后删，作为「删没删完」的判据，任一步失败都能
+整体重试（各步幂等）；重复删除、删除不存在或他人的会话都返回 404，忙会话 409。
 聊天与删除都先 `try_claim` 再授权，避免删除在授权与占用之间穿插；占用锁是进程内
-`set + threading.Lock`，忙会话直接返回 409，不排队。checkpointer 无删除能力时整次删除失败。
+`set + threading.Lock`，不排队。聊天的占用放在路由依赖 `_claimed_session` 里（UUID → 占用 →
+归属），都在响应构建前完成，所以忙会话返回**真正的 HTTP 409 + JSON 信封，不产生任何 SSE 帧**；
+服务层收到 `claim=False` 后不再自己占用/释放，释放由依赖的 `yield` 清理负责。
+落到生成器内部的失败（图执行、模型调用）此时已是 200，只能发 `error` 帧。
 
-## 10. 验证
+取消是第三条收尾路径：`POST /api/runs/{run_id}/cancel` 全幂等，掐到了回 `{"cancelled": true}`，
+已经结束 / 从没开始 / 属于别人回 `{"cancelled": false}`，两种都是 200（「没任务」不是错误，
+前端连点停止不必写容错分支）。`run_control` 注册表里
+的 `anyio.CancelScope` 被 `cancel()`，作用域只包住「`start` + 图执行 + `done`」，退出时吞掉
+`CancelledError`，于是 `ChatService.stream` 还能补一帧 `error(code=CANCELLED)`，前端把气泡收成
+「已停止」而不是「连接断了」；`runs` 行写 `cancelled`（`error="Cancelled"`），单独成一档，不并入
+`generate_error`，否则「用户不看了」会被算成系统失败。`done` 之后才到达的取消不会改写终态
+（`completed` 旗标）。客户端直接断连走 `except anyio.get_cancelled_exc_class()`：只写记录、
+不再发帧。注册表只在进程内，多 worker 部署下取消会打空。
+checkpointer 无删除能力时整次删除失败。
+
+   10. 验证
 
 ```bash
-python -m unittest discover -s tests -t tests   # 515 项
+python -m unittest discover -s tests -t tests     # 589 项
 ruff check .
 ruff format --check .
 python scripts/check_deps.py
-mypy src                                       # 零错误
+mypy src                                         零错误
 ```
 
 stub 编排验证：
@@ -144,10 +183,11 @@ stub 编排验证：
 LLM_PROVIDER=stub python -m src.agents.run "企业开立基本存款账户需要什么材料？" --stream
 ```
 
-需要真实检索时先确保 Qdrant / TEI 已启动，并运行 `python -m src.service.health`。
+需要真实检索时先确保 Qdrant / TEI 已启动，并运行 `python -m src.services.health`。
+启动服务用 `python -m src.main --host 127.0.0.1 --port 8000`（`src/main.py` 是唯一组合根）。
 真实模型探针与评测可能计费，必须先获批准。
 
-## 11. 已知边界
+   11. 已知边界
 
 - 会话占用锁只在单进程有效；多 worker 需分布式锁或数据库约束。
 - checkpointer 生产服务固定使用 `sqlite`；`memory` 仅测试显式使用，PostgreSQL 迁移见 `DESIGN-PG-CHECKPOINTER.md`。

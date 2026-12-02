@@ -1,15 +1,15 @@
 """端到端真模型探针：经 FastAPI + SSE 走完整图，采集答案、时序与引用质量。
 
 与 `evals/graph_eval.py` 的分工：那个脚本**不跑图**，直接调模型以隔离生成质量；
-本脚本走 `POST /api/chat` 全链路，测的是**真实产品路径**，因此额外覆盖
+本脚本走 `POST /api/sessions/{session_id}/messages` 全链路，测的是**真实产品路径**，因此额外覆盖
 LangGraph 节点装配、提示词 history、判据分支、SSE 帧序列与首字延迟（TTFT）。
 
-前置：服务已启动（`python -m src.service.main`），Qdrant / TEI 在跑。
+前置：服务已启动（`python -m src.main`），Qdrant / TEI 在跑。
 
 用法（**会产生 API 费用**）：
     python -m evals.e2e_probe --per-type 3            # 难集每类取 3 题
     python -m evals.e2e_probe --cases HM003,HC006     # 指定题号
-    python -m evals.e2e_probe --cases HM003,HC006 --thread-id <uuid> --tag followup
+    python -m evals.e2e_probe --cases HM003,HC006 --session-id <uuid> --tag followup
     python -m evals.e2e_probe --reeval                    # 不调模型，重算已有报告汇总
 产出：data/eval/reports/graph_eval_e2e_<channel>_<model>[_<tag>].json
 每行完整保存 evidence/trace/meta/query/verdict、SSE event 计数与 error；默认单请求超时 600 秒。
@@ -24,6 +24,7 @@ import json
 import re
 import sys
 import time
+import urllib.error
 import urllib.request
 import uuid
 from datetime import UTC, datetime
@@ -39,19 +40,35 @@ SUMMARY_VERSION = 3
 _CITE = re.compile(r"\[(\d{1,3})\]")
 
 
+def register(session_id: str) -> None:
+    """先登记会话：消息接口绑定在会话路径下，不存在的会话会 404。幂等，重复登记忽略。"""
+    req = urllib.request.Request(
+        f"{BASE}/api/sessions",
+        data=json.dumps({"session_id": session_id}).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10):
+            pass
+    except urllib.error.HTTPError as e:
+        if e.code not in (409, 400):  # 已存在 / 已登记过的 id，都可以继续用
+            raise
+
+
 def ask(
     question: str,
-    thread_id: str,
+    session_id: str,
     channel: str,
     model: str,
     timeout: int = DEFAULT_TIMEOUT,
 ) -> dict:
     """发一次 SSE 请求，返回时序、完整证据/trace 与出口字段。"""
-    body = json.dumps(
-        {"question": question, "thread_id": thread_id, "channel_id": channel, "model": model}
-    ).encode()
+    body = json.dumps({"question": question, "channel_id": channel, "model": model}).encode()
     req = urllib.request.Request(
-        f"{BASE}/api/chat", data=body, headers={"Content-Type": "application/json"}
+        f"{BASE}/api/sessions/{session_id}/messages",
+        data=body,
+        headers={"Content-Type": "application/json"},
     )
     t0 = time.perf_counter()
     deltas: list[str] = []
@@ -82,6 +99,17 @@ def ask(
                     elif event == "error":
                         sse_errors.append(payload)
         completed = True
+    except urllib.error.HTTPError as exc:
+        # 占用、归属、参数这类失败现在发生在开流之前，拿到的是 JSON 信封而不是流
+        raw = exc.read().decode("utf-8", "replace")
+        code = ""
+        try:
+            code = str(json.loads(raw).get("code") or "")
+        except ValueError:
+            code = ""
+        probe_errors.append(
+            {"type": code or f"HTTP_{exc.code}", "message": f"HTTP {exc.code}: {raw[:200]}"}
+        )
     except Exception as exc:
         probe_errors.append({"type": "PROBE_ERROR", "message": f"{type(exc).__name__}: 请求未完成"})
     streamed = "".join(deltas)
@@ -251,7 +279,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--model", default="mimo-v2.6-flash")
     ap.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT, help="单请求 SSE 超时秒数")
     ap.add_argument("--tag", default="", help="报告文件名后缀；用于区分不同回归跑次")
-    ap.add_argument("--thread-id", default=None, help="复用同一会话跑多轮；缺省每题独立 thread")
+    ap.add_argument("--session-id", default=None, help="复用同一会话跑多轮；缺省每题独立 thread")
     ap.add_argument("--reeval", action="store_true", help="不调模型，按当前口径重算已有报告")
     args = ap.parse_args(argv)
     if args.reeval:
@@ -264,14 +292,16 @@ def main(argv: list[str] | None = None) -> int:
     rows = []
     t0 = time.perf_counter()
     for i, case in enumerate(cases, 1):
-        tid = args.thread_id or str(uuid.uuid4())
+        tid = args.session_id or str(uuid.uuid4())
+        if i == 1 or not args.session_id:
+            register(tid)
         rec = ask(case["question"], tid, args.channel, args.model, timeout=args.timeout)
         rec.update(
             {
                 "case_id": case["case_id"],
                 "perturbation": case.get("perturbation", ""),
                 "question": case["question"],
-                "thread_id": tid,
+                "session_id": tid,
             }
         )
         rec.update(gen_signals(rec["answer"], rec["n_evidence"]))

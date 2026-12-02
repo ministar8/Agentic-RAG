@@ -155,6 +155,7 @@ button { font-family: inherit; }
 .badge.generate_error { color: var(--danger); background: var(--danger-bg); }
 .badge.restored { color: var(--text-2); background: var(--surface-2); }
 .badge.streaming { color: var(--accent); background: var(--accent-soft); }
+.badge.stopped { color: var(--text-2); background: var(--surface-2); }
 .badge .spin { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
@@ -211,6 +212,16 @@ button { font-family: inherit; }
 .restored-note { font-size: var(--fs-micro); color: var(--text-3); padding: var(--sp-3) var(--sp-4); }
 .sources-line { padding: var(--sp-3) var(--sp-4); font-size: var(--fs-micro); color: var(--text-2); border-top: 1px solid var(--border); }
 .sources-line b { color: var(--text); font-weight: var(--w-medium); }
+
+/* 历史分页入口：灰色描边、整行居中，不能和发送键抢注意力 */
+.load-more {
+  display: block; margin: 0 auto var(--sp-4); padding: var(--sp-2) var(--sp-4);
+  border: 1px solid var(--border); border-radius: 999px; background: var(--surface);
+  color: var(--text-2); font-family: var(--sans); font-size: var(--fs-micro); cursor: pointer;
+  transition: background var(--t-hover) var(--ease), color var(--t-hover) var(--ease);
+}
+.load-more:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
+.load-more:disabled { opacity: .6; cursor: default; }
 
 /* ── 空状态：真实内容 ─────────────────────────────────── */
 .empty-state { max-width: 640px; margin: 8vh auto 0; animation: rise var(--t-enter) var(--ease) both; }
@@ -294,6 +305,11 @@ button { font-family: inherit; }
 }
 .send-btn:hover:not(:disabled) { background: var(--accent-hover); }
 .send-btn:disabled { opacity: .4; cursor: not-allowed; }
+/* .send-btn 是 display:grid，[hidden] 默认的 display:none 会被它盖掉，这里显式补回 */
+.send-btn[hidden] { display: none; }
+/* 停止键：从「发送」位置接管，视觉上压一档，避免和主操作抢注意力 */
+.stop-btn { background: var(--surface-2); border-color: var(--border); color: var(--text); }
+.stop-btn:hover:not(:disabled) { background: var(--border); }
 
 .scrim { display: none; position: fixed; inset: 0; background: rgba(28, 27, 24, .4); z-index: 25; }
 

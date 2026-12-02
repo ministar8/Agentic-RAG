@@ -45,7 +45,7 @@ def _is_router_noise(metadata: dict[str, Any]) -> bool:
 
 
 def _config(
-    thread_id: str | None,
+    session_id: str | None,
     recorder: TraceRecorder,
     channel_id: str | None = None,
     retrieval_context: RetrievalContext | None = None,
@@ -56,8 +56,10 @@ def _config(
         "evidence_recorder": [],
         "tool_call_budget": {"used": 0},
     }
-    if thread_id:
-        configurable["thread_id"] = thread_id
+    if session_id:
+        # LangGraph 按 configurable["thread_id"] 给 checkpoint 分组，这是框架约定的键名；
+        # 业务层统一叫 session_id，只在这一处做映射。
+        configurable["thread_id"] = session_id
     if channel_id:
         configurable["channel_id"] = channel_id
     if retrieval_context is not None:
@@ -89,7 +91,7 @@ async def astream(
     question: str,
     *,
     checkpointer: BaseCheckpointSaver[str] | None = None,
-    thread_id: str | None = None,
+    session_id: str | None = None,
     channel_id: str | None = None,
     model: str | None = None,
     retrieval_context: RetrievalContext | None = None,
@@ -109,7 +111,7 @@ async def astream(
     chat = factory(channel_id, model)
     recorder: TraceRecorder = []
     graph = build_graph(chat, checkpointer)
-    config = _config(thread_id, recorder, channel_id, retrieval_context)
+    config = _config(session_id, recorder, channel_id, retrieval_context)
     initial: AgentState = {"messages": [HumanMessage(content=text)]}
     stream_modes: list[Literal["messages", "values"]] = ["messages", "values"]
     final: AgentState | None = None
@@ -138,7 +140,7 @@ async def arun(
     question: str,
     *,
     checkpointer: BaseCheckpointSaver[str] | None = None,
-    thread_id: str | None = None,
+    session_id: str | None = None,
     channel_id: str | None = None,
     model: str | None = None,
     retrieval_context: RetrievalContext | None = None,
@@ -149,7 +151,7 @@ async def arun(
     async for kind, payload in astream(
         question,
         checkpointer=checkpointer,
-        thread_id=thread_id,
+        session_id=session_id,
         channel_id=channel_id,
         model=model,
         retrieval_context=retrieval_context,
@@ -173,12 +175,12 @@ async def _main() -> int:
     parser.add_argument("query", help="用户问题")
     parser.add_argument("--channel-id", default=None, help="渠道；缺省走 settings")
     parser.add_argument("--model", default=None, help="模型；缺省走 settings")
-    parser.add_argument("--thread-id", default=None, help="会话 id，多轮时传")
+    parser.add_argument("--session-id", default=None, help="会话 id，多轮时传")
     parser.add_argument("--stream", action="store_true", help="逐 token 打印，而不是整段 JSON")
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
-    kwargs = {"thread_id": args.thread_id, "channel_id": args.channel_id, "model": args.model}
+    kwargs = {"session_id": args.session_id, "channel_id": args.channel_id, "model": args.model}
     if args.stream:
         async for kind, payload in astream(args.query, **kwargs):
             if kind == "token":

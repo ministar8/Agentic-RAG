@@ -59,7 +59,7 @@ CREATE TABLE IF NOT EXISTS checkpoints (
 
 | 列 | 含义 | 本项目的实际取值 |
 |---|---|---|
-| `thread_id` | 会话 id | 前端 UUID（`_check_uuid` 归一成小写） |
+| `session_id` | 会话 id | 前端 UUID（`_check_uuid` 归一成小写）；写入 checkpoint 时作为 `thread_id` |
 | `checkpoint_ns` | 命名空间，子图隔离用 | `''` 是外层图；`create_agent` 子图的 step 落在 `tools:<id>` 之类的非空 ns |
 | `checkpoint_id` | 单步快照 id，uuid6 时间有序 | 每完成一个 super-step 一条 |
 | `parent_checkpoint_id` | 上一步 | 形成链，可回溯 |
@@ -247,7 +247,7 @@ SQLite 版 5 列原样迁，只改类型与自增：
 
 ```sql
 CREATE TABLE IF NOT EXISTS sessions (
-    thread_id  TEXT PRIMARY KEY,
+    session_id TEXT PRIMARY KEY,
     owner      TEXT NOT NULL,
     title      TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL,
@@ -264,7 +264,7 @@ CREATE INDEX IF NOT EXISTS idx_sessions_owner_activity
   要显式转换，`_session_row` 里的 `max(...)` 字符串比较要改成时间比较。
 - 去掉 `PRAGMA user_version` 那一套，改用 `schema_migrations` 表或直接 `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`。
   后者 PG 支持，比版本号分支简单。
-- `ON CONFLICT (thread_id) DO NOTHING` 保留原语义（`create` 幂等、拒绝别人的 thread_id）。
+- `ON CONFLICT (session_id) DO NOTHING` 保留原语义（`create` 幂等、拒绝别人的 session_id）。
 
 ### 6.2 同库不等于同事务（必须写清）
 
@@ -429,7 +429,7 @@ async with open_checkpointer() as cp:
 | 位置 | 当前基线 | PG 迁移关注点 |
 |---|---|---|
 | `memory/sessions.py::list_sessions` | 已用 `cp.alist(None)` | PG 全表扫描；按 §5.3 改两段式或加 `last_question` |
-| `memory/sessions.py::session_history` | 已用 `cp.aget_tuple` | 确认返回类型与序列化兼容 |
+| `memory/sessions.py::session_snapshot` | 已用 `cp.aget_tuple` | 确认返回类型与序列化兼容 |
 | `service/session_access.py::thread_exists` | 已用 `cp.aget_tuple` | 关注连接池生命周期 |
 | `service/session_service.py::_delete_thread_state` | 已探测 `adelete_thread` / `delete_thread` | PG 走 `adelete_thread`，验证三表删净 |
 | `service/routes.py` 会话端点 | 已全部 `async def` | 关注错误映射与删除顺序 |
@@ -493,7 +493,7 @@ PostgreSQL 时保留 SQLite 作为无容器部署的持久化后端，不改动�
 4. **sessions 表迁移（可独立延后）**：重写 `store.py`。
    - 验收：`tests/service/test_sessions.py` 全过，会话列表/改名/删除端点在 PG 上走一遍。
 
-全套回归：`python -m unittest discover -s tests -t tests` 应仍为 515 项、`check_deps.py` exit 0。
+全套回归：`python -m unittest discover -s tests -t tests` 应仍为 522 项、`check_deps.py` exit 0。
 新增测试至少要覆盖三条：`setup()` 幂等、`adelete_thread` 删净三表、断连后池能正常关闭。
 
 ---

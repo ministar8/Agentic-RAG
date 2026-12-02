@@ -125,4 +125,6 @@ def finalize_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
         "status": status,
         "trace": trace,
         "history": [entry],
+        # 同一个条目也进全量日志：`history` 会被 reducer 裁到最近几轮，`turns` 只追加。
+        "turns": [entry],
     }

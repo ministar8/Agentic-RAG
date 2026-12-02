@@ -10,7 +10,7 @@ const els = {
   modelMenu: $("modelMenu"), mtBadge: $("mtBadge"), mtLabel: $("mtLabel"),
   sessions: $("sessions"), healthDot: $("healthDot"), healthText: $("healthText"),
   topTitle: $("topTitle"), modelTag: $("modelTag"), banner: $("banner"),
-  chat: $("chat"), chatInner: $("chatInner"), input: $("input"), send: $("send"),
+  chat: $("chat"), chatInner: $("chatInner"), input: $("input"), send: $("send"), stop: $("stop"),
 };
 
 /* 提供商标识：阿里云按用户要求显示为 Qwen */
@@ -31,6 +31,7 @@ const ICON_PATHS = {
   chevronRight: ["m9 18 6-6-6-6"],
   chevronDown: ["m6 9 6 6 6-6"],
   arrowUp: ["M12 19V5", "m5 12 7-7 7 7"],
+  square: ["M7 7h10v10H7z"],
   fileText: ["M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z", "M14 2v5h5", "M16 13H8", "M16 17H8", "M10 9H8"],
   route: ["M6 19a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z", "M18 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z", "M12 19h4.5a3.5 3.5 0 0 0 0-7h-9a3.5 3.5 0 0 1 0-7H12"],
   alert: ["M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z", "M12 8v4", "M12 16h.01"],
@@ -77,21 +78,32 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 let channels = [];
 // 历史版本可能已把非 UUID 写进 localStorage；读出来不合法就重生成，
 // 否则每次提问都被后端 400，用户只能清存储才能恢复。
-const storedThreadId = localStorage.getItem("thread_id") || "";
-let currentThreadId = UUID_RE.test(storedThreadId) ? storedThreadId : newId();
+const storedSessionId = localStorage.getItem("session_id") || "";
+let currentSessionId = UUID_RE.test(storedSessionId) ? storedSessionId : newId();
 let streaming = false;
+// 当前在跑的 run_id：只有拿到 start 帧才有值，停止按钮据此打取消接口
+let activeRunId = null;
+let cancelling = false;
+// 历史分页游标：非 null 表示还有更早的轮次可以往前翻
+let olderCursor = null;
+const HISTORY_PAGE = 20;
 let cardSeq = 0;
 
-function newId() {
+function newUuid() {
   // 不用 crypto.randomUUID：它只在安全上下文可用，用 http://<局域网IP> 打开时
   // 会退化成非 UUID 被后端拒掉；getRandomValues 没有这个限制。
   const b = crypto.getRandomValues(new Uint8Array(16));
   b[6] = (b[6] & 0x0f) | 0x40; // 版本 4
   b[8] = (b[8] & 0x3f) | 0x80; // variant
   const h = Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
-  const id = h.slice(0, 8) + "-" + h.slice(8, 12) + "-" + h.slice(12, 16) + "-" +
+  return h.slice(0, 8) + "-" + h.slice(8, 12) + "-" + h.slice(12, 16) + "-" +
     h.slice(16, 20) + "-" + h.slice(20);
-  localStorage.setItem("thread_id", id);
+}
+
+function newId() {
+  // 会话 id：生成后立刻落 localStorage，刷新页面还能接着聊
+  const id = newUuid();
+  localStorage.setItem("session_id", id);
   return id;
 }
 
@@ -231,7 +243,7 @@ async function refreshSessions() {
   els.sessions.replaceChildren();
   if (!list.length) { els.sessions.append(el("div", "sessions-empty", "暂无历史会话")); return; }
   for (const s of list) {
-    const item = el("div", "session-item" + (s.thread_id === currentThreadId ? " active" : ""));
+    const item = el("div", "session-item" + (s.session_id === currentSessionId ? " active" : ""));
     // 有标题就显示标题（可重命名）；没有标题（升级前的历史会话）退回最后一问
     const label = el("div", "q", s.title || s.last_question || "（空会话）");
     label.title = "双击重命名";
@@ -245,7 +257,7 @@ async function refreshSessions() {
       if (next === null) return;
       const text = next.trim();
       if (!text || text === s.title) return;
-      const resp = await fetch("/api/sessions/" + encodeURIComponent(s.thread_id), {
+      const resp = await fetch("/api/sessions/" + encodeURIComponent(s.session_id), {
         method: "PATCH", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ title: text }),
       });
@@ -260,42 +272,86 @@ async function refreshSessions() {
     del.addEventListener("click", async (e) => {
       e.stopPropagation();
       if (!confirm("删除这个会话？历史消息会一并清除。")) return;
-      const resp = await fetch("/api/sessions/" + encodeURIComponent(s.thread_id), { method: "DELETE" });
+      const resp = await fetch("/api/sessions/" + encodeURIComponent(s.session_id), { method: "DELETE" });
       if (!resp.ok && resp.status !== 204) {
         const b = await resp.json().catch(() => ({}));
         alert(b.message || "删除失败");
         return;
       }
       // 删的正好是当前会话：先开一条新的（它自己会刷列表），别再刷一遍旧列表
-      if (s.thread_id === currentThreadId) await newSession();
+      if (s.session_id === currentSessionId) await newSession();
       else refreshSessions();
     });
     item.append(del);
     item.addEventListener("click", () => {
       clearTimeout(clickTimer);
-      clickTimer = setTimeout(() => openSession(s.thread_id), 220);
+      clickTimer = setTimeout(() => openSession(s.session_id), 220);
     });
     els.sessions.append(item);
   }
 }
 
-async function openSession(threadId) {
+async function openSession(sessionId) {
   if (streaming) return;
-  currentThreadId = threadId;
-  localStorage.setItem("thread_id", threadId);
+  currentSessionId = sessionId;
+  localStorage.setItem("session_id", sessionId);
   closeSidebar();
-  let history = [];
-  try { const r = await fetch("/api/sessions/" + encodeURIComponent(threadId)); history = (await r.json()).history || []; }
-  catch { history = []; }
-  els.chatInner.replaceChildren();
-  if (!history.length) { showEmptyState(); }
-  else {
-    for (const h of history) {
-      renderTurn({ question: h.question, answer: h.answer, sources: h.sources || [], status: null, evidence: null, trace: null, errors: null, meta: null, restored: true });
-    }
-  }
+  await renderHistory(sessionId);
   refreshSessions();
   scrollBottom();
+}
+
+/* 历史拉取走独立的分页接口：详情只给元数据，正文按页取。
+   返回 null 表示接口不可用（网络/服务端异常），由调用方决定降级方式。 */
+async function fetchTurns(sessionId, before) {
+  const q = before ? `?limit=${HISTORY_PAGE}&before=${before}` : `?limit=${HISTORY_PAGE}`;
+  try {
+    const r = await fetch("/api/sessions/" + encodeURIComponent(sessionId) + "/messages" + q);
+    if (!r.ok) return r.status === 404 ? { messages: [], has_more: false, next_cursor: null, gone: true } : null;
+    return await r.json();
+  } catch { return null; }
+}
+
+/* 渲染最新一页，并（如果还有更早的轮次）在顶部放一个「加载更早」。 */
+async function renderHistory(sessionId) {
+  els.chatInner.replaceChildren();
+  olderCursor = null;
+  const page = await fetchTurns(sessionId, null);
+  if (!page) { showEmptyState(); return; }
+  if (page.gone) { showEmptyState(); return; }
+  if (!page.messages.length) { showEmptyState(); return; }
+  for (const h of page.messages) {
+    renderTurn({ question: h.question, answer: h.answer, sources: h.sources || [], status: null, evidence: null, trace: null, errors: null, meta: null, restored: true });
+  }
+  olderCursor = page.has_more ? page.next_cursor : null;
+  if (olderCursor !== null) prependLoadMore();
+}
+
+function prependLoadMore() {
+  const btn = el("button", "load-more", "加载更早的对话");
+  btn.type = "button";
+  btn.addEventListener("click", () => loadOlder(btn));
+  els.chatInner.prepend(btn);
+  return btn;
+}
+
+/* 往前翻一页：整页升序返回，逐条插到按钮前面，插完再更新游标。
+   记住插入前的 scrollHeight，插完把视口下移同样高度，用户看到的位置不变。 */
+async function loadOlder(btn) {
+  if (olderCursor === null) return;
+  btn.disabled = true;
+  btn.textContent = "加载中…";
+  const page = await fetchTurns(currentSessionId, olderCursor);
+  if (!page) { btn.disabled = false; btn.textContent = "加载更早的对话"; return; }
+  const prevHeight = els.chat.scrollHeight;
+  for (const h of page.messages) {
+    const node = renderTurn({ question: h.question, answer: h.answer, sources: h.sources || [], status: null, evidence: null, trace: null, errors: null, meta: null, restored: true });
+    els.chatInner.insertBefore(node, btn);
+  }
+  olderCursor = page.has_more ? page.next_cursor : null;
+  if (olderCursor === null) btn.remove();
+  else { btn.disabled = false; btn.textContent = "加载更早的对话"; }
+  els.chat.scrollTop += els.chat.scrollHeight - prevHeight;
 }
 
 async function newSession() {
@@ -307,12 +363,13 @@ async function newSession() {
       method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
     });
     if (r.ok) {
-      id = (await r.json()).session.thread_id;
+      id = (await r.json()).session.session_id;
       // 服务端给的 id 才该被记住；newId() 刚才写进 localStorage 的那个要覆盖掉
-      localStorage.setItem("thread_id", id);
+      localStorage.setItem("session_id", id);
     }
-  } catch { /* 服务端不可用时退回本地 UUID，首问会自动补登记 */ }
-  currentThreadId = id;
+  } catch { /* 服务端不可用时退回本地 UUID；下一次发送会再尝试登记 */ }
+  currentSessionId = id;
+  olderCursor = null;
   els.chatInner.replaceChildren();
   showEmptyState();
   closeSidebar();
@@ -505,8 +562,10 @@ function createAssistantCard() {
   return { turn, card, answer, badge, uid };
 }
 
-function appendUserMsg(question) {
+function appendUserMsg(question, messageId) {
   const um = el("div", "msg-user");
+  // 乐观更新的锚点：服务端会在 start 帧里回显同一个 user_message_id，据此认领这张气泡
+  if (messageId) um.dataset.messageId = messageId;
   um.append(el("div", "bubble", question));
   const turn = el("div", "turn");
   turn.append(um);
@@ -558,6 +617,14 @@ function finalizeError(refs, message, type) {
   scrollBottom();
 }
 
+function finalizeCancelled(refs) {
+  // 用户自己按的停止：不是故障，保留已生成的部分，badge 用中性灰而不是红色
+  if (!refs.answer.textContent) refs.answer.textContent = "（已停止生成）";
+  refs.badge.className = "badge stopped";
+  refs.badge.replaceChildren(document.createTextNode("已停止"));
+  scrollBottom();
+}
+
 function parseBlock(block) {
   const ev = {};
   for (const line of block.split("\n")) {
@@ -585,6 +652,25 @@ async function readSSE(resp, onEvent) {
   }
 }
 
+/* ── 发送 ─────────────────────────────────────────────── */
+function postMessage(body) {
+  // 会话 id 在路径里：服务端据此做归属校验，不存在的会话返回 404
+  return fetch("/api/sessions/" + encodeURIComponent(currentSessionId) + "/messages", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+}
+
+async function registerSession() {
+  // 向服务端登记一个新会话并切换过去；不动聊天区，适合「发送途中发现会话没了」的场景
+  try {
+    const r = await fetch("/api/sessions", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+    });
+    if (r.ok) { currentSessionId = (await r.json()).session.session_id; }
+  } catch { /* 服务端不可用：沿用本地 UUID，下一次发送会再次尝试登记 */ }
+  localStorage.setItem("session_id", currentSessionId);
+}
+
 async function send() {
   const question = els.input.value.trim();
   if (!question || streaming) return;
@@ -593,38 +679,91 @@ async function send() {
   updateSendBtn();
   els.input.value = "";
   autosize();
-  appendUserMsg(question);
+  // 先建本地气泡再发请求（乐观更新）：id 随请求带上，服务端 start 帧回显同一个值
+  const userMessageId = newUuid();
+  appendUserMsg(question, userMessageId);
+  // 还没有会话（首屏直接输入、或上次登记失败）就先登记一个
+  if (!currentSessionId) await registerSession();
   const refs = createAssistantCard();
-  const body = { question, thread_id: currentThreadId };
+  const body = { question, user_message_id: userMessageId };
   const sel = getSelection();
   if (sel.channel_id) { body.channel_id = sel.channel_id; body.model = sel.model; }
   let done = null;
   let errored = false;
+  let runId = null;
   try {
-    const resp = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    // 会话 id 在路径里：服务端据此做归属校验，不存在的会话返回 404
+    let resp = await postMessage(body);
+    if (resp.status === 404) {
+      // 本地记住的会话已被删（或服务端换了库）：登记一个新会话再发一次，用户不必重新输入
+      await registerSession();
+      resp = await postMessage(body);
+    }
     if (!resp.ok) {
       let msg = "请求失败（" + resp.status + "）";
       try {
         const j = await resp.json();
-        // 统一异常信封是 {code, message, request_id}；detail 只留给非本服务的响应
-        if (j.message) msg = j.message;
+        // 统一异常信封是 {code, message, data, request_id}；detail 只留给非本服务的响应
+        if (j.message) msg = j.code ? j.code + "：" + j.message : j.message;
         else if (j.detail) msg = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail);
       } catch { /* ignore */ }
       finalizeError(refs, msg);
       return;
     }
     await readSSE(resp, (ev) => {
-      if (ev.event === "delta") { refs.answer.textContent += (ev.data.text || ""); scrollBottom(); }
+      if (ev.event === "start") {
+        // start 一定是第一帧：run_id 用于把这次回答与日志、运行记录对齐
+        runId = ev.data.run_id;
+        activeRunId = runId;
+        cancelling = false;
+        updateSendBtn();
+        // 服务端回显的 user_message_id 必须与本地乐观气泡一致，否则这张气泡认领错了
+        if (ev.data.user_message_id !== userMessageId) {
+          console.warn("user_message_id 不一致：本地 " + userMessageId + " / 服务端 " + ev.data.user_message_id);
+        }
+        // assistant_message_id 绑定到这张回答卡片：重连/重复渲染时按它去重
+        if (ev.data.assistant_message_id) refs.card.dataset.messageId = ev.data.assistant_message_id;
+        if (ev.data.protocol_version !== 2) {
+          finalizeError(refs, "服务端协议版本不兼容（" + ev.data.protocol_version + "）");
+          errored = true;
+        }
+      } else if (ev.event === "delta") { refs.answer.textContent += (ev.data.text || ""); scrollBottom(); }
       else if (ev.event === "done") { done = ev.data; }
-      else if (ev.event === "error") { finalizeError(refs, ev.data.message || "未知错误", ev.data.type); errored = true; }
+      else if (ev.event === "error") {
+        // run_id 一般由 start 带来；start 之前就失败（如 SESSION_BUSY）时帧里为空
+        const rid = ev.data.run_id || runId;
+        if (rid) console.warn("本轮失败 run_id=" + rid + " code=" + ev.data.code);
+        if (ev.data.code === "CANCELLED") finalizeCancelled(refs);
+        else finalizeError(refs, ev.data.message || "未知错误", ev.data.code);
+        errored = true;
+      }
     });
     if (done && !errored) finalizeAssistant(refs, done);
   } catch (e) {
     finalizeError(refs, "网络错误：" + e.message);
   } finally {
     streaming = false;
+    activeRunId = null;
+    cancelling = false;
     updateSendBtn();
     refreshSessions();
+  }
+}
+
+/* 停止生成：POST /api/runs/{run_id}/cancel 幂等，200 即受理，
+   cancelled=false 表示这轮已经自己结束了，不是错误。真正的收尾是原流后面的 error(code=CANCELLED)。 */
+async function stop() {
+  if (!activeRunId || cancelling) return;
+  cancelling = true;
+  updateSendBtn();
+  try {
+    const r = await fetch("/api/runs/" + encodeURIComponent(activeRunId) + "/cancel", { method: "POST" });
+    if (!r.ok) console.warn("取消失败 http=" + r.status);
+    else if (!(await r.json()).cancelled) console.info("这轮已经结束，无需取消");
+  } catch (e) {
+    cancelling = false;
+    updateSendBtn();
+    console.warn("取消失败：" + e.message);
   }
 }
 
@@ -633,7 +772,14 @@ function autosize() {
   els.input.style.height = "auto";
   els.input.style.height = Math.min(els.input.scrollHeight, 160) + "px";
 }
-function updateSendBtn() { els.send.disabled = streaming || !els.input.value.trim(); }
+function updateSendBtn() {
+  els.send.disabled = streaming || !els.input.value.trim();
+  // 流式期间发送键换成停止键：agent 一轮可能几十秒，用户必须有办法叫停
+  const canStop = streaming && Boolean(activeRunId) && !cancelling;
+  els.send.hidden = streaming;
+  els.stop.hidden = !streaming;
+  els.stop.disabled = !canStop;
+}
 
 function openSidebar() { els.sidebar.classList.add("open"); els.scrim.classList.add("show"); }
 function closeSidebar() { els.sidebar.classList.remove("open"); els.scrim.classList.remove("show"); }
@@ -645,6 +791,7 @@ function wire() {
   document.addEventListener("click", (e) => { if (!els.modelPickerRoot.contains(e.target)) closeMenu(); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeMenu(); });
   els.send.addEventListener("click", send);
+  els.stop.addEventListener("click", stop);
   els.input.addEventListener("input", () => { autosize(); updateSendBtn(); });
   els.input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } });
   els.menuBtn.addEventListener("click", openSidebar);
@@ -654,27 +801,22 @@ function wire() {
 async function init() {
   hydrateIcons();
   wire();
-  localStorage.setItem("thread_id", currentThreadId);
+  localStorage.setItem("session_id", currentSessionId);
   await loadModels();
   loadHealth();
-  let history = [];
+  let gone = false;
   try {
-    const r = await fetch("/api/sessions/" + encodeURIComponent(currentThreadId));
-    if (r.ok) history = (await r.json()).history || [];
-    else if (r.status === 404) {
-      // 上次记住的会话已经不存在（被删 / 换了用户）：直接开一条新的。
-      // 不处理的话，用户接着提问会让后端 touch 把它「复活」，删除等于没删。
-      await newSession();
-      updateSendBtn();
-      return;
-    }
-  } catch { history = []; }
-  if (history.length) {
-    for (const h of history) renderTurn({ question: h.question, answer: h.answer, sources: h.sources || [], status: null, evidence: null, trace: null, errors: null, meta: null, restored: true });
-    scrollBottom();
-  } else {
-    showEmptyState();
+    const r = await fetch("/api/sessions/" + encodeURIComponent(currentSessionId));
+    if (r.status === 404) gone = true;
+  } catch { /* 服务端不可用：按空会话渲染，下一次发送会再登记 */ }
+  if (gone) {
+    // 上次记住的会话已经不存在（被删 / 换了用户）：直接开一条新的。
+    // 不处理的话，用户接着提问会让后端 touch 把它「复活」，删除等于没删。
+    await newSession();
+    updateSendBtn();
+    return;
   }
+  await renderHistory(currentSessionId);
   refreshSessions();
   updateSendBtn();
 }

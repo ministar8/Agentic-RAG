@@ -9,3 +9,6 @@ langgraph-checkpoint-sqlite>=3.1,<4
 fastapi>=0.162,<1
 uvicorn>=0.54,<1
 httpx>=0.28,<1
+# 显式声明：services/chat.py 的取消语义与 services/threads.py 的线程池都直接用 anyio，
+# 不再依赖 fastapi 的传递依赖
+anyio>=4,<5

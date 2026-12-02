@@ -174,9 +174,24 @@ def _json_object(name: str) -> dict[str, object]:
     return cast(dict[str, object], value)
 
 
+def _strs(name: str) -> tuple[str, ...]:
+    """读逗号分隔的字符串列表；空值返回空元组（= 该能力未启用）。
+
+    与 `_str` 同一套「空等同未设置」的取舍：`CORS_ORIGINS=` 与不写等价，
+    都表示「同源部署，不需要 CORS」。
+    """
+    raw = os.environ.get(name) or ""
+    return tuple(part.strip() for part in raw.split(",") if part.strip())
+
+
 # ---------------------------------------------------------------- 日志
 # 只影响入口（CLI / 服务启动）；库代码只发日志、不配置 handler，见 infra/logging.py
 LOG_LEVEL = _str("LOG_LEVEL", "INFO").upper()
+
+# ---------------------------------------------------------------- HTTP
+# 前后端分域部署时才需要；留空表示同源（`main.create_app` 不挂 CORS 中间件）。
+# 例：CORS_ORIGINS=https://rag.example.com,https://www.rag.example.com
+CORS_ORIGINS = _strs("CORS_ORIGINS")
 
 # ---------------------------------------------------------------- Qdrant
 # Docker 单容器，数据挂在 data/index/qdrant/
@@ -331,6 +346,7 @@ if __name__ == "__main__":
     # python -m src.infra.settings：打印生效值与来源，排查「改了 .env 没生效」
     _keys = [
         ("LOG_LEVEL", LOG_LEVEL),
+        ("CORS_ORIGINS", ",".join(CORS_ORIGINS) or "(同源，未启用)"),
         ("QDRANT_HOST", QDRANT_HOST),
         ("QDRANT_PORT", QDRANT_PORT),
         ("QDRANT_TIMEOUT", QDRANT_TIMEOUT),

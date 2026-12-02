@@ -8,7 +8,7 @@ Postgres）只改这一处，`memory/` 的语义层不受影响。
 同一个事件循环；`InMemorySaver` 同时实现同步与异步协议，异步链只调用 `a*`
 方法。同步 `SqliteSaver` 已删除——它在事件循环里会阻塞，留着就是让人误用。
 
-**评测与 CLI 不要挂 checkpointer。** 挂上之后 state 按 `thread_id` 累积：
+**评测与 CLI 不要挂 checkpointer。** 挂上之后 state 按 `session_id` 累积：
 同一线程跑第二题会带上一题的 `pack` 与 `trace`（`trace` 是 `operator.add`），
 指标和 trace 长度都会失真。所以 `agents.run.arun()` 默认不挂，服务层才注入。
 

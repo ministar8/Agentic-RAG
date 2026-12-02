@@ -96,7 +96,7 @@ class StateProjectionTests(unittest.TestCase):
         self.assertEqual(set(AgentState.__required_keys__), {"messages"})
         self.assertEqual(
             set(AgentState.__optional_keys__),
-            {"turn", "route", "status", "trace", "meta", "history"},
+            {"turn", "route", "status", "trace", "meta", "history", "turns"},
         )
 
     def test_current_turn_does_not_reuse_previous_evidence_or_answer(self):

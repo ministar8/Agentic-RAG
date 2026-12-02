@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import operator
 from typing import Annotated, Literal
 
 from langgraph.graph import MessagesState
@@ -22,7 +23,7 @@ from langgraph.graph import MessagesState
 from src.agents.contracts import AgentMeta, HistoryItem
 from src.tools.contracts import RouteAction, ToolTrace
 
-# 侧栏保留的轮数。旧编排曾共用同一窗口，删除后这里是唯一约定。
+# `history` 窗口保留的轮数：只影响模型上下文与改写提示词，与历史分页无关。
 HISTORY_TURNS = 3
 
 Intent = RouteAction
@@ -83,4 +84,8 @@ class AgentState(MessagesState, total=False):
     meta: AgentMeta  # 模型 / 渠道 / 档位 / 提示词 / 开始时间
 
     # ── 会话（累积 + 窗口）─────────────────────────────────
+    # `history` 是**模型与改写用的窗口**（只留最近几轮，reducer 会裁）；
+    # `turns` 是**只追加的全量日志**，供历史分页读取。两者字段相同、用途不同：
+    # 把窗口塞给分页，用户永远只能翻到 3 轮；把全量塞给提示词，上下文会随轮数膨胀。
     history: Annotated[list[HistoryItem], keep_recent_turns]
+    turns: Annotated[list[HistoryItem], operator.add]

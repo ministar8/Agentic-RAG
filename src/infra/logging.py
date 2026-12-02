@@ -4,7 +4,7 @@
 `logging.getLogger(__name__)`，不配置 handler、不设 level——否则模块被 import
 一次就会污染宿主进程的日志，CLI、服务、评测脚本会互相打架。
 
-入口负责调 `setup_logging()`：`indexer` 这类 CLI、`service/main.py` 的 lifespan。
+入口负责调 `setup_logging()`：`indexer` 这类 CLI、`src/main.py` 的 lifespan。
 
 进度类日志的规矩：**批量作业才打**。单条查询不该在服务日志里留「编码 1/1」
 这种行——这条规则落在 `embeddings` 里（`len(texts) > batch_size` 才输出）。

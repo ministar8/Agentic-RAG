@@ -57,7 +57,17 @@ def _tool_name(tool: ToolInput) -> str:
 
 
 class LLMError(RuntimeError):
-    """模型调用失败。宁可停下，也不返回空答案让上层误判成「证据不足」。"""
+    """模型调用失败。宁可停下，也不返回空答案让上层误判成「证据不足」。
+
+    `retryable` 随异常一起传到 HTTP 层：只有「重试已经按预期跑完仍失败」和「流式中断」
+    算可重试，配置错（缺 key、模型名错）、返回结构异常算不可重试——把两者混成同一个
+    布尔值，前端就会给一个怎么点都不会好的错误配「重新发送」。
+    """
+
+    def __init__(self, message: str, *, retryable: bool = False) -> None:
+        """默认不可重试；只有明确的瞬时失败点才显式传 `retryable=True`。"""
+        self.retryable = retryable
+        super().__init__(message)
 
 
 class _Transient(Exception):
@@ -368,7 +378,7 @@ class OpenAICompatibleChat(BaseChatModel):
                     return _AsyncConn(client, resp)
             if attempt < self.retries:
                 await asyncio.sleep(self.backoff * (2**attempt))
-        raise LLMError(f"重试 {self.retries} 次仍失败：{last}") from last
+        raise LLMError(f"重试 {self.retries} 次仍失败：{last}", retryable=True) from last
 
     def _generate(
         self,
@@ -402,7 +412,7 @@ class OpenAICompatibleChat(BaseChatModel):
         try:
             raw = await conn.aread()
         except httpx.HTTPError as e:
-            raise LLMError("读取模型响应失败") from e
+            raise LLMError("读取模型响应失败", retryable=True) from e
         finally:
             await conn.aclose()
         text, calls = self._parse_completion(raw)
@@ -525,11 +535,11 @@ class OpenAICompatibleChat(BaseChatModel):
                 if step.stop_stream:
                     break
         except httpx.HTTPError as e:
-            raise LLMError("模型流式响应中断，未自动重试") from e
+            raise LLMError("模型流式响应中断，未自动重试", retryable=True) from e
         finally:
             await conn.aclose()
         if not finished:
-            raise LLMError("模型流式响应缺少结束标记，可能已中断")
+            raise LLMError("模型流式响应缺少结束标记，可能已中断", retryable=True)
         if not has_content and not has_tool_call:
             raise LLMError("模型返回空内容（reasoning_content 不作为答案）")
 

@@ -11,7 +11,7 @@ from langchain_core.tools import StructuredTool
 from pydantic import BaseModel
 
 from src.infra import llm
-from src.service import health
+from src.services import health
 
 
 class RecordingCallback(AsyncCallbackHandler):

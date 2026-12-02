@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
-from src.service.store import SessionStore, title_from_question
+from src.stores.sessions import _SCHEMA_VERSION, SessionStore, title_from_question
 
 
 class StoreTests(unittest.TestCase):
@@ -34,7 +34,17 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(len(self.store.list("u1")), 1)
         self.assertEqual(len(self.store.list("u2")), 1)
         only_u1 = self.store.list("u1")[0]
-        self.assertIsNone(self.store.get("u2", only_u1.thread_id))
+        self.assertIsNone(self.store.get("u2", only_u1.session_id))
+
+    def test_create_or_get_flags_only_the_real_insert(self):
+        """201/200 的唯一依据：DO NOTHING 命中时 rowcount 为 0。"""
+        first, created_first = self.store.create_or_get("local", "标题", "t-flag")
+        again, created_again = self.store.create_or_get("local", "新标题", "t-flag")
+        self.assertTrue(created_first)
+        self.assertFalse(created_again, "重放必须是幂等命中")
+        self.assertEqual(again.session_id, first.session_id)
+        self.assertEqual(again.title, "标题", "命中时不覆盖已有标题")
+        self.assertEqual(again.created_at, first.created_at)
 
     def test_title_truncation(self):
         long = "这一句话特别长" * 10
@@ -53,35 +63,35 @@ class StoreTests(unittest.TestCase):
 
     def test_owner_of_reports_real_owner(self):
         meta = self.store.create("u1", "u1 的")
-        self.assertEqual(self.store.owner_of(meta.thread_id), "u1")
+        self.assertEqual(self.store.owner_of(meta.session_id), "u1")
         self.assertIsNone(self.store.owner_of("不存在"))
 
     def test_owners_maps_every_thread_regardless_of_owner(self):
         a = self.store.create("u1", "u1 的")
         b = self.store.create("u2", "u2 的")
-        self.assertEqual(self.store.owners(), {a.thread_id: "u1", b.thread_id: "u2"})
+        self.assertEqual(self.store.owners(), {a.session_id: "u1", b.session_id: "u2"})
 
-    def test_create_refuses_thread_id_owned_by_someone_else(self):
+    def test_create_refuses_session_id_owned_by_someone_else(self):
         meta = self.store.create("u1", "u1 的")
         with self.assertRaises(ValueError):
-            self.store.create("u2", "抢", meta.thread_id)
+            self.store.create("u2", "抢", meta.session_id)
         # 原行一个字都不能变
-        self.assertEqual(self.store.get("u1", meta.thread_id).title, "u1 的")
+        self.assertEqual(self.store.get("u1", meta.session_id).title, "u1 的")
 
     def test_touch_leaves_other_owner_row_untouched(self):
         meta = self.store.create("u1", "u1 的")
-        touched = self.store.touch("u2", meta.thread_id, "别人的问题")
+        touched = self.store.touch("u2", meta.session_id, "别人的问题")
         self.assertEqual(touched.owner, "u1", "返回原归属，交给路由判 404")
-        self.assertEqual(self.store.get("u1", meta.thread_id).title, "u1 的")
+        self.assertEqual(self.store.get("u1", meta.session_id).title, "u1 的")
 
     def test_rename_keeps_activity_time(self):
         meta = self.store.create("local", "旧标题")
         # 把活跃时间改成过去，再看改名会不会顺手刷新它
         self.store._mem.execute(
-            "UPDATE sessions SET updated_at='2020-01-01T00:00:00+00:00' WHERE thread_id=?",
-            (meta.thread_id,),
+            "UPDATE sessions SET updated_at='2020-01-01T00:00:00+00:00' WHERE session_id=?",
+            (meta.session_id,),
         )
-        renamed = self.store.rename("local", meta.thread_id, "新标题")
+        renamed = self.store.rename("local", meta.session_id, "新标题")
         self.assertEqual(renamed.title, "新标题")
         self.assertEqual(renamed.updated_at, "2020-01-01T00:00:00+00:00", "改名不算一次活跃")
 
@@ -90,10 +100,10 @@ class StoreTests(unittest.TestCase):
         with patch.object(
             self.store, "get", side_effect=AssertionError("rename 不应提交后另起事务读回")
         ):
-            renamed = self.store.rename("local", meta.thread_id, "新标题")
+            renamed = self.store.rename("local", meta.session_id, "新标题")
         self.assertIsNotNone(renamed)
         self.assertEqual(renamed.title, "新标题")
-        self.assertEqual(self.store.get("local", meta.thread_id).title, "新标题")
+        self.assertEqual(self.store.get("local", meta.session_id).title, "新标题")
 
     def test_touch_missing_row_is_internal_error(self):
         meta = self.store.create("local", "标题")
@@ -101,7 +111,7 @@ class StoreTests(unittest.TestCase):
             patch.object(self.store, "_row", return_value=None),
             self.assertRaisesRegex(RuntimeError, "touch 后未读到会话元数据"),
         ):
-            self.store.touch("local", meta.thread_id, "第一次提问")
+            self.store.touch("local", meta.session_id, "第一次提问")
 
     def test_list_query_uses_index_without_full_scan(self):
         plan = " ".join(
@@ -116,7 +126,10 @@ class StoreTests(unittest.TestCase):
         self.assertNotIn("SCAN sessions", plan, f"不能退化成全表扫描：{plan}")
 
     def test_schema_version_is_recorded(self):
-        self.assertEqual(self.store._mem.execute("PRAGMA user_version").fetchone()[0], 1)
+        # v2：thread_id 改名 session_id；以后再加迁移分支，这里跟着 _SCHEMA_VERSION 走
+        self.assertEqual(
+            self.store._mem.execute("PRAGMA user_version").fetchone()[0], _SCHEMA_VERSION
+        )
 
 
 class FileStoreConcurrencyTests(unittest.TestCase):
@@ -189,6 +202,59 @@ class FileStoreConcurrencyTests(unittest.TestCase):
         self.assertTrue(all(row is not None for row in rows))
         self.assertEqual(len(self.store.owners()), 1)
         self.assertIn(self.store.get("local", tid).title, titles)
+
+
+class ReadonlyRetryTests(unittest.TestCase):
+    """文件库的短连接在 Windows 上偶发只读：只重放一次，其余错误不重试。
+
+    这个错误在压力实测里约 4.6 万次操作出现一次，靠压测断言不可行，所以这里直接
+    给 `_conn` 打桩，把「第一次只读、第二次正常」这个时序钉死。
+    """
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.store = SessionStore(Path(self._tmp.name) / "s.db")
+
+    def test_readonly_is_retried_and_write_succeeds(self):
+        real = self.store._conn
+        calls = {"n": 0}
+
+        def flaky():
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise sqlite3.OperationalError("attempt to write a readonly database")
+            return real()
+
+        with patch.object(self.store, "_conn", side_effect=flaky):
+            meta, created = self.store.create_or_get("local", "标题", "tid")
+        self.assertEqual(calls["n"], 2, "第一次只读、第二次成功：应恰好重放一次")
+        self.assertTrue(created)
+        self.assertEqual(meta.title, "标题")
+
+    def test_other_operational_errors_are_not_retried(self):
+        calls = {"n": 0}
+
+        def broken():
+            calls["n"] += 1
+            raise sqlite3.OperationalError("no such column: nope")
+
+        with patch.object(self.store, "_conn", side_effect=broken):
+            with self.assertRaises(sqlite3.OperationalError):
+                self.store.touch("local", "tid", "第一次提问")
+        self.assertEqual(calls["n"], 1, "确定性错误重放只会把日志刷两遍")
+
+    def test_persistent_readonly_gives_up_after_one_retry(self):
+        calls = {"n": 0}
+
+        def always():
+            calls["n"] += 1
+            raise sqlite3.OperationalError("attempt to write a readonly database")
+
+        with patch.object(self.store, "_conn", side_effect=always):
+            with self.assertRaises(sqlite3.OperationalError):
+                self.store.rename("local", "tid", "新标题")
+        self.assertEqual(calls["n"], 2, "重试有上限，不能变成死循环")
 
 
 if __name__ == "__main__":

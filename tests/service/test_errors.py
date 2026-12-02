@@ -12,12 +12,18 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 
-from src.service.errors import (
+from src.api.errors import (
     REQUEST_ID_HEADER,
-    AppError,
-    BadRequest,
-    SessionNotFound,
     install,
+    status_for,
+)
+from src.services.errors import (
+    BadRequest,
+    Conflict,
+    RunCancelled,
+    ServiceError,
+    SessionBusy,
+    SessionNotFound,
 )
 
 
@@ -44,7 +50,7 @@ class EnvelopeTests(unittest.TestCase):
     def test_5xx_business_error_hides_internal_detail(self):
         @self.app.get("/boom")
         def boom():
-            raise AppError("SELECT * FROM secrets 崩了")
+            raise ServiceError("SELECT * FROM secrets 崩了")
 
         r = self.client.get("/boom")
         self.assertEqual(r.status_code, 500)
@@ -53,7 +59,7 @@ class EnvelopeTests(unittest.TestCase):
         self.assertEqual(body["message"], "服务器内部错误")
         self.assertNotIn("secrets", body["message"])
         # 真相只进日志，日志里必须带 request_id
-        with self.assertLogs("src.service.errors", level="ERROR") as logs:
+        with self.assertLogs("src.api.errors", level="ERROR") as logs:
             self.client.get("/boom", headers={REQUEST_ID_HEADER: "log-500"})
         self.assertIn("log-500", "\n".join(logs.output))
         self.assertIn("secrets", "\n".join(logs.output))
@@ -63,16 +69,33 @@ class EnvelopeTests(unittest.TestCase):
         def boom_http():
             raise HTTPException(500, "SELECT * FROM secrets 崩了")
 
-        with self.assertLogs("src.service.errors", level="ERROR") as logs:
+        with self.assertLogs("src.api.errors", level="ERROR") as logs:
             r = self.client.get("/boom-http", headers={REQUEST_ID_HEADER: "http-500"})
         self.assertEqual(r.status_code, 500)
         body = r.json()
-        self.assertEqual(body["code"], "HTTP_ERROR")
+        # 框架 500 与兜底 handler 必须同一个 code，否则前端按 code 分支会分叉
+        self.assertEqual(body["code"], "INTERNAL_ERROR")
         self.assertEqual(body["message"], "服务器内部错误")
         self.assertEqual(body["request_id"], "http-500")
         self.assertNotIn("secrets", body["message"])
         self.assertIn("secrets", "\n".join(logs.output))
         self.assertIn("http-500", "\n".join(logs.output))
+
+    def test_cancelled_never_escapes_as_499(self):
+        """499 只服务流内 retryable 推导，HTTP 通道归一到 500。
+
+        499 是 nginx 的「客户端关闭请求」，由代理生成；应用真发出去，客户端会拿到一个
+        它没有定义的码。走到这里说明取消被抛到了生成器之外——那是调用方的错。
+        """
+
+        @self.app.get("/cancelled")
+        def cancelled():
+            raise RunCancelled
+
+        r = self.client.get("/cancelled")
+        self.assertEqual(r.status_code, 500)
+        self.assertEqual(r.json()["code"], "CANCELLED", "code 保留真实原因，便于对日志")
+        self.assertEqual(r.json()["message"], "服务器内部错误", "5xx 不回业务文案")
 
     def test_unexpected_error_carries_request_id_header(self):
         @self.app.get("/x")
@@ -104,17 +127,33 @@ class EnvelopeTests(unittest.TestCase):
         self.assertEqual(r.status_code, 404)
         self.assertEqual(r.json()["code"], "NOT_FOUND")
 
-    def test_validation_error_has_source_and_field(self):
+    def test_validation_error_is_422_with_field_detail(self):
+        """形状/类型不合 schema → 422 INVALID_ARGUMENT；400 留给「值不合法」的语义错。"""
+
         @self.app.post("/p")
         def p(title: int):  # noqa: ANN001 - 故意用错类型触发校验
             return {"ok": title}
 
         r = self.client.post("/p")
-        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.status_code, 422)
         self.assertEqual(r.json()["code"], "INVALID_ARGUMENT")
-        first = r.json()["errors"][0]
+        first = r.json()["data"]["errors"][0]
         self.assertEqual(first["source"], "query")
         self.assertEqual(first["field"], "query.title")
+
+    def test_envelope_keys_are_fixed(self):
+        """信封字段集合恒定，payload 一律走 data——客户端不必按状态码猜形状。"""
+        r = self.client.get("/nope")
+        self.assertEqual(set(r.json()), {"code", "message", "data", "request_id"})
+        self.assertIsNone(r.json()["data"], "无明细时 data 必须是 null，不能缺键")
+
+        @self.app.get("/mine")
+        def mine():
+            raise SessionNotFound("不是你的")
+
+        r = self.client.get("/mine")
+        self.assertEqual(set(r.json()), {"code", "message", "data", "request_id"})
+        self.assertIsNone(r.json()["data"])
 
 
 class RequestIdTests(unittest.TestCase):
@@ -175,9 +214,31 @@ class LoggingTests(unittest.TestCase):
         def m():
             raise SessionNotFound
 
-        with self.assertLogs("src.service.errors", level="WARNING") as logs:
+        with self.assertLogs("src.api.errors", level="WARNING") as logs:
             _client(app).get("/m", headers={REQUEST_ID_HEADER: "w-1"})
         self.assertIn("w-1", "\n".join(logs.output))
+
+
+class StatusForTests(unittest.TestCase):
+    """映射表在 api 层：领域异常自己不知道 HTTP，改状态码不该动 services。"""
+
+    def test_mapping(self):
+        cases = [
+            (BadRequest("x"), 400),
+            (SessionNotFound("x"), 404),
+            (SessionBusy("x"), 409),
+            (Conflict("x"), 409),
+            (RunCancelled("x"), 499),
+            (ServiceError("x"), 500),
+        ]
+        for exc, expected in cases:
+            self.assertEqual(status_for(exc), expected, type(exc).__name__)
+
+    def test_unknown_subclass_falls_back_to_500(self):
+        class Weird(ServiceError):
+            code = "WEIRD"
+
+        self.assertEqual(status_for(Weird("x")), 500)
 
 
 if __name__ == "__main__":

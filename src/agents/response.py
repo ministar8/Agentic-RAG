@@ -31,7 +31,10 @@ class ChatResponse(TypedDict):
     errors: list[ResponseError]
     meta: AgentMeta
     verdict: Verdict
-    thread_id: NotRequired[str]
+    session_id: NotRequired[str]
+    # SSE 的 done 帧总会带上它，和 start 帧、runs 表的主键是同一个值；
+    # CLI 的 arun 不落运行记录，所以这里不是必填。
+    run_id: NotRequired[str]
 
 
 def _response_errors(

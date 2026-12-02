@@ -368,7 +368,8 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
         }
         self.assertEqual(set(r), required)
         self.assertEqual(set(ChatResponse.__required_keys__), required)
-        self.assertEqual(set(ChatResponse.__optional_keys__), {"thread_id"})
+        # session_id / run_id 由服务层补：CLI 的 arun 不需要它们
+        self.assertEqual(set(ChatResponse.__optional_keys__), {"session_id", "run_id"})
 
     async def test_finalize_logs_evidence_chunk_count(self):
         pack = {**PACK, "sources": ["A09"]}

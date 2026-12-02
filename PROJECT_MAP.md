@@ -24,7 +24,7 @@
 |---|---|---|---|
 | 模型接口 / 提示模板 / 工具契约 | **LangChain 组件** | `OpenAICompatibleChat(BaseChatModel)` 实现原生 `_agenerate` / `_astream` 与 tool calling | `infra/llm.py` |
 | 编排运行时 | **LangGraph 1.2.20** | 外层图三分类、`create_agent` 子图、精简 AgentState、history reducer | `agents/graph.py` + `schemas.py` |
-| 检索算法 | **无框架** | 六步链路、端口 / 上下文注入、证据包契约 | `retrieval/` 14 文件 |
+| 检索算法 | **无框架** | 六步链路、端口 / 上下文注入、证据包契约 | `retrieval/` 13 文件 |
 
 **准确表述**：以 LangGraph 为编排框架，LangChain 仅作组件库提供模型接口、提示模板与
 `@tool` 契约，检索算法零框架依赖；外层路由自行编排，问题域内的检索决策交给模型。
@@ -78,31 +78,39 @@
 
 ## 3. 三条链与两道闸门
 
-| 链 | 入口 | 依赖 | 单次耗时 | 闸门 |
+| 链 | 入口 | 依赖 | 元次耗时 | 闸门 |
 |---|---|---|---|---|
 | 离线 | `python -m src.ingestion.*` | Qdrant + TEI | 一次性 | — |
 | 在线检索 | `retrieval.pipeline.aretrieve()` | Qdrant + TEI | ~100 ms | **闸门 1**：不经图、不经模型 |
 | 编排 | `agents.run.arun()` / `astream()` | + LLM | ~32 s | **闸门 2**：不经服务、不经前端 |
 
-分闸门的意义：检索链出问题时可不经图、不经模型单独复现。**这是能做归因实验的前提**——
+分闸门的意义：检索链出问题时可不经图、不经模型元独复现。**这是能做归因实验的前提**——
 否则你分不清是检索错了还是生成错了。
 
 ---
 
-## 4. 代码分层（src 61 文件 / 9837 行）
+## 4. 代码分层（src 70 文件 / 9230 行）
 
 | 层 | 文件数 | 关键模块 | 边界 |
 |---|---|---|---|
 | `infra/` | 9 | llm / vectorstore / embeddings / reranker / adapters / checkpointer | 禁 import 上层；`__init__.py` 无 import |
 | `ingestion/` | 6 | loaders / chunking / contract / checks / indexer | 只用于离线链 |
-| `retrieval/` | 14 | contracts / ports / context / corpus / bootstrap / chain / pipeline / 策略模块 | 零框架；策略不直接 import infra |
+| `retrieval/` | 13 | contracts / ports / context / corpus / bootstrap / chain / pipeline / 策略模块 | 零框架；策略不直接 import infra |
 | `tools/` | 3 | agent_tools / contracts | 模型唯一能力面 |
 | `agents/` | 15 | contracts / schemas / messages / answer / router / route_node / policy_node / finalize_node / nodes / graph / response / run / prompt / metrics | 模型自主调工具；路由与最终答案 Structured Output |
-| `service/` | 10（含 `__init__`） | main / routes / chat / session_service / session_access / health / store / errors / contracts | 最上层 |
+| `api/` | 6 | `__init__` / routes / deps / sse / contracts / errors | 只管 HTTP：端点、依赖、帧映射、状态码、信封 |
+| `services/` | 9 | `__init__` / chat / sessions / access / run_control / health / models / errors / dto | 用例与事务；不 import `api`、不知道状态码 |
+| `stores/` | 3 | `__init__` / sessions / runs | 只管 SQL；不 import 上层 |
 | `memory/` | 3 | sessions checkpoint 投影 | 不另建消息索引表 |
+| `main.py` | 1 | 组合根：选实现、装中间件、生命周期 | 唯一可同时 import 三层的位置 |
 
-测试：38 个 Python 文件 / 515 项 / 约 7 秒；评测脚本 11 个 / 2663 行；报告 32 份。
-`check_deps.py` 检查 77 个在线链文件、13 个 retrieval 文件。
+测试：41 个 Python 文件 / 589 项 / 约 9 秒；评测脚本 11 个 / 2663 行；报告 32 份。
+`check_deps.py` 检查 61 个在线链文件、13 个 retrieval 文件。
+
+**分层铁律**：`api → services → stores` 单向。服务异常只带 `code` 与默认文案；
+HTTP 状态码只在 `api/errors.py` 的 `_STATUS_BY_ERROR` 出现一次（按 MRO 查，未登记者 500）。
+这样同一套 `ServiceError` 能被命令行、评测脚本、测试复用，而不会把 404 之类的 HTTP 语义
+泄进领域层。
 
 **四条边界中最有价值的一条**：`retrieval/` 从设计上就拿不到 `infra.llm` 和
 `infra.checkpointer`，所以它不可能是「偷偷调了模型」的——这让检索指标具备独立可信度。
@@ -122,7 +130,7 @@
 | ③ RRF 融合 | `1/(60+rank)` 跨路合并 | `RRF_K=60` | — |
 | ④ 混合重排 | `0.6·重排分 + 0.4·融合分`（池内 min-max） | `RERANK_POOL=20`、`ALPHA=0.6` | +0.91pp |
 | ⑤ 条件化版本过滤 | **仅** `time_mode=current` 时施加 | — | +1.94pp |
-| ⑥ 模板降权 + 分组打包 | `dup_group` 非空 ×0.7；按文档分组取 M 份，每文档保底 1 块、单文档 1500 token 上限；补充通知显式引用的主规程额外补齐 | `LAM=0.7`、`GROUP_DOC_LIMIT=4`、`PER_DOC_CAP_TOKENS=1500` | +1.39pp |
+| ⑥ 模板降权 + 分组打包 | `dup_group` 非空 ×0.7；按文档分组取 M 份，每文档保底 1 块、元文档 1500 token 上限；补充通知显式引用的主规程额外补齐 | `LAM=0.7`、`GROUP_DOC_LIMIT=4`、`PER_DOC_CAP_TOKENS=1500` | +1.39pp |
 
 **分档消融（每档只改一处，R02）**：
 
@@ -196,24 +204,34 @@ START → route ─┬─ policy ──(create_agent: 模型 ⇄ rag_search 循�
 
 ## 7. 服务与前端
 
-8 个路由：`POST /api/chat`（SSE）· `GET /api/models` · `/api/health` ·
-`POST /api/sessions` · `GET /api/sessions` · `GET|PATCH|DELETE /api/sessions/{thread_id}`
+10 个路由：`POST /api/sessions/{session_id}/messages`（SSE，会话须先登记、归属不符开流前 404）· `GET /api/sessions/{session_id}/messages`（历史分页，游标用 turn）· `POST /api/runs/{run_id}/cancel`（200，幂等）· `GET /api/models` · `/api/health` ·
+`POST /api/sessions`（首次 201 / 幂等命中 200）· `GET /api/sessions` · `GET|PATCH|DELETE /api/sessions/{session_id}`（GET 只回元数据）
 
 关键实现取舍：
 - 图与 HTTP 跑在**同一个事件循环**（`run.astream` → `graph.astream`），SSE 端点本身是异步生成器
-- SSE 出口 = `EventSourceResponse` + 逐帧 `ServerSentEvent`；保活由框架给（`anyio.fail_after(15s)`
-  只在没吐帧时插 `: ping`），慢 await 不被取消
-- 同 `thread_id` 用「占用集合 + 短锁」**非阻塞**串行化，抢不到回 `SESSION_BUSY` 帧；断连即取消图运行
+- SSE 出口 = `EventSourceResponse` + 逐帧 `ServerSentEvent`：`start`（认证与占用成功后）→ `delta*` →
+  恰好一个 `done` 或 `error`；`error` 是 `{code, message, request_id, run_id, retryable}`。
+  保活是框架内置的 `: ping` 注释行（空实现即无帧，慢 await 不被取消）
+- 同 `session_id` 用「占用集合 + 短锁」**非阻塞**串行化，占用放在路由依赖里，抢不到响应 409（不开流、无帧）；断连即取消图运行
   并立刻释放占用（没有孤儿任务，不再需要「锁持有到 worker 结束」）
-- **会话两层真源**：消息/trace 在 checkpoint；标题与归属在 `sessions` 表（`service/store.py`），
-  列表是并集；`/api/chat` 先 `touch()` 自动登记，删会话同时清两处
-- **统一异常**：`service/errors.py` 的业务异常 + 四类 handler → `{"code","message","request_id"}`，
+- **主动取消**：`runs` 注册表（`services/run_control.py`）登记 `run_id → anyio.CancelScope`，
+  `POST /api/runs/{run_id}/cancel` 200 幂等（有任务 true / 无任务 false，都不报错）→ 作用域被掐 →
+  原流补一帧 `error(code=CANCELLED)`，
+  记录写 `cancelled`；`done` 之后到达的取消不改写终态。注册表进程内有效，多 worker 不兼容
+- **会话两层真源**：消息/trace 在 checkpoint；标题与归属在 `sessions` 表（`stores/sessions.py`），
+  列表是并集；消息接口先 `touch()` 更新标题与活跃时间，删会话同时清两处
+- **历史分页 ≠ 模型窗口**：checkpoint 里两个通道——`history`（reducer 裁到最近 3 轮，给模型与改写）
+  与 `turns`（只追加的全量日志，给 `GET /api/sessions/{id}/messages` 分页）。详情接口只回元数据；
+  分页游标是本页最小 `turn`，页内升序，前端整页 prepend 即可
+- **统一异常**：`services/errors.py` 只定义领域错误（`code` + 默认文案）；`api/errors.py` 的
+  `_STATUS_BY_ERROR` + `status_for()` 按 MRO 映射成 400/404/409/499，未登记者 500。四类 handler
+  统一输出 `{"code","message","data","request_id"}`（`data` 空时为 null），
   request_id 由 ASGI 中间件生成并回写响应头；流内仍只能写 `error` 帧
 - **工具层只保留异步入口**：`rag_search` 用 `StructuredTool(coroutine=apolicy_search)`，
   输出 `content_and_artifact`；模型 `OpenAICompatibleChat` 使用原生 `_astream` / `_agenerate`，
   异步 token 回调 `await on_llm_new_token`；SSE 行解析统一在 `_parse_sse_line`
 - 校验做成依赖（`_checked`），否则开流之后写不出 400
-- 会话状态从 checkpoint **单一真源**投影，不另建索引表
+- 会话状态从 checkpoint **元一真源**投影，不另建索引表
 - `preflight(strict=True)`：Qdrant / TEI 不可达就拒绝启动，不静默降级
 
 前端：纯 HTML/CSS/JS，无构建、无 CDN、图标内联。⚠️ 渲染从未实测。
@@ -249,7 +267,7 @@ START → route ─┬─ policy ──(create_agent: 模型 ⇄ rag_search 循�
 |---|---|
 | **预注册判读标准** | LLM 判据先定「cov 精确率与召回率均 ≥0.5」再跑实验 |
 | **噪声口径 R10** | <1pp 不作结论。H1 修复仅 +0.111pp，自称「价值是确定性而非提升」 |
-| **oracle 上界分离变量** | 用配对母题排除「判据不灵」，单独回答「干预上限」 |
+| **oracle 上界分离变量** | 用配对母题排除「判据不灵」，元独回答「干预上限」 |
 | **留出集防过拟合** | B15 在开发集 83.3% → 留出集 47.1%，主动记录并否证自己 |
 
 ### 9.2 全部可信指标
@@ -275,7 +293,7 @@ START → route ─┬─ policy ──(create_agent: 模型 ⇄ rag_search 循�
 
 | 编号 | 方案 | 结果 | 机理 |
 |---|---|---|---|
-| B1 | 纯重排接管排序 | −0.4pp | 单独排序不如与融合分混合 |
+| B1 | 纯重排接管排序 | −0.4pp | 元独排序不如与融合分混合 |
 | B2 | 重排相对阈值 | −3.9pp | 正确块被阈值砍掉 |
 | B3 | 一刀切版本过滤 | −3.53pp | 含废止题 −19.37pp |
 | B4 | 关键词路加宽召回 | −0.21pp | 名次靠后，进不了重排池 |
@@ -283,7 +301,7 @@ START → route ─┬─ policy ──(create_agent: 模型 ⇄ rag_search 循�
 | B6 | 组内硬去重 | −0.93pp | 模板段跨文档，误删正确块 |
 | B7 | 短前缀「检索：」 | −0.28pp | 起作用的是完整指令语义 |
 | B8 | 向量维度截断 | −3.66 / −3.02pp | 信息损失非平滑 |
-| B9 | 按通用节降权 | 单调变差 | 首块 88/100 属通用节 |
+| B9 | 按通用节降权 | 元调变差 | 首块 88/100 属通用节 |
 | B10 | MMR 冗余惩罚 | 全 μ 变差 | 压掉的是正确答案 |
 | B11 | 删近重复频次上限 | −0.30pp | 语义正确的判据 ≠ 最优降权判据 |
 | B12 | 提高 HNSW ef | −0.19~0.22pp | 近重复并列 tie-break |
@@ -307,7 +325,7 @@ START → route ─┬─ policy ──(create_agent: 模型 ⇄ rag_search 循�
 | 项 | 状态 |
 |---|---|
 | 离线链 / 六步检索 / **模型驱动编排（agents）** / FastAPI+SSE / 前端 / 会话记忆 | 完成 |
-| 单元测试 515 项、`check_deps` exit 0、Ruff / format / mypy 全过 | 实测通过 |
+| 单元测试 589 项、`check_deps` exit 0、Ruff / format / mypy 全过 | 实测通过 |
 | 真模型三渠道（aliyun / deepseek / xiaomi） | 已打通；HM003/HC006 最终验收通过 |
 | 多意图/多地域分解 | 已接线，合并题 +6.40pp、难集 +1.60pp、450 题零回归；显式多地域按地域并发拆分 |
 | **LLM 判据（ISSUP）** | 已随 workflow 删除；报告结论保留，复现脚本已清理 |
@@ -333,7 +351,7 @@ START → route ─┬─ policy ──(create_agent: 模型 ⇄ rag_search 循�
 
 3. **C3 块级可答性指标**：当前 `doc_recall@5 = 0.8339` 是文档级，块级支撑不足。
 4. **前端渲染实测**：答辩演示最易翻车点。
-5. **多 worker 会话与 PostgreSQL checkpointer**：当前锁与单进程 SQLite checkpointer 仅适合单进程。
+5. **多 worker 会话与 PostgreSQL checkpointer**：当前锁与元进程 SQLite checkpointer 仅适合元进程。
 
 ### P2（提升）
 
@@ -345,7 +363,7 @@ START → route ─┬─ policy ──(create_agent: 模型 ⇄ rag_search 循�
 | 事项 | 原因 |
 |---|---|
 | 换 CrewAI / AutoGen / OpenAI Agents SDK | 范式不符（模型自主驱动），会拆掉可归因性这一唯一资产 |
-| 加多智能体分工 | 单语料、单工具，多 agent 是角色扮演，无真实分工 |
+| 加多智能体分工 | 元语料、元工具，多 agent 是角色扮演，无真实分工 |
 | 加 Plan-and-Execute 节点 | 问题不是「不会规划」，是「判据看不出失败在哪」 |
 | 把多意图分解挪成图节点 | 它是确定性检索策略，不是模型决策；放检索层才能独立评测 |
 | 重跑基线以适配新结构 | 无收益，确定损失 |

@@ -9,7 +9,7 @@
 ## 0. 三十秒速览
 
 工程已完整：离线链、六步检索、`agents/` 模型驱动编排、FastAPI + SSE、会话 CRUD、前端。
-当前 **515 项离线测试全过**、`mypy src` 零错误、Ruff / check_deps 通过；`data/eval/reports/` 有 32 份报告。
+当前 **522 项离线测试全过**、`mypy src` 零错误、Ruff / check_deps 通过；`data/eval/reports/` 有 32 份报告。
 
 在线编排只有：
 
@@ -162,7 +162,7 @@ aretrieve(query, *, top_k=5, exact=True, group_docs=None, ...) -> EvidencePack
 ```bash
 export PYTHONIOENCODING=utf-8 PYTHONUTF8=1 NO_PROXY=localhost,127.0.0.1
 PY=/d/Anaconda/envs/Agentic-RAG/python.exe
-$PY -m unittest discover -s tests -t tests     # 515 项 OK
+$PY -m unittest discover -s tests -t tests     # 522 项 OK
 $PY -m ruff check .
 $PY -m ruff format --check .
 $PY scripts/check_deps.py

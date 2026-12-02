@@ -4,7 +4,7 @@
 检索链（`retrieval/`）与提示词（`prompts/`）完全复用，被替换的只有编排。
 
 本包只依赖 `infra/llm`、`infra/settings`、`tools/agent_tools`、`prompts`、`retrieval`，
-不反向依赖 `service/`。
+不反向依赖 `services/`。
 """
 
 __all__: list[str] = []

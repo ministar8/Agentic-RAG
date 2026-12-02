@@ -49,7 +49,7 @@ def _done_payload() -> dict:
         "meta": {"route": "policy"},
         "verdict": {"mode": "agent", "judge": "model"},
         "errors": [],
-        "thread_id": "t1",
+        "session_id": "t1",
     }
 
 
@@ -253,6 +253,7 @@ class ReportTests(unittest.TestCase):
             with (
                 patch.object(e2e_probe, "OUT_DIR", out),
                 patch.object(e2e_probe, "pick", return_value=cases),
+                patch.object(e2e_probe, "register"),  # 登记会话走另一个 urlopen，这里只测问答
                 patch.object(
                     e2e_probe.urllib.request,
                     "urlopen",
@@ -296,13 +297,13 @@ class ReportTests(unittest.TestCase):
                 patch.object(e2e_probe.urllib.request, "urlopen", return_value=_Response(lines)),
             ):
                 code = e2e_probe.main(
-                    ["--cases", "X", "--tag", "run1", "--thread-id", "t1", "--timeout", "600"]
+                    ["--cases", "X", "--tag", "run1", "--session-id", "t1", "--timeout", "600"]
                 )
             self.assertEqual(code, 0)
             path = out / "graph_eval_e2e_xiaomi_mimo-v2.6-flash_run1.json"
             report = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual(report["timeout_s"], 600)
-        self.assertEqual(report["rows"][0]["thread_id"], "t1")
+        self.assertEqual(report["rows"][0]["session_id"], "t1")
         self.assertEqual(report["rows"][0]["evidence"], payload["evidence"])
         self.assertEqual(report["rows"][0]["trace"], payload["trace"])
         self.assertEqual(report["summary"]["status_counts"], {"ok": 1})

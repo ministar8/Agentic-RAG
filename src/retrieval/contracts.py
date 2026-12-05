@@ -40,7 +40,6 @@ class ChunkRow(TypedDict):
     page_start: int
     text: str
     dup_group: str
-    point_id: NotRequired[int]
 
 
 class ScoredCandidate(TypedDict):

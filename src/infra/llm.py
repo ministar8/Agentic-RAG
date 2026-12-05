@@ -1,18 +1,8 @@
-"""模型客户端：LangChain 的 ChatModel 抽象 + 两种实现（stub / OpenAI 兼容）。
+"""模型客户端：基于 `langchain-core` 的异步 `BaseChatModel` 实现（OpenAI 兼容 + stub）。
 
-**为什么 `infra/__init__.py` 是空的**：本模块依赖 `langchain-core`，而同一个包里
-还有零框架的 `settings` / `vectorstore`。`retrieval/` 要 import 后者，只要
-`infra/__init__.py` 里出现一次 `from .llm import ...`，`import src.infra.vectorstore`
-就会把 langchain 拖进检索链，R20 被静默绕过。所以依赖一律显式到模块。
-
-依赖方向是单向的：`agents → infra.llm → infra.settings`，检索链不碰本模块
-（`scripts/check_deps.py` 有一条规则专门拦这个）。
-
-为什么不用 langchain-openai：只依赖 langchain-core，不额外引 openai SDK 与
-tiktoken；阿里云 / DeepSeek / 小米 MiMo 与其他 OpenAI 兼容端点共用实现。
-
-`stub` 是闸门 2a 用的确定性假模型：把「图是否正确」与「模型是否好用」
-两个变量分开，图跑不通时不必怀疑模型返回了怪东西。
+不引入 `langchain-openai` / `openai` SDK，阿里云百炼、DeepSeek、小米 MiMo 等
+OpenAI 兼容端点共用 `OpenAICompatibleChat`；`StubChat` 供离线流程验证与单测使用。
+本模块依赖框架，检索链严禁导入（由 `scripts/check_deps.py` 静态拦截）。
 """
 
 from __future__ import annotations
@@ -23,8 +13,7 @@ import os
 import re
 from collections.abc import AsyncIterator, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
-from functools import cache
-from typing import Any, cast
+from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
@@ -57,25 +46,16 @@ def _tool_name(tool: ToolInput) -> str:
 
 
 class LLMError(RuntimeError):
-    """模型调用失败。宁可停下，也不返回空答案让上层误判成「证据不足」。
-
-    `retryable` 随异常一起传到 HTTP 层：只有「重试已经按预期跑完仍失败」和「流式中断」
-    算可重试，配置错（缺 key、模型名错）、返回结构异常算不可重试——把两者混成同一个
-    布尔值，前端就会给一个怎么点都不会好的错误配「重新发送」。
-    """
+    """模型调用失败。`retryable=True` 仅用于重试耗尽或流式中断等明确瞬时故障。"""
 
     def __init__(self, message: str, *, retryable: bool = False) -> None:
-        """默认不可重试；只有明确的瞬时失败点才显式传 `retryable=True`。"""
+        """初始化异常；默认不可重试，瞬时失败点须显式传入 `retryable=True`。"""
         self.retryable = retryable
         super().__init__(message)
 
 
 class _Transient(Exception):
-    """可重试的失败：429 / 5xx / 网络错误。
-
-    4xx（密钥错、模型名错、参数非法）与返回结构异常**不在此列**——重试它们
-    只是把同一个错误等三倍超时，还会把「配置错」伪装成「服务抖动」。
-    """
+    """可重试的瞬时失败：429 / 5xx / 网络错误（4xx 与结构异常不重试）。"""
 
 
 _ROLE = {"system": "system", "human": "user", "ai": "assistant"}
@@ -104,11 +84,7 @@ def _chunk_text(chunk: ChatGenerationChunk) -> str:
 
 @dataclass(slots=True)
 class _SSEStep:
-    """一行 SSE 的解析结果：这一行要下发的增量帧 + 它暴露出的状态。
-
-    把状态和帧放在一起，是为了让流式循环只做「取行 → 下发 → 记状态」，
-    不必每次重新判断 finish_reason 与空内容。
-    """
+    """单行 SSE 的解析结果：待下发增量帧及流结束/内容状态标记。"""
 
     chunks: list[ChatGenerationChunk] = field(default_factory=list)
     done: bool = False
@@ -118,11 +94,7 @@ class _SSEStep:
 
 
 def _payload_messages(messages: list[BaseMessage]) -> list[JsonDict]:
-    """LangChain 消息 → OpenAI chat 格式，含 `tool` 角色与 `assistant.tool_calls`。
-
-    `tool` 消息的 `tool_call_id` 是协议硬要求：缺了它 OpenAI 兼容端点会拒绝整条
-    请求，且报错信息通常不可读。所以在本地就失败，不带病发请求。
-    """
+    """将 LangChain 消息列表转为 OpenAI chat 格式（`tool` 消息必须带 `tool_call_id`）。"""
     out: list[JsonDict] = []
     for m in messages:
         if m.type == "tool":
@@ -156,36 +128,32 @@ def _payload_messages(messages: list[BaseMessage]) -> list[JsonDict]:
 
 
 class _AsyncConn:
-    """一次已建立的异步响应：把「客户端 + 响应」捆成一个可关闭的对象。
-
-    httpx 的 `Response` 不能脱离创建它的 `AsyncClient` 单独读，所以两者必须一起持有。
-    对外只暴露「读全量 / 逐行迭代 / 关闭」三件事——测试伪造这三件事就够了，
-    不必去伪造一个假 `AsyncClient`。
-    """
+    """封装已建立的异步 HTTP 响应与所属 `AsyncClient`，统一生命周期关闭。"""
 
     def __init__(self, client: httpx.AsyncClient, response: httpx.Response) -> None:
         self._client = client
         self._response = response
 
     async def aread(self) -> bytes:
-        """读完全部响应体（非流式路径用）。"""
+        """读取完整响应体（非流式路径）。"""
         return await self._response.aread()
 
     def aiter_lines(self) -> AsyncIterator[str]:
-        """逐行迭代响应体（SSE 路径用）；行尾换行由 httpx 去掉。"""
+        """逐行迭代 SSE 响应体。"""
         return self._response.aiter_lines()
 
     async def aclose(self) -> None:
-        """关闭响应与连接；流式中断、取消、异常都必须走到这一步。"""
-        await self._response.aclose()
-        await self._client.aclose()
+        """依次关闭响应与底层客户端。"""
+        try:
+            await self._response.aclose()
+        finally:
+            await self._client.aclose()
 
 
 class OpenAICompatibleChat(BaseChatModel):
-    """任意 OpenAI 兼容 `/chat/completions` 端点。
+    """OpenAI 兼容 `/chat/completions` 异步客户端。
 
-    失败分两类：429 / 5xx / 网络错误按 `backoff × 2^n` 重试；4xx 与返回结构异常
-    直接抛错——重试一个配置错误只会让报错更晚、更难定位。
+    连接阶段对 429 / 5xx / 网络错误按 `backoff × 2^n` 指数退避重试；4xx 与结构异常立即失败。
     """
 
     model: str
@@ -196,8 +164,7 @@ class OpenAICompatibleChat(BaseChatModel):
     retries: int = 2
     backoff: float = 1.0
     extra_body: JsonDict = Field(default_factory=dict)
-    # 绑定的工具 schema（OpenAI `tools` 字段）。由 `bind_tools()` 固化进实例，
-    # 不放进请求级 body：同一模型实例的工具集在一轮对话内必须稳定。
+    # 由 bind_tools() 固化到实例副本，保证单轮对话内工具集稳定
     tools_schema: list[JsonDict] | None = None
     tool_choice: str | None = None
 
@@ -212,15 +179,10 @@ class OpenAICompatibleChat(BaseChatModel):
         tool_choice: str | None = None,
         **kwargs: object,
     ) -> OpenAICompatibleChat:
-        """把工具 schema 固化进模型实例，供 `create_agent` 驱动工具循环。
+        """将工具 schema 固化进新实例副本（`model_copy`），避免嵌套图丢工具 schema。
 
-        **普通工具调用不支持 `tool_choice`**：要不要调工具、调几次，必须由模型自己决定。
-        LangChain Structured Output 的 schema 工具允许 `tool_choice="any"`，用于路由与
-        policy 最终答案；普通 policy 检索工具仍保持自主决策。
-
-        返回同类型实例（`model_copy`）而不是 `bind()` 产生的 RunnableBinding：
-        后者在嵌套 graph 里会让 `_generate` 拿不到工具 schema，表现为「模型永远
-        不调工具」——一个很难定位的静默失败。
+        普通工具调用禁止指定 `tool_choice`（由模型自主决策）；仅 Structured Output
+        允许 `tool_choice="any"`。
         """
         from langchain_core.utils.function_calling import convert_to_openai_tool
 
@@ -240,9 +202,7 @@ class OpenAICompatibleChat(BaseChatModel):
             "messages": _payload_messages(messages),
         }
         if "temperature" in self.extra_body:
-            # 显式声明了 temperature：唯一合法值是 null，语义是「不要发这个键」。
-            # 部分推理模型对 temperature=0 直接返回 400，而本项目的基线温度恒为 0，
-            # 没有这条出口就只能改代码才能接上它们。
+            # extra_body 显式声明 temperature=null 表示请求体不发送该字段（适配拒收温度的推理端点）
             body.pop("temperature", None)
         else:
             body["temperature"] = self.temperature
@@ -258,13 +218,14 @@ class OpenAICompatibleChat(BaseChatModel):
 
     def _error_detail(self, value: object) -> str:
         """错误详情脱敏：密钥替换成 ***，再截断到 300 字。"""
-        return str(value).replace(self.api_key.get_secret_value(), "***")[:300]
+        text = str(value)
+        secret = self.api_key.get_secret_value()
+        if secret:
+            text = text.replace(secret, "***")
+        return text[:300]
 
     def _check_finish(self, reason: str | None, *, allow_tool_calls: bool = False) -> None:
-        """finish_reason 只接受 stop / tool_calls；其余视为未完整生成，直接抛错。
-
-        `tool_calls` 是工具循环的正常终止：模型把本轮交给工具，不是截断。
-        """
+        """校验 `finish_reason`：仅接受 `stop` 与（允许时的）`tool_calls`，其余视为截断。"""
         if reason is None:
             return
         if reason == "stop":
@@ -274,15 +235,18 @@ class OpenAICompatibleChat(BaseChatModel):
         raise LLMError(f"模型未完整生成答案：finish_reason={reason}")
 
     def _parse_tool_calls(self, raw_calls: object) -> list[JsonDict]:
-        """OpenAI `message.tool_calls` → LangChain 形状；参数非法就当场失败。
-
-        容忍「参数不是 JSON」是最糟的选择：工具会收到一个空 dict 然后静默检索
-        空字符串，最终表现为「模型不调工具」。宁可抛错。
-        """
+        """将 OpenAI `message.tool_calls` 转为 LangChain 形状；参数非合法 JSON 对象即抛错。"""
+        if raw_calls is None:
+            return []
+        if not isinstance(raw_calls, list):
+            raise LLMError("tool_calls 不是数组")
         calls: list[JsonDict] = []
-        for item in cast(Iterable[object], raw_calls or []):
+        for item in raw_calls:
             if not isinstance(item, dict):
                 raise LLMError("tool_calls 结构异常：期望对象")
+            call_id = item.get("id")
+            if call_id is not None and not isinstance(call_id, str):
+                raise LLMError("tool_calls id 不是文本")
             fn = item.get("function") or {}
             if not isinstance(fn, dict):
                 raise LLMError("tool_calls.function 结构异常")
@@ -301,17 +265,11 @@ class OpenAICompatibleChat(BaseChatModel):
                 args = arguments
             if not isinstance(args, dict):
                 raise LLMError(f"工具 {name} 的参数必须是 JSON 对象")
-            calls.append(
-                {"name": name, "args": args, "id": item.get("id") or "", "type": "tool_call"}
-            )
+            calls.append({"name": name, "args": args, "id": call_id or "", "type": "tool_call"})
         return calls
 
     def _parse_completion(self, raw: bytes) -> tuple[str, list[JsonDict]]:
-        """解析非流式响应体：返回 (文本, tool_calls)。
-
-        非流式（`_agenerate`）与流式收尾（`_parse_sse_line`）之外只有这一处解码，
-        结构异常的判定口径因此只有一份。
-        """
+        """解析非流式响应体，返回 `(文本, tool_calls)`；结构异常或两者皆空抛 `LLMError`。"""
         try:
             data = json.loads(raw)
             if not isinstance(data, dict):
@@ -332,19 +290,18 @@ class OpenAICompatibleChat(BaseChatModel):
             raise LLMError("模型返回空内容（reasoning_content 不作为答案）")
         return text.strip(), calls
 
+    async def _read_error_detail(self, resp: httpx.Response) -> str:
+        """读取非 2xx 响应体并脱敏；读取自身出错时返回可读降级说明。"""
+        try:
+            return self._error_detail((await resp.aread()).decode("utf-8", "replace"))
+        except httpx.HTTPError as e:
+            return f"读取错误详情失败: {type(e).__name__}"
+
     async def _aopen(self, body: JsonDict) -> _AsyncConn:
-        """建立连接，只在**连接阶段**重试。
+        """建立异步流式连接，仅在连接阶段对 429 / 5xx / 网络错误重试。
 
-        流式一旦开始吐字就不再重试——重试会把已经输出过的内容再发一遍。
-
-        为什么每次调用新建 `httpx.AsyncClient`：`AsyncClient` 的连接池绑定在创建它
-        的事件循环上，跨 loop 复用会直接 RuntimeError（服务层换 loop、测试里的
-        `asyncio.run` 都属于这种情形）。一次模型调用只握手一次，按调用创建换来的是
-        「不挑 loop」，这笔账在高并发下并不亏——每个请求只多一次 TLS 握手。
-
-        **注意 `trust_env=False` 关闭了代理**：`HTTP_PROXY` / `NO_PROXY` 都不会被读取。
-        本机 TEI 走同样设置是对的，但模型端点是公网地址——需要经代理出网的部署
-        必须改这里（或显式传入 httpx 的 `proxy=`），无法靠环境变量解决。
+        按调用新建 `AsyncClient` 避免跨事件循环绑定报错；`trust_env=False` 不读取环境代理，
+        需要经代理访问公网端点时须显式调整此处。
         """
         url = f"{self.base_url.rstrip('/')}/chat/completions"
         headers = {
@@ -355,27 +312,34 @@ class OpenAICompatibleChat(BaseChatModel):
         last: Exception | None = None
         for attempt in range(self.retries + 1):
             client = httpx.AsyncClient(timeout=self.timeout, trust_env=False)
+            resp: httpx.Response | None = None
+            handed_off = False
             try:
-                resp = await client.send(
-                    client.build_request("POST", url, headers=headers, content=content),
-                    stream=True,
-                )
-            except httpx.HTTPError as e:
-                await client.aclose()
-                last = _Transient(f"连接失败（{self.base_url}）: {type(e).__name__}")
-            else:
-                if resp.status_code == 429 or 500 <= resp.status_code < 600:
-                    detail = self._error_detail((await resp.aread()).decode("utf-8", "replace"))
-                    conn = _AsyncConn(client, resp)
-                    await conn.aclose()
-                    last = _Transient(f"HTTP {resp.status_code}: {detail}")
-                elif resp.status_code >= 400:
-                    detail = self._error_detail((await resp.aread()).decode("utf-8", "replace"))
-                    conn = _AsyncConn(client, resp)
-                    await conn.aclose()
-                    raise LLMError(f"HTTP {resp.status_code}: {detail}")
+                try:
+                    req = client.build_request("POST", url, headers=headers, content=content)
+                except httpx.InvalidURL as e:
+                    raise LLMError(f"模型请求地址非法（{self.base_url}）：{e}") from e
+                try:
+                    resp = await client.send(req, stream=True)
+                except httpx.HTTPError as e:
+                    last = _Transient(f"连接失败（{self.base_url}）: {type(e).__name__}")
                 else:
-                    return _AsyncConn(client, resp)
+                    if resp.status_code == 429 or 500 <= resp.status_code < 600:
+                        detail = await self._read_error_detail(resp)
+                        last = _Transient(f"HTTP {resp.status_code}: {detail}")
+                    elif resp.status_code >= 400:
+                        detail = await self._read_error_detail(resp)
+                        raise LLMError(f"HTTP {resp.status_code}: {detail}")
+                    else:
+                        conn = _AsyncConn(client, resp)
+                        handed_off = True
+                        return conn
+            finally:
+                if not handed_off:
+                    if resp is not None:
+                        await _AsyncConn(client, resp).aclose()
+                    else:
+                        await client.aclose()
             if attempt < self.retries:
                 await asyncio.sleep(self.backoff * (2**attempt))
         raise LLMError(f"重试 {self.retries} 次仍失败：{last}", retryable=True) from last
@@ -387,13 +351,7 @@ class OpenAICompatibleChat(BaseChatModel):
         run_manager: CallbackManagerForLLMRun | None = None,
         **kwargs: object,
     ) -> ChatResult:
-        """同步路径墓碑：立即失败，不含任何传输代码。
-
-        LangChain 把 `_generate` 定为抽象方法，不实现就无法实例化；但本类只有
-        `ainvoke` / `astream` 两个出口，同步实现（urllib 传输、`time.sleep` 退避）
-        已整体删除。留这个方法是为了让「误走同步」立刻炸在调用点，而不是悄悄
-        退回线程池。
-        """
+        """禁用同步路径，避免误用时隐式回退线程池；请使用 `ainvoke` / `astream`。"""
         raise LLMError("同步调用已移除：请使用 ainvoke / astream")
 
     async def _agenerate(
@@ -403,11 +361,7 @@ class OpenAICompatibleChat(BaseChatModel):
         run_manager: AsyncCallbackManagerForLLMRun | None = None,
         **kwargs: object,
     ) -> ChatResult:
-        """异步非流式调用。
-
-        没有它，基类会把 `_generate` 丢进 `run_in_executor`——在 async 图里等于
-        每个请求额外占一个线程跑完整的 HTTP 往返。
-        """
+        """原生异步非流式调用。"""
         conn = await self._aopen(self._body(messages, stop, stream=False))
         try:
             raw = await conn.aread()
@@ -421,11 +375,7 @@ class OpenAICompatibleChat(BaseChatModel):
         )
 
     def _parse_sse_line(self, line: str) -> _SSEStep | None:
-        """解析一行 SSE：返回该行要下发的增量帧与状态；非数据行返回 `None`。
-
-        `_astream` 只做「读行 → 交给这里 → 下发」，所以 token 切分、tool_call
-        片段拼装、finish_reason 判定只有一份实现，非流式与流式**不可能**出现分叉。
-        """
+        """解析单行 SSE 数据，返回增量帧与终止状态；非 `data:` 行或空载荷返回 `None`。"""
         line = line.strip()
         if not line.startswith("data:"):
             return None
@@ -446,10 +396,7 @@ class OpenAICompatibleChat(BaseChatModel):
             choice = choices[0]
             reason = choice.get("finish_reason")
             self._check_finish(reason, allow_tool_calls=True)
-            # `tool_calls` 与 `stop` 都是完整终止：前者把本轮交给工具，不是截断。
-            # 这里若只认 `stop`，不发 `[DONE]` 的端点会在工具循环里被误判成流中断
-            # （`_astream` 末尾会因 `finished=False` 抛错），而两种终止的语义在
-            # `_check_finish` 里早就合并了——判据必须与它一致。
+            # stop 与 tool_calls 均为合法终止，避免不发 [DONE] 的端点被误判为流中断
             done = reason in ("stop", "tool_calls")
             delta = choice.get("delta") or {}
             fragments = delta.get("tool_calls") or []
@@ -459,8 +406,7 @@ class OpenAICompatibleChat(BaseChatModel):
         except (ValueError, KeyError, IndexError, TypeError, AttributeError) as e:
             raise LLMError("流式响应结构异常") from e
         step = _SSEStep(chunks=[], done=done)
-        # 工具调用以增量片段到达（index 对齐、arguments 逐字符拼接），
-        # 必须原样透成 tool_call_chunks，由 LangGraph 的合并逻辑拼完整。
+        # 增量 tool_calls 原样透传为 tool_call_chunks，由 LangGraph 合并完整参数
         for frag in fragments:
             if not isinstance(frag, dict):
                 raise LLMError("流式 tool_calls 结构异常")
@@ -510,12 +456,7 @@ class OpenAICompatibleChat(BaseChatModel):
         run_manager: AsyncCallbackManagerForLLMRun | None = None,
         **kwargs: object,
     ) -> AsyncIterator[ChatGenerationChunk]:
-        """SSE 流式输出（OpenAI 兼容 `stream: true`）。
-
-        必须自己实现而不用基类默认：基类的默认 `_astream` 是
-        `run_in_executor(None, next, iterator, done)`——**每个 token 切一次线程**，
-        同步传输层删掉之后也就没有可包装的迭代器了。
-        """
+        """原生异步 SSE 流式输出（`stream: true`），流中断不自动重试。"""
         finished = False
         has_content = False
         has_tool_call = False
@@ -545,15 +486,7 @@ class OpenAICompatibleChat(BaseChatModel):
 
 
 class StubChat(BaseChatModel):
-    """确定性假模型：按提示词里的任务标记返回固定文本。
-
-    只用于验证状态流转与 trace，**不验证改写与答案质量**——那是真模型的事。
-
-    **刻意无状态**：`get_chat_model` 带 `@cache`，同一实例会被所有请求与线程
-    复用，任何累积型字段都会无界增长（曾有个只写不读的 calls 列表，每次
-    invoke +1，stub 又是默认 provider，长跑服务必然泄漏）。调用序列的断言
-    请改用图产出的 trace，那里本来就按轮记录了每个节点。
-    """
+    """确定性无状态假模型：供离线验证编排流转与单测使用，不得持有累积型实例状态。"""
 
     model: str = "stub"
     tools_schema: list[JsonDict] | None = None
@@ -579,15 +512,16 @@ class StubChat(BaseChatModel):
         return self.model_copy(update={"tools_schema": schema or None, "tool_choice": tool_choice})
 
     def _scripted_tool_call(self, messages: list[BaseMessage]) -> list[JsonDict]:
-        """Stub 的工具剧本：有工具且还没调过，就先调一次检索。
-
-        **只在绑了工具时生效**（`tools_schema` 非空）；不绑工具的调用（路由判定）
-        行为不变，存量测试不受影响。
-        """
+        """工具剧本：当前轮未调工具时触发首轮调用，当前轮已有 tool 返回时按需产出 `AnswerDraft`。"""
         if not self.tools_schema:
             return []
         names = [(item.get("function") or {}).get("name") or "" for item in self.tools_schema]
-        if any(m.type == "tool" for m in messages):
+        last_human = next(
+            (idx for idx in range(len(messages) - 1, -1, -1) if messages[idx].type == "human"),
+            None,
+        )
+        current_turn = messages[last_human + 1 :] if last_human is not None else messages
+        if any(m.type == "tool" for m in current_turn):
             if "AnswerDraft" in names:
                 return [
                     {
@@ -605,10 +539,9 @@ class StubChat(BaseChatModel):
                     }
                 ]
             return []
-        human = [m for m in messages if m.type == "human"]
-        if not human:
+        if last_human is None:
             return []
-        question = _text_of(human[-1].content)
+        question = _text_of(messages[last_human].content)
         name = "rag_search" if "rag_search" in names else names[0]
         args: JsonDict = {"query": question}
         if name == "RouteResult":
@@ -631,7 +564,7 @@ class StubChat(BaseChatModel):
         run_manager: CallbackManagerForLLMRun | None = None,
         **kwargs: object,
     ) -> ChatResult:
-        """同步路径墓碑：假模型也只有 `ainvoke` / `astream` 两个出口。"""
+        """禁用同步路径；请使用 `ainvoke` / `astream`。"""
         raise LLMError("同步调用已移除：请使用 ainvoke / astream")
 
     async def _agenerate(
@@ -641,7 +574,7 @@ class StubChat(BaseChatModel):
         run_manager: AsyncCallbackManagerForLLMRun | None = None,
         **kwargs: object,
     ) -> ChatResult:
-        """假模型没有 IO：直接拼出结果，不留下同步实现可包装。"""
+        """返回确定性工具调用或固定文本响应。"""
         calls = self._scripted_tool_call(messages)
         if calls:
             return ChatResult(
@@ -658,7 +591,7 @@ class StubChat(BaseChatModel):
         run_manager: AsyncCallbackManagerForLLMRun | None = None,
         **kwargs: object,
     ) -> AsyncIterator[ChatGenerationChunk]:
-        """假模型也支持流式：按标点切几段吐出去，让 SSE 链路能端到端验证。"""
+        """按标点分段流式输出，用于端到端验证 SSE 链路。"""
         calls = self._scripted_tool_call(messages)
         if calls:
             chunk = ChatGenerationChunk(
@@ -698,12 +631,7 @@ class StubChat(BaseChatModel):
 
     @classmethod
     def _dispatch(cls, text: str, system_text: str = "") -> str:
-        """按提示词里的稳定标记分派到路由或答案的固定输出。
-
-        **任务标记只在 system 段认**：早期实现拿全文做子串匹配，用户问题里出现
-        任务标记就会被误判成另一个任务。没有 system 消息时（测试直接传字符串或
-        单条 HumanMessage）退回全文——生产提示词始终有 system 段。
-        """
+        """按稳定任务标记分派输出；仅检查 system 段（防用户文本劫持），无 system 时回退全文。"""
         scope = system_text if system_text.strip() else text
         if "意图路由节点" in scope:
             return cls._route()
@@ -711,7 +639,7 @@ class StubChat(BaseChatModel):
 
     @staticmethod
     def _route() -> str:
-        """路由任务的固定输出：stub 恒判业务问题（离线可跑，且方向安全）。"""
+        """路由任务默认输出：恒判业务问题。"""
         return '{"intent": "policy", "reason": "stub 恒判业务问题"}'
 
     @staticmethod
@@ -793,7 +721,8 @@ def build_chat_model(channel_id: str | None = None, model: str | None = None) ->
             f"{extra_field}.temperature 只允许 null（表示请求体不发送该字段）；"
             "要设置温度请改用 LLM_TEMPERATURE"
         )
-    if extra_body.get("n", 1) != 1:
+    n = extra_body.get("n", 1)
+    if isinstance(n, bool) or n != 1:
         raise LLMError(f"{extra_field} 仅支持 n=1，避免流式混合多个候选答案")
     return OpenAICompatibleChat(
         model=model,
@@ -803,11 +732,5 @@ def build_chat_model(channel_id: str | None = None, model: str | None = None) ->
         timeout=C.LLM_TIMEOUT,
         retries=C.LLM_RETRIES,
         backoff=C.LLM_RETRY_BACKOFF,
-        extra_body=extra_body,
+        extra_body=dict(extra_body),
     )
-
-
-@cache
-def get_chat_model(channel_id: str | None = None, model: str | None = None) -> BaseChatModel:
-    """按渠道和模型名组合复用客户端，跨渠道的同名模型不共用实例。"""
-    return build_chat_model(channel_id, model)

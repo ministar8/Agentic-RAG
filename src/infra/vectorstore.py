@@ -1,40 +1,70 @@
-"""Qdrant 向量库封装：连接、建集合、灌入、检索、过滤。
+"""Qdrant 向量库异步客户端：连接复用、检索过滤、全量扫描与集合重建。
 
-调用约定：
-- 点 ID 等于 chunks.jsonl 的行序（去掉 meta），业务标识见 payload.chunk_id；
-- 检索必须显式指定 exact，不设默认值。评测与产品入口当前都走 `True`——
-  491 点下 exact 精度不劣、延迟相当（p50 1.6 vs 1.5 ms），ANN 只用于规模化实验
-  （CLI `--ann`），其召回损失见 `data/eval/reports/qdrant_ef_curve.md`。
-
-**只有异步客户端**：`AsyncQdrantClient` 覆盖检索、全量扫描、建库与读向量，
-离线作业也走同一套 `await`——同步客户端在事件循环里会阻塞，删掉它就不必维护
-两份实现。排序与字段投影抽成 `_rank_hits` 单点实现，并列打破口径只有一份。
-
-**代理由运行环境处理**（`NO_PROXY`），项目不介入。注意 qdrant-client 底层是
-httpx，默认 `trust_env=True`，会读 `HTTP_PROXY`/`HTTPS_PROXY`——若 shell 里有代理
-且没把 `localhost` 排除，连本地 Qdrant 也会被转发出去。这是环境配置问题。
+约定：
+- 点 ID 为 `chunks.jsonl` 的 0-based 行序，业务标识见 `payload.chunk_id`；
+- 检索必须显式传入 `exact`（无默认值），产品与评测默认走 `True`，ANN 仅用于规模化实验；
+- 固定走异步 REST（`AsyncQdrantClient(prefer_grpc=False)`），离线建库与在线检索共用；
+- qdrant-client 底层 httpx 默认 `trust_env=True`，若 shell 配了代理须在 `NO_PROXY` 中排除本机。
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import time
-from collections.abc import Iterable
-from typing import Any, Protocol, cast
+from collections.abc import Iterable, Mapping, Sequence
+from typing import Any, NotRequired, Protocol, TypedDict, cast
 
+import httpx
 import numpy as np
 from qdrant_client import AsyncQdrantClient, models
+from qdrant_client.http.exceptions import ApiException
 
 from src.infra import settings as C
 
 
-class _ScoredPoint(Protocol):
-    """检索命中点的最小结构（qdrant_client 的 ScoredPoint 满足它）。
+class ChunkPayload(TypedDict):
+    """Qdrant 向量库中每条块的 payload 契约（对应 `PAYLOAD_FIELDS`）。"""
 
-    用 Protocol 而非 Any：返回类型（qdrant_client 的 ScoredPoint）结构固定，
-    结构化类型比 Any 更能表达「只需要 score 与 payload」。
-    """
+    chunk_id: str
+    doc_id: str
+    doc_title: str
+    status: str
+    version: str
+    family: str
+    section: str
+    section_span: list[str]
+    dup_group: str
+    is_template: bool
+    char_len: int
+    page_start: int
+    text: str
+    effective_date: NotRequired[str]
+
+
+class VectorHit(ChunkPayload):
+    """向量检索命中条目：payload 加上相关性分数与确定性名次。"""
+
+    score: float
+    rank: int
+
+
+class ScannedChunk(ChunkPayload):
+    """全量扫描返回的块条目：payload 加上 Qdrant 点 ID。"""
+
+    point_id: int
+
+
+class RebuildResult(TypedDict):
+    """全量重建集合后的结果摘要。"""
+
+    count: int
+    dim: int
+
+
+class _ScoredPoint(Protocol):
+    """Qdrant 检索命中点的最小结构协议（仅需 `score` 与 `payload`）。"""
 
     @property
     def score(self) -> float:
@@ -47,15 +77,9 @@ class _ScoredPoint(Protocol):
         ...
 
 
-# 库代码只写日志，不 print；离线建库的进度由 src.ingestion.indexer 的 CLI
-# 配置 logging 后照常可见（在线链不会触发这里的分支）。
 _log = logging.getLogger(__name__)
 
-# 集合名来自 .env（QDRANT_COLLECTION），离线建库与在线检索共用同一份。
-# 保留模块级别名：ingestion / evals 都按 vs.COLLECTION 引用，不必逐处改。
-COLLECTION = C.QDRANT_COLLECTION
-
-# 检索时默认带回的 payload 字段（正文要给生成层用，元数据要给溯源和过滤用）
+# 检索时默认带回的 payload 字段（与 ChunkPayload 必填键一致）
 PAYLOAD_FIELDS = [
     "chunk_id",
     "doc_id",
@@ -72,32 +96,27 @@ PAYLOAD_FIELDS = [
     "text",
 ]
 
-# 建 payload 索引的字段。491 点下收益接近于零，建它是为了过滤手段本身正确、
-# 以及规模扩大时不用改设计。effective_date 用 keyword 而非 datetime，
-# 因为有「长期有效」「未生效」这类非日期值。
+# 建库时创建的 payload 索引；effective_date 含非日期值故用 keyword（预留，不进 PAYLOAD_FIELDS）
 PAYLOAD_INDEXES: dict[str, models.PayloadSchemaType] = {
     "status": models.PayloadSchemaType.KEYWORD,
     "doc_id": models.PayloadSchemaType.KEYWORD,
     "family": models.PayloadSchemaType.KEYWORD,
     "dup_group": models.PayloadSchemaType.KEYWORD,
     "is_template": models.PayloadSchemaType.BOOL,
-    # effective_date 建了索引但**不在 PAYLOAD_FIELDS**，故检索结果取不回该字段；
-    # 目前也没有按日期过滤的代码（normalize 的 date_hint 只用于判 time_mode）。
-    # 保留索引是为将来做日期区间过滤预留，**不是已具备的能力**。
     "effective_date": models.PayloadSchemaType.KEYWORD,
 }
 
+# 建库 HNSW 图结构常量，与 indexer.build_meta 共用单一来源。
+HNSW_M = 16
+HNSW_EF_CONSTRUCT = 100
+
 
 class QdrantUnavailable(RuntimeError):
-    """连不上 Qdrant。最常见原因是容器没起。"""
+    """Qdrant 连接或请求失败（服务未启动、超时或接口异常）。"""
 
 
 class QdrantPayloadError(RuntimeError):
-    """命中点的 payload 不合契约：缺 `chunk_id` 或整块缺失。
-
-    与 `QdrantUnavailable` 分开：那是「服务没起来」，这是「数据建错了」。
-    两者的处置完全不同（重启容器 vs 重建索引），合并会让排障走错方向。
-    """
+    """Qdrant 点数据违反契约（缺 payload/chunk_id 或点 ID 异常，需重建索引）。"""
 
 
 def _checked_payload(payload: object, *, context: str) -> dict[str, Any]:
@@ -110,14 +129,9 @@ def _checked_payload(payload: object, *, context: str) -> dict[str, Any]:
     return payload
 
 
-# ------------------------------------------------------------------ 建库
+# ---------------------------------------------------------------- 过滤与排序
 def build_filter(**eq_fields: str | int | bool | None) -> models.Filter | None:
-    """按等值条件构造 Qdrant 过滤器；传入空值的字段不参与过滤。
-
-    值类型放宽到 str/int/bool：payload 里 `is_template` 是 bool、`char_len` 是
-    int，只标 str 会让「按布尔过滤」在类型层就写不出来。Qdrant 的 `MatchValue`
-    原生支持这三种标量。
-    """
+    """按等值条件构造 Qdrant 过滤器；忽略 `None` 与空字符串。"""
     conditions: list[models.Condition] = [
         models.FieldCondition(key=k, match=models.MatchValue(value=v))
         for k, v in eq_fields.items()
@@ -126,49 +140,32 @@ def build_filter(**eq_fields: str | int | bool | None) -> models.Filter | None:
     return models.Filter(must=conditions) if conditions else None
 
 
-def _rank_hits(points: Iterable[_ScoredPoint]) -> list[dict[str, Any]]:
-    """把 Qdrant 返回点整理成确定性排序的命中列表。
+def _rank_hits(points: Iterable[_ScoredPoint]) -> list[VectorHit]:
+    """按 `(-score, chunk_id)` 对命中点确定性排序并赋 1-based `rank`。
 
-    **并列必须自己打破**：Qdrant 对同分点的返回序不保证稳定（语料有 57 组
-    完全同文块，实测同分三块返回 A79/A78/A77 降序）。rank 会进 RRF 的
-    1/(k+rank)，一旦依赖服务端顺序，融合分就随之漂移，下游 det_sort 无从
-    补救。口径与 bm25.BM25Index.search 一致。
-
-    结构违规在这里翻译成带上下文的错误：payload 缺失会让 `**` 抛裸
-    `TypeError`、缺 `chunk_id` 会抛裸 `KeyError`，两者都看不出是「集合建错」
-    还是「代码 bug」。
+    Qdrant 对同分点的返回序不稳定，必须显式打破并列以保证下游 RRF 融合可复现。
     """
     rows: list[dict[str, Any]] = []
     for p in points:
-        payload = _checked_payload(p.payload, context=f"命中点 score={p.score}")
-        rows.append({"score": float(p.score), **payload})
+        score = float(p.score)
+        if not math.isfinite(score):
+            raise QdrantPayloadError(f"命中点 score 非有限值：{p.score!r}")
+        payload = _checked_payload(p.payload, context=f"命中点 score={score}")
+        rows.append({**payload, "score": score})
     rows.sort(key=lambda h: (-h["score"], h["chunk_id"]))
-    return [{"rank": rank, **h} for rank, h in enumerate(rows, start=1)]
+    return [cast(VectorHit, {**h, "rank": rank}) for rank, h in enumerate(rows, start=1)]
 
 
-# ───────────────────── 异步客户端与入口 ─────────────────────
-#
-# 检索、全量扫描、建库、读向量都走 AsyncQdrantClient：在线链与离线作业
-# 共用一份传输层，避免「两套实现只有一边被修好」。
-
+# ---------------------------------------------------------------- 客户端与读写入口
 _ASYNC_CLIENT: AsyncQdrantClient | None = None
 _ASYNC_CLIENT_LOOP: asyncio.AbstractEventLoop | None = None
 
 
 async def get_async_client() -> AsyncQdrantClient:
-    """返回异步 Qdrant 客户端（按事件循环复用；连不上时抛 QdrantUnavailable）。
+    """返回按事件循环复用的异步 HTTP 客户端；探活失败抛 `QdrantUnavailable`。
 
-    **传输层写死 HTTP**：asyncio 下 grpc.aio 通道与事件循环的绑定在多 loop 场景
-    （测试、CLI、uvicorn reload）里不稳定，而 491 点 exact 检索下 HTTP 与 gRPC
-    延迟相当（见模块头）。`QDRANT_PREFER_GRPC` 已随同步客户端一起移除，不让
-    传输层随 `.env` 漂移，否则延迟对比不可复现。
-
-    两条并发纪律：
-    - **缓存绑定事件循环**：httpx 连接池绑 loop，跨 loop 复用会
-      `Event loop is closed`。loop 变了就重建（测试/CLI 多 loop 场景）。
-    - **冷启动竞态关掉落败者**：两个协程同时探活时，后完成者发现缓存已被
-      填好就关闭自己新建的客户端，不泄漏连接。不用模块级 asyncio.Lock——
-      它首次 await 时绑 loop，跨 loop 复用同样会炸。
+    httpx 连接池绑定事件循环，loop 变化时自动重建并尽力关闭旧实例；
+    冷启动并发探活时由后完成者关闭多余客户端，不引入跨 loop 易失效的模块级锁。
     """
     global _ASYNC_CLIENT, _ASYNC_CLIENT_LOOP
     loop = asyncio.get_running_loop()
@@ -190,24 +187,28 @@ async def get_async_client() -> AsyncQdrantClient:
             f"无法连接 Qdrant（{C.QDRANT_HOST}:{C.QDRANT_PORT}，异步 HTTP）。"
             f"容器是否在运行？底层错误：{type(e).__name__}: {e}"
         ) from e
+    except BaseException:
+        await client.close()
+        raise
 
     if _ASYNC_CLIENT is not None and _ASYNC_CLIENT_LOOP is loop:
         # 探活期间别的协程已建好：关掉自己这份，用赢家的。
         await client.close()
         return _ASYNC_CLIENT
-    if _ASYNC_CLIENT is not None:
-        # 旧客户端属于另一个 loop：尽力关闭，失败也不影响本 loop 新建。
-        try:
-            await _ASYNC_CLIENT.close()
-        except Exception:  # noqa: BLE001 - 跨 loop 关闭可能失败，忽略
-            pass
+    old_client = _ASYNC_CLIENT
     _ASYNC_CLIENT = client
     _ASYNC_CLIENT_LOOP = loop
+    if old_client is not None:
+        # 旧客户端属于另一个 loop：先原子切换再尽力关闭，避免切换期间并发竞态。
+        try:
+            await old_client.close()
+        except Exception:  # noqa: BLE001 - 跨 loop 关闭可能失败，忽略
+            pass
     return client
 
 
 async def reset_async_client() -> None:
-    """关闭并丢弃异步客户端。服务关闭钩子与测试用。"""
+    """关闭并清空缓存的异步客户端（供服务关闭钩子与测试使用）。"""
     global _ASYNC_CLIENT, _ASYNC_CLIENT_LOOP
     client = _ASYNC_CLIENT
     _ASYNC_CLIENT = None
@@ -224,48 +225,58 @@ async def asearch(
     query_filter: models.Filter | None = None,
     hnsw_ef: int = 128,
     client: AsyncQdrantClient | None = None,
-) -> list[dict[str, Any]]:
-    """检索，返回按 (-score, chunk_id) 确定性排序的结果，rank 即该序名次。
+) -> list[VectorHit]:
+    """检索向量候选，返回按 `(-score, chunk_id)` 排序的命中列表。
 
     Args:
-        query_vec: 查询向量（已 L2 归一）。
-        exact: True 全扫描，False 走 HNSW（仅规模化实验）。
-        top_k: 返回条数。
+        query_vec: 已 L2 归一化的查询向量。
+        exact: True 走全扫描，False 走 HNSW（仅规模化实验）。
+        top_k: 返回条数上限。
         query_filter: 元数据等值过滤器。
-        hnsw_ef: HNSW 搜索宽度，exact=True 时无效。
-        client: 显式客户端（测试打桩用）；None 时取进程内复用实例。
-
-    Returns:
-        按 (-score, chunk_id) 排序的命中列表，含 rank。
+        hnsw_ef: HNSW 搜索宽度，`exact=True` 时无效。
+        client: 可选显式客户端（测试注入用）；None 时复用进程内实例。
     """
     client = client or await get_async_client()
-    result = await client.query_points(
-        collection_name=COLLECTION,
-        query=query_vec.tolist(),
-        limit=top_k,
-        search_params=models.SearchParams(exact=exact, hnsw_ef=hnsw_ef),
-        query_filter=query_filter,
-        with_payload=PAYLOAD_FIELDS,
-    )
+    try:
+        result = await client.query_points(
+            collection_name=C.QDRANT_COLLECTION,
+            query=query_vec.tolist(),
+            limit=top_k,
+            search_params=models.SearchParams(exact=exact, hnsw_ef=hnsw_ef),
+            query_filter=query_filter,
+            with_payload=PAYLOAD_FIELDS,
+        )
+    except (ApiException, httpx.HTTPError) as e:
+        raise QdrantUnavailable(
+            f"Qdrant 检索失败（{C.QDRANT_HOST}:{C.QDRANT_PORT}）：{type(e).__name__}: {e}"
+        ) from e
     return _rank_hits(result.points)
 
 
 async def ascan_points(
     client: AsyncQdrantClient | None = None, batch: int = 256
-) -> list[dict[str, Any]]:
+) -> list[ScannedChunk]:
     """全量扫描，返回按 chunk_id 升序的 payload 行（含 point_id）。"""
     client = client or await get_async_client()
-    out: list[dict[str, Any]] = []
+    out: list[ScannedChunk] = []
     offset = None
     while True:
-        points, offset = await client.scroll(
-            COLLECTION, limit=batch, offset=offset, with_payload=True
-        )
+        try:
+            points, offset = await client.scroll(
+                C.QDRANT_COLLECTION, limit=batch, offset=offset, with_payload=True
+            )
+        except (ApiException, httpx.HTTPError) as e:
+            raise QdrantUnavailable(
+                f"Qdrant 扫描失败（{C.QDRANT_HOST}:{C.QDRANT_PORT}）：{type(e).__name__}: {e}"
+            ) from e
         for p in points:
-            payload = _checked_payload(p.payload, context=f"扫描点 id={p.id}")
+            pid = p.id
+            if isinstance(pid, bool) or not isinstance(pid, int):
+                raise QdrantPayloadError(f"扫描点 id 非整数：{pid!r}")
+            payload = _checked_payload(p.payload, context=f"扫描点 id={pid}")
             row = dict(payload)
-            row["point_id"] = int(p.id)
-            out.append(row)
+            row["point_id"] = pid
+            out.append(cast(ScannedChunk, row))
         if offset is None:
             break
     out.sort(key=lambda r: r["chunk_id"])
@@ -274,30 +285,31 @@ async def ascan_points(
 
 async def arebuild_collection(
     client: AsyncQdrantClient,
-    chunks: list[dict[str, Any]],
+    chunks: Sequence[Mapping[str, Any]],
     vectors: np.ndarray,
     batch_size: int = 64,
-) -> dict[str, Any]:
-    """全量重建集合：drop → create → 建 payload 索引 → 分批 upsert。幂等。
-
-    写入内容（点 ID、payload 字段、HNSW/优化器阈值）是建库契约的一部分：
-    改了它，重建前后的集合就不再可比，450 题指标也随之失去基线。
-    """
+) -> RebuildResult:
+    """全量重建集合（drop → create → payload 索引 → 分批 upsert），返回点数与维度摘要。"""
+    if batch_size <= 0:
+        raise ValueError(f"batch_size 必须为正：{batch_size}")
+    if vectors.ndim != 2:
+        raise RuntimeError(f"向量矩阵必须是二维，实际 ndim={vectors.ndim}")
     if vectors.shape[0] != len(chunks):
         raise RuntimeError(f"向量数 {vectors.shape[0]} 与块数 {len(chunks)} 不符")
 
-    if await client.collection_exists(COLLECTION):
-        await client.delete_collection(COLLECTION)
+    collection = C.QDRANT_COLLECTION
+    if await client.collection_exists(collection):
+        await client.delete_collection(collection)
 
     await client.create_collection(
-        collection_name=COLLECTION,
+        collection_name=collection,
         vectors_config=models.VectorParams(
             size=int(vectors.shape[1]),
             distance=models.Distance.COSINE,
         ),
         hnsw_config=models.HnswConfigDiff(
-            m=16,
-            ef_construct=100,
+            m=HNSW_M,
+            ef_construct=HNSW_EF_CONSTRUCT,
             full_scan_threshold=C.QDRANT_FULL_SCAN_THRESHOLD_KB,
         ),
         optimizers_config=models.OptimizersConfigDiff(
@@ -308,7 +320,7 @@ async def arebuild_collection(
 
     for field, schema in PAYLOAD_INDEXES.items():
         await client.create_payload_index(
-            collection_name=COLLECTION,
+            collection_name=collection,
             field_name=field,
             field_schema=schema,
         )
@@ -340,22 +352,22 @@ async def arebuild_collection(
                     },
                 )
             )
-        await client.upsert(COLLECTION, points=points, wait=True)
+        await client.upsert(collection, points=points, wait=True)
         if bi % 2 == 0 or bi == total_batches:
             _log.info("  写入 %d/%d", min(start + batch_size, len(chunks)), len(chunks))
 
-    info = await client.get_collection(COLLECTION)
-    return {"count": info.points_count, "dim": vectors.shape[1]}
+    info = await client.get_collection(collection)
+    return {"count": int(info.points_count or 0), "dim": int(vectors.shape[1])}
 
 
 async def await_for_index(
     client: AsyncQdrantClient, expected: int, timeout: int = 90
 ) -> tuple[bool, int]:
-    """异步等后台优化器建好 HNSW 索引，返回（是否成功, 已索引点数）。"""
-    deadline = time.time() + timeout
+    """轮询等待后台 HNSW 索引构建完成，返回 `(是否达标, 已索引点数)`。"""
+    deadline = time.monotonic() + timeout
     n = 0
-    while time.time() < deadline:
-        info = await client.get_collection(COLLECTION)
+    while time.monotonic() < deadline:
+        info = await client.get_collection(C.QDRANT_COLLECTION)
         n = info.indexed_vectors_count or 0
         if n >= expected:
             return True, n
@@ -364,23 +376,35 @@ async def await_for_index(
 
 
 async def adump_vectors(client: AsyncQdrantClient, batch: int = 256) -> np.ndarray:
-    """异步读回全部向量，按点 ID 升序组成矩阵。"""
-    vectors_config = (await client.get_collection(COLLECTION)).config.params.vectors
+    """全量读回集合向量并按 0-based 连续点 ID 组装为 float32 矩阵。"""
+    collection = C.QDRANT_COLLECTION
+    vectors_config = (await client.get_collection(collection)).config.params.vectors
     dim = cast(models.VectorParams, vectors_config).size
-    total = (await client.count(COLLECTION, exact=True)).count
+    total = (await client.count(collection, exact=True)).count
     out = np.zeros((total, dim), dtype=np.float32)
+    seen: set[int] = set()
 
     offset = None
     while True:
         points, offset = await client.scroll(
-            COLLECTION,
+            collection,
             limit=batch,
             offset=offset,
             with_payload=False,
             with_vectors=True,
         )
         for p in points:
-            out[int(p.id)] = np.asarray(p.vector, dtype=np.float32)
+            pid = p.id
+            if isinstance(pid, bool) or not isinstance(pid, int) or not 0 <= pid < total:
+                raise QdrantPayloadError(
+                    f"向量点 ID 非连续整数或越界：{pid!r}（集合共 {total} 点）"
+                )
+            if pid in seen:
+                raise QdrantPayloadError(f"向量点 ID 重复：{pid}")
+            seen.add(pid)
+            out[pid] = np.asarray(p.vector, dtype=np.float32)
         if offset is None:
             break
+    if len(seen) != total:
+        raise QdrantPayloadError(f"向量点不完整：期望 {total} 点，实际读回 {len(seen)} 点")
     return out

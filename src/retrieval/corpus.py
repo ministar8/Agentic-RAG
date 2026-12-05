@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import time
 from collections.abc import Mapping, Sequence
-from typing import Any, Literal, cast
+from typing import Any, Literal
 
 from src.retrieval.bm25 import BM25Index
 from src.retrieval.contracts import ChunkRow, EvidenceItem, ScoredCandidate, WarmupResult
@@ -34,7 +34,7 @@ class CorpusStore:
         if self._rows is None:
             if self._scanner is None:
                 raise RuntimeError("语料扫描器未注入")
-            rows = cast(list[ChunkRow], await self._scanner.scan())
+            rows = list(await self._scanner.scan())
             # await 期间只允许仍为空者写入，避免不同协程混用语料与索引对象。
             if self._rows is None:
                 self._rows = rows

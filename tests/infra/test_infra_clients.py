@@ -162,6 +162,23 @@ class RerankIndexTests(unittest.TestCase):
             with self.assertRaises(rr.RerankError):
                 asyncio.run(rr.arerank_scores("q", ["a"]))
 
+    def test_bool_or_str_score_rejected(self):
+        for bad in (True, False, "0.5"):
+            with self.subTest(bad=bad), self.assertRaises(rr.RerankError):
+                self._run(
+                    [
+                        {"index": 0, "score": bad},
+                        {"index": 1, "score": 0.2},
+                        {"index": 2, "score": 0.3},
+                    ]
+                )
+
+    def test_non_transport_httpx_error_translated(self):
+        fake = _FakeAsyncClient(httpx.DecodingError("bad gzip"))
+        with patch.object(rr.httpx, "AsyncClient", return_value=fake):
+            with self.assertRaises(rr.RerankError):
+                asyncio.run(rr.arerank_scores("q", ["a"]))
+
 
 class EmbeddingRetryTests(unittest.TestCase):
     """4xx 不重试、429/5xx/网络错误重试；一切失败都翻译成 EmbeddingError。"""
@@ -211,6 +228,11 @@ class EmbeddingRetryTests(unittest.TestCase):
         with self.assertRaises(emb.EmbeddingError):
             self._call(httpx.ReadTimeout("read timed out"))
         self.assertEqual(self.calls, 3)
+
+    def test_non_transient_httpx_error_not_retried(self):
+        with self.assertRaises(emb.EmbeddingError):
+            self._call(httpx.DecodingError("bad gzip"))
+        self.assertEqual(self.calls, 1)
 
     def test_non_json_body_translated(self):
         with self.assertRaises(emb.EmbeddingError):
@@ -395,6 +417,116 @@ class AsyncVectorstoreTests(unittest.IsolatedAsyncioTestCase):
                 await vs.reset_async_client()
             self.assertIsNone(vs._ASYNC_CLIENT)  # noqa: SLF001
             self.assertIsNone(vs._ASYNC_CLIENT_LOOP)  # noqa: SLF001
+
+    async def test_get_async_client_closes_on_cancellation(self):
+        closed = []
+
+        class _CancellingQdrant:
+            def __init__(self, **kwargs):
+                pass
+
+            async def get_collections(self):
+                raise asyncio.CancelledError
+
+            async def close(self):
+                closed.append(True)
+
+        with (
+            patch.object(vs, "_ASYNC_CLIENT", None),
+            patch.object(vs, "_ASYNC_CLIENT_LOOP", None),
+            patch.object(vs, "AsyncQdrantClient", _CancellingQdrant),
+        ):
+            with self.assertRaises(asyncio.CancelledError):
+                await vs.get_async_client()
+        self.assertEqual(closed, [True])
+
+    async def test_asearch_and_ascan_translate_transport_errors(self):
+        class _BrokenClient:
+            async def query_points(self, **kwargs):
+                raise httpx.ConnectError("qdrant down")
+
+            async def scroll(self, *args, **kwargs):
+                raise httpx.ReadTimeout("scroll timeout")
+
+        with self.assertRaises(vs.QdrantUnavailable):
+            await vs.asearch(np.zeros(4, dtype=np.float32), exact=True, client=_BrokenClient())
+        with self.assertRaises(vs.QdrantUnavailable):
+            await vs.ascan_points(client=_BrokenClient())
+
+    async def test_adump_vectors_rejects_invalid_or_incomplete_point_ids(self):
+        class _BadIdClient:
+            async def get_collection(self, name):
+                return SimpleNamespace(
+                    config=SimpleNamespace(params=SimpleNamespace(vectors=SimpleNamespace(size=2)))
+                )
+
+            async def count(self, name, exact=True):
+                return SimpleNamespace(count=2)
+
+            async def scroll(self, *args, **kwargs):
+                return [SimpleNamespace(id=5, vector=[1.0, 0.0])], None
+
+        with self.assertRaises(vs.QdrantPayloadError):
+            await vs.adump_vectors(_BadIdClient())
+
+    def test_settings_str_treats_whitespace_as_default(self):
+        from src.infra import settings as S
+
+        with patch.dict("os.environ", {"TEST_BLANK_STR": "   "}):
+            self.assertEqual(S._str("TEST_BLANK_STR", "fallback"), "fallback")  # noqa: SLF001
+
+    async def test_payload_score_and_rank_do_not_override_hit_fields(self):
+        pts = [
+            SimpleNamespace(
+                score=0.88,
+                payload={"chunk_id": "A01#001", "doc_id": "A01", "score": -99.0, "rank": 999},
+            )
+        ]
+
+        class FakeClient:
+            async def query_points(self, **kwargs):
+                return SimpleNamespace(points=pts)
+
+        out = await vs.asearch(np.zeros(4, dtype=np.float32), exact=True, client=FakeClient())
+        self.assertEqual(out[0]["score"], 0.88)
+        self.assertEqual(out[0]["rank"], 1)
+
+    async def test_non_finite_score_rejected(self):
+        class FakeClient:
+            async def query_points(self, **kwargs):
+                return SimpleNamespace(
+                    points=[SimpleNamespace(score=float("nan"), payload={"chunk_id": "A01#001"})]
+                )
+
+        with self.assertRaises(vs.QdrantPayloadError):
+            await vs.asearch(np.zeros(4, dtype=np.float32), exact=True, client=FakeClient())
+
+    async def test_ascan_non_int_point_id_rejected(self):
+        for bad_id in ("uuid-1", True):
+            with self.subTest(bad_id=bad_id):
+
+                class FakeClient:
+                    async def scroll(self, *args, **kwargs):
+                        return [SimpleNamespace(id=bad_id, payload={"chunk_id": "A01#001"})], None
+
+                with self.assertRaises(vs.QdrantPayloadError):
+                    await vs.ascan_points(client=FakeClient())
+
+    async def test_arebuild_validates_args_before_delete_collection(self):
+        deleted = []
+
+        class GuardClient:
+            async def collection_exists(self, name):
+                return True
+
+            async def delete_collection(self, name):
+                deleted.append(name)
+
+        with self.assertRaises(ValueError):
+            await vs.arebuild_collection(GuardClient(), [], np.zeros((0, 4)), batch_size=0)
+        with self.assertRaises(RuntimeError):
+            await vs.arebuild_collection(GuardClient(), [{}], np.zeros((1,)), batch_size=2)
+        self.assertEqual(deleted, [])
 
 
 if __name__ == "__main__":

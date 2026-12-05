@@ -1,19 +1,8 @@
-"""LangGraph checkpointer 工厂：会话状态**存在哪**，由这里决定。
+"""LangGraph checkpointer 工厂：管理会话状态的持久化后端。
 
-为什么在 `infra/` 而不是 `memory/`：`memory/` 描述"记忆的语义"（短期会话、
-长期偏好、什么该记），`infra/` 描述"用什么存"。换后端（内存 → SQLite →
-Postgres）只改这一处，`memory/` 的语义层不受影响。
-
-**只有异步 saver**：`AsyncSqliteSaver` 的读写都是 `await`，与图、工具、检索走
-同一个事件循环；`InMemorySaver` 同时实现同步与异步协议，异步链只调用 `a*`
-方法。同步 `SqliteSaver` 已删除——它在事件循环里会阻塞，留着就是让人误用。
-
-**评测与 CLI 不要挂 checkpointer。** 挂上之后 state 按 `session_id` 累积：
-同一线程跑第二题会带上一题的 `pack` 与 `trace`（`trace` 是 `operator.add`），
-指标和 trace 长度都会失真。所以 `agents.run.arun()` 默认不挂，服务层才注入。
-
-**关闭由 `aclose_checkpointer()` 统一处理**：抽象里没有 close 方法，调用方不该
-去摸 `saver.conn` 这种实现细节。
+与 `memory/` 分工：`memory/` 定义记忆投影语义，本模块负责存储后端选型与连接关闭。
+仅提供异步 saver（`AsyncSqliteSaver` / `InMemorySaver`）；评测与单题 CLI 默认不注入
+checkpointer，避免跨题累积 `messages`/`turn`/`history` 污染评测结果。
 """
 
 from __future__ import annotations
@@ -25,22 +14,16 @@ from src.infra import settings as C
 
 
 async def build_checkpointer(kind: str | None = None) -> BaseCheckpointSaver[str]:
-    """按类型返回 checkpointer：sqlite（默认，持久化）/ memory（显式测试用）。
-
-    sqlite 分支惰性 import，memory 分支不拖 `aiosqlite` 依赖。
+    """按类型构造并初始化异步 checkpointer（默认 `sqlite`，测试可显式传 `memory`）。
 
     Args:
-        kind: sqlite / memory；None 时使用 sqlite，memory 只供测试显式创建。
-
-    Returns:
-        已 `setup()` 完成的异步 saver。
+        kind: `"sqlite"`（惰性导入 `aiosqlite`）或 `"memory"`；None 时默认 `"sqlite"`。
 
     Raises:
-        ValueError: `kind` 不在支持列表里。
+        ValueError: `kind` 不在支持列表内。
     """
     name = (kind or "sqlite").strip().lower()
     if name == "memory":
-        # InMemorySaver 是 1.x 的正名，MemorySaver 只是它的历史别名
         return InMemorySaver()
     if name == "sqlite":
         import aiosqlite
@@ -60,12 +43,7 @@ async def build_checkpointer(kind: str | None = None) -> BaseCheckpointSaver[str
 
 
 async def aclose_checkpointer(saver: BaseCheckpointSaver[str]) -> None:
-    """释放 saver 持有的连接。
-
-    `BaseCheckpointSaver` 抽象里**没有**关闭方法：memory 版无资源可放，sqlite 版的
-    连接藏在实现的 `conn` 属性里。把「怎么关」收成这一个入口，调用方（服务关闭钩子、
-    测试）不必自己去摸私有属性；将来换 Postgres saver 只改这里。
-    """
+    """统一关闭 saver 底层连接（`BaseCheckpointSaver` 抽象本身无 close 方法）。"""
     conn = getattr(saver, "conn", None)
     if conn is not None:
         await conn.close()

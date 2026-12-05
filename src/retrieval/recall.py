@@ -6,19 +6,19 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Sequence
 
 import numpy as np
 from qdrant_client import models
 
-from src.retrieval.contracts import NormalizedQuery, RoutedCandidate
+from src.retrieval.contracts import Candidate, NormalizedQuery, RoutedCandidate
 from src.retrieval.corpus import CorpusStore
 from src.retrieval.ports import VectorStore
 
 RECALL_K = 20  # 每路召回条数；放宽实测为负，见 recall_pool_scan.md
 
 
-def _semantic_rows(raw: list[dict[str, Any]]) -> list[RoutedCandidate]:
+def _semantic_rows(raw: Sequence[Candidate]) -> list[RoutedCandidate]:
     """把向量库命中投影成候选条目（标注 route=semantic）。"""
     return [
         {

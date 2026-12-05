@@ -1,14 +1,8 @@
-"""TEI 向量化客户端：批量编码文本、编码查询、探测服务端范数。
+"""TEI 向量化客户端：批量编码文本、编码查询与服务端范数探针。
 
-只负责传输。编码失败抛 `EmbeddingError`，不会返回零向量——脏向量比报错更难查。
-
-**只有 httpx 异步传输**：`aembed_texts` / `aembed_query` 供建库、评测与在线链
-共用，退避用 `asyncio.sleep` 不阻塞事件循环。返回体校验（`_parse_rows`）、
-`_to_matrix`、`_check_dim`、`_plan_batches`、`l2_normalize` 是单点实现，
-传输层之外的口径不存在第二份。
-
-代理属于部署问题（`NO_PROXY`），不写进代码：shell 里设了 `HTTP_PROXY` 又没排除
-localhost，TEI 调用失败是环境配置，不是这里的 bug。
+仅提供基于 `httpx.AsyncClient` 的异步传输，供建库、评测与在线检索共用。
+失败统一抛 `EmbeddingError`（不返回零向量）；客户端显式 `trust_env=False`，
+避免本机 TEI 请求被环境变量代理转发。
 """
 
 from __future__ import annotations
@@ -24,36 +18,23 @@ import numpy as np
 
 from src.infra import settings as C
 
-# 库代码只写日志，不 print：`aembed_query` 在在线链里每条查询都会被调用一次，
-# 用 print 会让服务日志每查一条就多一行。离线批量编码的进度由调用方
-# （src.ingestion.indexer 的 CLI）配置 logging 后照常可见。
 _log = logging.getLogger(__name__)
 
-# 退避与进度密度放模块常量而非 .env：它们只影响失败时的等待和日志条数，不改
-# 450 题指标。线性退避（第 n 次重试等 n × 基数）与 `infra/llm.py` 同形。
+# 本机 TEI 重试采用线性退避（n × _BACKOFF_BASE），每 _PROGRESS_EVERY 批打一次进度
 _BACKOFF_BASE = 1.5
 _PROGRESS_EVERY = 5
 
 
 class EmbeddingError(RuntimeError):
-    """编码失败。宁可让流程停下，也不要写入脏向量。"""
+    """向量编码失败或返回体违反契约。"""
 
 
 class _Transient(Exception):
-    """可重试的失败：429 / 5xx / 网络与读超时。
-
-    4xx（请求体非法、模型名错）与返回结构异常**不在此列**——重试它们只是把
-    同一个错误等三倍超时。与 `infra/llm.py` 同一套分类惯例。
-    编码是幂等 POST，读超时重试安全（不像流式生成会重复输出）。
-    """
+    """可重试的瞬时失败：429 / 5xx / 网络与读超时（4xx 与结构异常不重试）。"""
 
 
 def _parse_rows(data: object, expected: int) -> list[list[float]]:
-    """校验 TEI `/embed` 返回体：条数、行形状、行长一致。
-
-    只有这一处校验，放宽任何一条都会让脏向量进索引。元素是否为数值交给
-    `_to_matrix` 兜底，省掉每批 32 × 1024 次 `isinstance`。
-    """
+    """校验 TEI `/embed` 返回条数与二维行长一致性；元素数值校验交由 `_to_matrix`。"""
     if not isinstance(data, list) or len(data) != expected:
         raise EmbeddingError(
             f"返回条数不符：期望 {expected}，"
@@ -70,11 +51,7 @@ def _parse_rows(data: object, expected: int) -> list[list[float]]:
 
 
 def _to_matrix(vectors: list[list[float]]) -> np.ndarray:
-    """把校验过的行转成 float32 矩阵，脏值一律收进本模块的错误契约。
-
-    `None` 会被 numpy 静默转成 NaN，范数归一化拦不住它——不在这里拦住，
-    索引里就多一条永远匹配不上的脏向量。
-    """
+    """将向量行转为 float32 矩阵，拦截非数值及 NaN/Inf（含 numpy 静默转换的 None）。"""
     try:
         matrix = np.asarray(vectors, dtype=np.float32)
     except (TypeError, ValueError) as e:
@@ -92,20 +69,20 @@ def _check_dim(matrix: np.ndarray) -> np.ndarray:
 
 
 def _plan_batches(texts: list[str], batch_size: int) -> tuple[list[tuple[int, list[str]]], int]:
-    """切批并返回 (批次, 总批数)；`batch_size` 由调用方校验，避免同一份校验写两处。"""
+    """按 `batch_size` 切批，返回 `(批次列表, 总批数)`。"""
     starts = range(0, len(texts), batch_size)
     batches = [(start, texts[start : start + batch_size]) for start in starts]
     return batches, math.ceil(len(texts) / batch_size)
 
 
 def _log_progress(bi: int, done: int, n_texts: int, total: int, batch_size: int) -> None:
-    """按批打进度；单条查询不该在服务日志里留「编码 1/1」这种行。"""
+    """仅在多批编码时按间隔输出进度，避免单条在线查询刷屏。"""
     if n_texts > batch_size and (bi % _PROGRESS_EVERY == 0 or bi == total):
         _log.info("编码 %d/%d", done, n_texts)
 
 
 def l2_normalize(matrix: np.ndarray) -> np.ndarray:
-    """按行做 L2 归一化。零范数直接报错——那说明文本是空的。"""
+    """按行做 L2 归一化；若出现零范数行直接抛 `EmbeddingError`。"""
     norms = np.linalg.norm(matrix, axis=1, keepdims=True)
     zero_rows = np.where(norms.ravel() == 0)[0]
     if zero_rows.size:
@@ -113,17 +90,15 @@ def l2_normalize(matrix: np.ndarray) -> np.ndarray:
     return cast(np.ndarray, (matrix / norms).astype(np.float32))
 
 
-# ───────────────────── 传输层与入口 ─────────────────────
-#
-# 退避改用 asyncio.sleep：等待重试时不阻塞事件循环，并发编码多批时其他协程
-# 照常推进。分批、退避倍数、返回体校验、维度校验、前缀方案、归一化全部共用
-# 上面那一份实现。
+# ---------------------------------------------------------------- 传输与入口
 async def _apost(client: httpx.AsyncClient, batch: list[str]) -> list[list[float]]:
-    """发一次 `/embed`，错误按 `_Transient` / `EmbeddingError` 分类。"""
+    """调用一次 `/embed`，按瞬时/永久错误分类抛出 `_Transient` 或 `EmbeddingError`。"""
     try:
         resp = await client.post("/embed", json={"inputs": batch})
     except (httpx.TimeoutException, httpx.TransportError) as e:
         raise _Transient(f"连接失败（TEI 是否在 {C.EMBEDDING_URL}？）: {e}") from e
+    except (httpx.HTTPError, httpx.InvalidURL) as e:
+        raise EmbeddingError(f"HTTP 请求异常（{C.EMBEDDING_URL}）: {e}") from e
 
     if resp.status_code >= 400:
         detail = resp.text[:200]
@@ -143,21 +118,16 @@ async def aembed_texts(
     batch_size: int | None = None,
     retries: int | None = None,
 ) -> np.ndarray:
-    """把一批文本编码成 (n, dim) 的归一化向量；任一批重试耗尽即整体失败。
-
-    分批、退避倍数、维度校验、L2 归一都是共享实现，传输层是 httpx 异步客户端。
+    """批量编码文本为 `(n, dim)` 的 L2 归一化 float32 矩阵；任一批失败即整体失败。
 
     Args:
-        texts: 待编码文本；空列表直接返回 (0, EMBEDDING_DIM) 空矩阵，不发请求。
-        batch_size: 每批条数，必须为正；None 取 `settings.EMBED_BATCH_SIZE`。
-        retries: 仅对 429 / 5xx / 网络错误生效，必须非负；None 取 `EMBED_RETRIES`。
-
-    默认值在**调用时**才从 settings 取：写进函数签名会在 import 时冻结，
-    改 `.env` 或测试里 patch `C.EMBED_BATCH_SIZE` 都会静默不生效。
+        texts: 待编码文本；空列表直接返回 `(0, EMBEDDING_DIM)` 空矩阵。
+        batch_size: 每批条数（须 > 0）；None 时在调用期读取 `settings.EMBED_BATCH_SIZE`。
+        retries: 瞬时错误重试次数（须 >= 0）；None 时在调用期读取 `settings.EMBED_RETRIES`。
 
     Raises:
-        ValueError: `batch_size` 或 `retries` 越界（配置写错，不是运行时故障）。
-        EmbeddingError: 任一批重试耗尽，或返回体不合契约。
+        ValueError: `batch_size` 或 `retries` 越界。
+        EmbeddingError: 重试耗尽、HTTP 4xx 或返回体不合契约。
     """
     size = C.EMBED_BATCH_SIZE if batch_size is None else batch_size
     tries = C.EMBED_RETRIES if retries is None else retries
@@ -171,7 +141,6 @@ async def aembed_texts(
     plan, total = _plan_batches(texts, size)
     vectors: list[list[float]] = []
 
-    # trust_env=False：在线链只连本机 TEI，不读 shell 的 HTTP_PROXY。
     async with httpx.AsyncClient(
         base_url=C.EMBEDDING_URL, timeout=C.EMBED_TIMEOUT, trust_env=False
     ) as client:
@@ -196,11 +165,7 @@ async def aembed_texts(
 
 
 async def aembed_query(query: str, mode: str | None = None) -> np.ndarray:
-    """编码单条查询，按 mode 加前缀；mode 不在 `C.QUERY_PREFIXES` 里时抛 ValueError。
-
-    `mode=None` 取 `settings.QUERY_PREFIX_MODE`（同样在调用时解析，理由见
-    `aembed_texts`）。
-    """
+    """按前缀方案编码单条查询；`mode=None` 时在调用期读取 `settings.QUERY_PREFIX_MODE`。"""
     mode = C.QUERY_PREFIX_MODE if mode is None else mode
     if mode not in C.QUERY_PREFIXES:
         raise ValueError(f"未知前缀方案 {mode!r}，可选 {list(C.QUERY_PREFIXES)}")
@@ -208,7 +173,7 @@ async def aembed_query(query: str, mode: str | None = None) -> np.ndarray:
 
 
 async def aserved_norm_probe(n: int = 3) -> float:
-    """探测服务端返回向量的 L2 范数；建库报告用。n 必须为正，探针失败不重试。"""
+    """探测服务端返回向量的平均 L2 范数（建库报告用，不重试）。"""
     if n <= 0:
         raise ValueError(f"n 必须为正：{n}")
     probes = ["范数探针：制度类知识库检索。"] * n

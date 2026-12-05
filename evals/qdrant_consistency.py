@@ -40,7 +40,7 @@ def render_report(d: dict) -> str:
     L = [
         "# Qdrant 一致性与 exact/ANN 对照",
         "",
-        f"- 集合 `{d.get('collection', vs.COLLECTION)}`，{d['n_chunks']} 块，"
+        f"- 集合 `{d.get('collection', C.QDRANT_COLLECTION)}`，{d['n_chunks']} 块，"
         f"评测 {n_cases} 题，k={k}",
         "",
         "## 一致性（换后端是否改变语义）",
@@ -326,7 +326,7 @@ async def main() -> int:
             break
 
     out = {
-        "collection": vs.COLLECTION,
+        "collection": C.QDRANT_COLLECTION,
         "n_chunks": len(chunks),
         "n_cases": len(cases),
         "k": K,

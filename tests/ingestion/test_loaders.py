@@ -13,9 +13,13 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 
+from src.infra import settings as C
 from src.ingestion.loaders import (
     BANNER_RE,
+    _split_front_matter,
+    load_case_doc_ids,
     merge_wrapped_lines,
     normalize_status,
     parse_front_matter,
@@ -26,6 +30,7 @@ from src.ingestion.loaders import (
     strip_noise,
     title_is_valid,
     to_markdown_body,
+    write_clean_diff,
     write_text_lf,
 )
 
@@ -72,6 +77,12 @@ class StripNoiseTests(unittest.TestCase):
         cleaned, removed = strip_noise(pages)
         self.assertEqual(cleaned[0], "标题行\n正文。")
         self.assertEqual(removed[0][1], "连续重复行")
+
+    def test_consecutive_blank_lines_are_folded_not_counted_as_dedupe(self) -> None:
+        pages = ["第一段。\n\n\n\n第二段。"]
+        cleaned, removed = strip_noise(pages)
+        self.assertEqual(cleaned[0], "第一段。\n\n第二段。")
+        self.assertEqual(removed, [])
 
 
 class MetadataBlockTests(unittest.TestCase):
@@ -228,6 +239,44 @@ class FrontMatterTests(unittest.TestCase):
         self.assertTrue(md.startswith("---\ndoc_id: 'A01'"))
         self.assertNotIn("version:", md)
         self.assertIn("\n# 测试规程\n", md)
+
+    def test_front_matter_line_boundary_preserves_inline_dashes(self) -> None:
+        md = "---\ndoc_id: 'A01'\ndoc_title: '测试---规程'\n---\n# 标题\n正文。\n"
+        fields, body = _split_front_matter(md)
+        self.assertEqual(fields["doc_id"], "A01")
+        self.assertEqual(fields["doc_title"], "测试---规程")
+        self.assertEqual(body, "# 标题\n正文。")
+        self.assertEqual(parse_front_matter("---\ndoc_id: 'A01'\n未闭合"), {})
+
+
+class LoaderUtilitiesTests(unittest.TestCase):
+    """清洗对照表格转义与用例表读取关闭。"""
+
+    def test_write_clean_diff_escapes_pipes_and_backticks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            clean_dir = Path(tmp) / "clean_diff"
+            with patch.object(C, "CLEAN_DIFF", clean_dir):
+                write_clean_diff("A01", [("甲 | `乙`", "连续重复行")], "前", "后")
+            text = (clean_dir / "A01.md").read_text(encoding="utf-8")
+            self.assertIn(r"| `甲 \| \`乙\`` | 连续重复行 |", text)
+
+    def test_load_case_doc_ids_closes_workbook_and_skips_short_rows(self) -> None:
+        ws = MagicMock()
+        ws.iter_rows.return_value = iter(
+            [
+                ("id", "q", "a", "b", "c", "source"),
+                ("Q1", "", "", "", "", "见 A01 与 A100"),
+                ("Q2", "短行"),
+            ]
+        )
+        wb = MagicMock()
+        wb.sheetnames = ["Sheet1"]
+        wb.__getitem__.return_value = ws
+        with patch("src.ingestion.loaders.load_workbook", return_value=wb) as mock_load:
+            ids = load_case_doc_ids()
+        self.assertEqual(ids, {"A01", "A100"})
+        mock_load.assert_called_once_with(C.CASES_XLSX, data_only=True, read_only=True)
+        wb.close.assert_called_once()
 
 
 if __name__ == "__main__":

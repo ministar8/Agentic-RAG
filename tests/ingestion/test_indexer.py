@@ -120,6 +120,23 @@ class MetaGateTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("❌", text)
         self.assertIn("2/3", text)
 
+    async def test_write_report_creates_missing_index_dir(self):
+        nested = self.dir / "fresh_index"
+        with (
+            patch.object(C, "INDEX_DIR", nested),
+            patch.object(C, "INDEX_META", nested / "index_meta.json"),
+        ):
+            self.assertEqual(await self._run(failing=True), 1)
+        self.assertTrue((nested / "index_report.md").exists())
+        self.assertFalse((nested / "index_meta.json").exists())
+
+    async def test_empty_checks_does_not_stamp_meta(self):
+        empty = _result(failing=False)
+        empty["checks"] = []
+        with patch.object(indexer, "build_index", new=AsyncMock(return_value=empty)):
+            self.assertEqual(await indexer.main(), 1)
+        self.assertFalse(self.meta.exists())
+
 
 class FreshnessTests(unittest.IsolatedAsyncioTestCase):
     """check_fresh 必须查集合实际点数，不能只比指纹。"""
@@ -184,6 +201,31 @@ class FreshnessTests(unittest.IsolatedAsyncioTestCase):
         ok, _ = await self._check(_Client(count=491))
         self.assertFalse(ok)
 
+    async def test_corrupt_meta_and_missing_chunks_and_collection_change_detected(self):
+        self.meta.write_text("{broken", encoding="utf-8")
+        ok, why = await self._check(_Client(count=491))
+        self.assertFalse(ok)
+        self.assertIn("损坏", why)
+
+        self.meta.write_text(
+            json.dumps(
+                {
+                    "collection": "other_collection",
+                    "count": 491,
+                    "chunks_sha256": indexer.sha256_text_file(self.chunks),
+                }
+            ),
+            encoding="utf-8",
+        )
+        ok, why = await self._check(_Client(count=491))
+        self.assertFalse(ok)
+        self.assertIn("集合名已变更", why)
+
+        self.chunks.unlink()
+        ok, why = await self._check(_Client(count=491))
+        self.assertFalse(ok)
+        self.assertIn("缺少", why)
+
 
 class BuildIndexGateTests(unittest.IsolatedAsyncioTestCase):
     """向量断言失败不得破坏旧集合；破坏性重建前必须让旧元数据失效。"""
@@ -225,6 +267,19 @@ class BuildIndexGateTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(result["col"])
         self.rebuild.assert_not_awaited()
         self.get_client.assert_not_awaited()
+        self.assertTrue(self.meta.exists())
+
+    async def test_row_mismatch_vectors_skip_duplicate_impact_and_keep_old_meta(self) -> None:
+        self.vector_checks.return_value = [("I1", False, "1 vs 2")]
+        with patch.object(
+            indexer,
+            "aembed_texts",
+            new=AsyncMock(return_value=np.eye(1, 2, dtype=np.float32)),
+        ):
+            result = await indexer.build_index()
+        self.assertIsNone(result["col"])
+        self.assertEqual(result["dup_impact"]["probes"], 0)
+        self.rebuild.assert_not_awaited()
         self.assertTrue(self.meta.exists())
 
     async def test_rebuild_invalidates_meta_before_drop(self) -> None:
@@ -343,6 +398,74 @@ class DuplicateImpactTests(unittest.TestCase):
         self.assertEqual(out["worst"], 4, "同组共 5 块，剔除探针自身后最多 4 席")
         self.assertEqual(out["full_occupied"], 0, "旧实现下同组探针会全部报满额")
         self.assertLess(out["avg_occupied"], 2.5, "旧实现均值 2.75（多算 1 席）")
+
+
+class VectorAndCollectionChecksTests(unittest.IsolatedAsyncioTestCase):
+    """向量层与集合层断言的边界防护与契约校验。"""
+
+    @staticmethod
+    def _chunk(idx: int) -> dict:
+        return {
+            "chunk_id": f"A01#{idx:03d}",
+            "doc_id": "A01",
+            "doc_title": "测试规程",
+            "status": "现行有效",
+            "version": "V1.0",
+            "family": "对公账户",
+            "section": "一、目的",
+            "section_span": [],
+            "dup_group": "",
+            "is_template": False,
+            "char_len": 2,
+            "page_start": 1,
+            "text": f"正文{idx}",
+        }
+
+    def test_vector_checks_report_fail_instead_of_crashing_on_row_mismatch(self) -> None:
+        chunks = [self._chunk(1), self._chunk(2), self._chunk(3)]
+        vectors = np.eye(2, C.EMBEDDING_DIM, dtype=np.float32)
+        results = dict((name, ok) for name, ok, _ in checks._assert_vectors(vectors, chunks, 1.0))
+        self.assertFalse(results["I1 向量数 = 块数"])
+        self.assertFalse(results["I7a 自得分 = 1.0"])
+        self.assertFalse(results["I7b top-1 与自己同组"])
+
+    def test_self_retrieval_rejects_norm_greater_than_one(self) -> None:
+        chunks = [self._chunk(1), self._chunk(2)]
+        vectors = np.eye(2, C.EMBEDDING_DIM, dtype=np.float32) * 2.0
+        results = dict((name, ok) for name, ok, _ in checks._assert_vectors(vectors, chunks, 1.0))
+        self.assertFalse(results["I3 每行 L2 范数"])
+        self.assertFalse(results["I7a 自得分 = 1.0"])
+
+    async def test_collection_checks_deduplicates_sample_ids_and_handles_none_payload(self) -> None:
+        chunks = [self._chunk(1), self._chunk(2)]
+        col = SimpleNamespace(
+            points_count=2,
+            config=SimpleNamespace(
+                params=SimpleNamespace(
+                    vectors=models.VectorParams(size=4, distance=models.Distance.COSINE)
+                )
+            ),
+        )
+        # 点 0 payload 为 None；点 1 缺 doc_title（PAYLOAD_FIELDS 必填）
+        p1_payload = dict(chunks[1])
+        del p1_payload["doc_title"]
+        client = SimpleNamespace(
+            retrieve=AsyncMock(
+                return_value=[
+                    SimpleNamespace(id=0, payload=None),
+                    SimpleNamespace(id=1, payload=p1_payload),
+                ]
+            )
+        )
+        res = await checks.acollection_checks(client, col, chunks, 4, True, 2, sample=20)
+        client.retrieve.assert_awaited_once_with(
+            C.QDRANT_COLLECTION, ids=[0, 1], with_payload=True, with_vectors=False
+        )
+        by_name = {name: (ok, detail) for name, ok, detail in res}
+        self.assertFalse(by_name["Q3 text 与源数据一致"][0])
+        self.assertIn("抽查 2 块", by_name["Q3 text 与源数据一致"][1])
+        self.assertFalse(by_name["Q4 必填 payload 字段齐全"][0])
+        self.assertIn("A01#002", by_name["Q4 必填 payload 字段齐全"][1])
 
 
 if __name__ == "__main__":

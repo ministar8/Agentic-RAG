@@ -101,9 +101,10 @@ def _index_meta_count() -> int | None:
 
 async def _check_collection() -> str:
     client = await vs.get_async_client()
-    if not await client.collection_exists(vs.COLLECTION):
-        raise RuntimeError(f"集合 {vs.COLLECTION} 不存在，先跑 python -m src.ingestion.indexer")
-    info = await client.get_collection(vs.COLLECTION)
+    collection = C.QDRANT_COLLECTION
+    if not await client.collection_exists(collection):
+        raise RuntimeError(f"集合 {collection} 不存在，先跑 python -m src.ingestion.indexer")
+    info = await client.get_collection(collection)
     vectors = info.config.params.vectors
     if not isinstance(vectors, models.VectorParams):
         raise RuntimeError("集合必须使用单未命名向量配置")
@@ -111,9 +112,9 @@ async def _check_collection() -> str:
         raise RuntimeError(f"集合向量维度 {vectors.size} 与配置 {C.EMBEDDING_DIM} 不符")
     if vectors.distance != models.Distance.COSINE:
         raise RuntimeError(f"集合距离度量 {vectors.distance.value} 与配置 Cosine 不符")
-    n = (await client.count(vs.COLLECTION, exact=True)).count
+    n = (await client.count(collection, exact=True)).count
     if n == 0:
-        raise RuntimeError(f"集合 {vs.COLLECTION} 为空")
+        raise RuntimeError(f"集合 {collection} 为空")
     # 只判非空会放过残缺集合：rebuild 是 drop → 分批 upsert，中断后可能只剩几十点。
     # 元数据只在全部断言通过后才写，是可信基准，有就按它核对点数。
     want = _index_meta_count()
@@ -166,7 +167,7 @@ async def _check_warmup(context: RetrievalContext | None = None) -> str:
     want = _index_meta_count()
     if want is None:
         client = await vs.get_async_client()
-        want = (await client.count(vs.COLLECTION, exact=True)).count
+        want = (await client.count(C.QDRANT_COLLECTION, exact=True)).count
     if n != want:
         raise RuntimeError(f"预热 {n} 块与元数据/集合 {want} 点不符")
     return f"{n} 块语料已预热（{r['elapsed_ms']} ms）"

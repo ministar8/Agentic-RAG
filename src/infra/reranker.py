@@ -1,18 +1,8 @@
-"""TEI 重排客户端（cross-encoder）：**只负责传输，不含排序策略**。
+"""TEI 重排客户端（cross-encoder）：仅负责异步传输与返回校验，不含排序策略。
 
-调 TEI `/rerank` 逐对打分。失败抛 `RerankError`，不返回零分、不静默降级——
-重排是排序层，静默出错会直接污染指标。
-
-与检索层的分工：
-- 本模块（infra）：HTTP、分批、顺序保持、错误翻译；
-- `retrieval/fuse.py` 的 `arerank_stage()`：混合 α、池大小、min-max 归一、
-  确定性排序——**策略留在检索链里**，因为它属于本文研究的检索策略。
-
-**只有 httpx 异步传输**：index 排列校验抽成 `_scores_from_items` 单点实现——
-那段校验是防「静默污染排序」的唯一闸门，复制一份就等于给它开了后门。
-
-排序纪律：调用方按 (-score, chunk_id) 排；阈值至少保留 1 条（pipeline 层）。
-代理由运行环境处理（`NO_PROXY`），项目不介入；客户端显式 `trust_env=False`。
+调用 TEI `/rerank` 逐对打分；失败直接抛 `RerankError`（不重试、不静默降级）。
+混合权重与重排策略留在 `retrieval/fuse.py`；客户端显式 `trust_env=False`，
+避免本机 TEI 请求被环境变量代理转发。
 """
 
 from __future__ import annotations
@@ -26,15 +16,14 @@ from src.infra import settings as C
 
 
 class RerankError(RuntimeError):
-    """重排失败。宁可停下，也不要带着假分数继续排。"""
+    """重排调用失败或返回体违反契约。"""
 
 
 def _scores_from_items(data: object, batch_size: int) -> list[float]:
-    """把 TEI 返回项还原成与请求同序的分数列表。
+    """将 TEI 返回项还原为与输入同序的分数列表。
 
-    index 必须是 0..n-1 的排列：负数会走 Python 负索引写错槽，重复/缺失会留
-    默认 0.0，浮点会被 int() 截断——都静默污染排序。条数已校验相等，故
-    「不越界 + 不重复」即等价于完整排列。
+    严格校验 `index` 构成 `0..batch_size-1` 完整排列（拦截负索引、bool、浮点、重复）
+    且 `score` 为有限值，防止静默污染排序。
     """
     if not isinstance(data, list) or len(data) != batch_size:
         got = len(data) if isinstance(data, list) else type(data)
@@ -44,13 +33,16 @@ def _scores_from_items(data: object, batch_size: int) -> list[float]:
     seen: set[int] = set()
     for item in data:
         try:
-            idx, score = item["index"], float(item["score"])
-        except (KeyError, TypeError, ValueError) as e:
+            idx, raw_score = item["index"], item["score"]
+        except (KeyError, TypeError) as e:
             raise RerankError(f"返回项格式异常: {item!r}") from e
         if isinstance(idx, bool) or not isinstance(idx, int) or not 0 <= idx < batch_size:
             raise RerankError(f"返回 index 非整数或越界: {item!r}")
         if idx in seen:
             raise RerankError(f"返回 index 重复: {idx}")
+        if isinstance(raw_score, bool) or not isinstance(raw_score, int | float):
+            raise RerankError(f"返回 score 非数值: {item!r}")
+        score = float(raw_score)
         if not math.isfinite(score):
             raise RerankError(f"返回 score 非有限值: {item!r}")
         seen.add(idx)
@@ -59,37 +51,32 @@ def _scores_from_items(data: object, batch_size: int) -> list[float]:
 
 
 async def arerank_scores(query: str, texts: list[str]) -> list[float]:
-    """重排打分：返回与 texts 等长的分数列表（越大越相关）。分批调用，顺序保持。
-
-    **不重试**：重排是排序层，重试会掩盖服务端不稳定；失败就抛 `RerankError`，
-    由上层决定降级还是报错。
+    """分批调用 `/rerank` 打分，返回与 `texts` 等长且同序的分数列表（不重试）。
 
     Args:
-        query: 用户原始查询（不是归一文本，口径见 `arerank_stage`）。
-        texts: 候选块正文，顺序即返回分数的顺序。
-
-    Returns:
-        与 texts 等长的分数列表。空输入返回空列表。
+        query: 用户原始查询。
+        texts: 候选块正文列表；空输入返回空列表。
 
     Raises:
-        ValueError: `RERANK_BATCH` 不为正（配置写错，在发请求前就失败）。
-        RerankError: HTTP 错误、连接失败或返回体不合契约。
+        ValueError: `RERANK_BATCH` 不为正。
+        RerankError: 网络/HTTP 错误或返回体不合契约。
     """
-    if C.RERANK_BATCH <= 0:
-        raise ValueError(f"RERANK_BATCH 必须为正：{C.RERANK_BATCH}")
+    batch_size = C.RERANK_BATCH
+    if batch_size <= 0:
+        raise ValueError(f"RERANK_BATCH 必须为正：{batch_size}")
     if not texts:
         return []
     out: list[float] = []
     async with httpx.AsyncClient(
         base_url=C.RERANK_URL, timeout=C.RERANK_TIMEOUT, trust_env=False
     ) as client:
-        for start in range(0, len(texts), C.RERANK_BATCH):
-            batch = texts[start : start + C.RERANK_BATCH]
+        for start in range(0, len(texts), batch_size):
+            batch = texts[start : start + batch_size]
             try:
                 resp = await client.post(
                     "/rerank", json={"query": query, "texts": batch, "truncate": True}
                 )
-            except (httpx.TimeoutException, httpx.TransportError) as e:
+            except (httpx.HTTPError, httpx.InvalidURL) as e:
                 raise RerankError(f"连接失败（TEI rerank 是否在 {C.RERANK_URL}？）: {e}") from e
             if resp.status_code >= 400:
                 raise RerankError(f"HTTP {resp.status_code}: {resp.text[:200]}")

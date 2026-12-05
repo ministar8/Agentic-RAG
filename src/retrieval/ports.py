@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Any, Protocol
+from collections.abc import Sequence
+from typing import Protocol
 
 import numpy as np
 from qdrant_client import models
+
+from src.retrieval.contracts import Candidate, ChunkRow
 
 
 class Embedder(Protocol):
@@ -19,7 +22,7 @@ class Embedder(Protocol):
 class CorpusScanner(Protocol):
     """扫描向量库中的完整语料。"""
 
-    async def scan(self) -> list[dict[str, Any]]:
+    async def scan(self) -> Sequence[ChunkRow]:
         """返回完整语料行。"""
         ...
 
@@ -38,7 +41,7 @@ class VectorStore(CorpusScanner, Protocol):
         exact: bool,
         top_k: int,
         query_filter: models.Filter | None = None,
-    ) -> list[dict[str, Any]]:
+    ) -> Sequence[Candidate]:
         """按确定性顺序检索候选。"""
         ...
 

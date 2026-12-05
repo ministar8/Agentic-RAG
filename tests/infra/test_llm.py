@@ -189,8 +189,6 @@ class _ModelTestCase(unittest.TestCase):
                 },
             )
         )
-        llm.get_chat_model.cache_clear()
-        self.addCleanup(llm.get_chat_model.cache_clear)
 
     def client(self, **kwargs):
         return llm.OpenAICompatibleChat(
@@ -298,9 +296,9 @@ class ModelTests(_ModelTestCase):
 
     def test_selected_model_overrides_default_stub_without_mutating_settings(self):
         with patch.object(llm.C, "LLM_PROVIDER", "stub"):
-            client = llm.get_chat_model("deepseek", "same-deepseek")
+            client = llm.build_chat_model("deepseek", "same-deepseek")
             self.assertEqual(client.model, "same-deepseek")
-            self.assertIsInstance(llm.get_chat_model(), llm.StubChat)
+            self.assertIsInstance(llm.build_chat_model(), llm.StubChat)
             self.assertEqual(llm.C.LLM_PROVIDER, "stub")
         self.assertEqual(llm.C.LLM_BASE_URL, "https://example.test/v1")
         self.assertEqual(llm.C.LLM_API_KEY, "test-secret-key")
@@ -322,34 +320,21 @@ class ModelTests(_ModelTestCase):
                 with self.assertRaisesRegex(llm.LLMError, "extra_body"):
                     llm.build_chat_model("deepseek", "same-deepseek")
 
-    def test_cache_is_keyed_by_channel_and_model(self):
-        aliyun = llm.get_chat_model("aliyun", "same-deepseek")
-        official = llm.get_chat_model("deepseek", "same-deepseek")
-        self.assertIs(aliyun, llm.get_chat_model("aliyun", "same-deepseek"))
-        self.assertIs(official, llm.get_chat_model("deepseek", "same-deepseek"))
+    def test_same_model_name_across_channels_uses_separate_credentials(self):
+        aliyun = llm.build_chat_model("aliyun", "same-deepseek")
+        official = llm.build_chat_model("deepseek", "same-deepseek")
         self.assertIsNot(aliyun, official)
         self.assertEqual(aliyun.model, official.model)
         self.assertNotEqual(aliyun.base_url, official.base_url)
         self.assertNotEqual(aliyun.api_key, official.api_key)
-        self.assertIsNot(aliyun, llm.build_chat_model("aliyun", "same-deepseek"))
 
     def test_same_channel_models_share_connection_not_client(self):
-        qwen = llm.get_chat_model("aliyun", "qwen-test")
-        deepseek = llm.get_chat_model("aliyun", "same-deepseek")
-        self.assertIs(qwen, llm.get_chat_model("aliyun", "qwen-test"))
+        qwen = llm.build_chat_model("aliyun", "qwen-test")
+        deepseek = llm.build_chat_model("aliyun", "same-deepseek")
         self.assertIsNot(qwen, deepseek)
         self.assertNotEqual(qwen.model, deepseek.model)
         self.assertEqual(qwen.base_url, deepseek.base_url)
         self.assertEqual(qwen.api_key, deepseek.api_key)
-
-    def test_failed_configuration_is_not_cached(self):
-        with patch.dict("os.environ", {"DEEPSEEK_API_KEY": ""}):
-            with self.assertRaises(llm.LLMError):
-                llm.get_chat_model("deepseek", "same-deepseek")
-        self.assertEqual(llm.get_chat_model.cache_info().currsize, 0)
-        self.assertIsInstance(
-            llm.get_chat_model("deepseek", "same-deepseek"), llm.OpenAICompatibleChat
-        )
 
     def test_parallel_model_selection_keeps_channels_separate(self):
         selections = [
@@ -359,7 +344,7 @@ class ModelTests(_ModelTestCase):
             ("xiaomi", "mimo-test"),
         ] * 10
         with ThreadPoolExecutor(max_workers=4) as executor:
-            clients = list(executor.map(lambda pair: llm.get_chat_model(*pair), selections))
+            clients = list(executor.map(lambda pair: llm.build_chat_model(*pair), selections))
         for (channel, model), client in zip(selections, clients):
             self.assertEqual(client.model, model)
             self.assertEqual(client.base_url, self.configs[channel]["base_url"])
@@ -382,6 +367,7 @@ class ModelTests(_ModelTestCase):
             '{"model":"other"}',
             '{"messages":[]}',
             '{"n":2}',
+            '{"n":true}',
             '{"tools":[]}',
             '{"tool_choice":"required"}',
         ):
@@ -429,15 +415,50 @@ class ModelTests(_ModelTestCase):
         self.assertNotIn("test-secret-key", repr(client))
         self.assertNotIn("api_key", client.model_dump())
 
+    def test_error_detail_with_empty_api_key_does_not_corrupt_text(self):
+        client = llm.OpenAICompatibleChat(
+            model="test-model",
+            base_url="https://example.test/v1/",
+            api_key="",
+        )
+        self.assertEqual(client._error_detail("bad gateway"), "bad gateway")
 
-class StubStatelessTests(unittest.TestCase):
-    """M1 回归：stub 被 @cache 复用，任何累积型字段都会无界增长。"""
+    def test_extra_body_is_shallow_copied_from_channel_config(self):
+        self.configs["aliyun"]["models"]["qwen-test"]["extra_body"] = {"enable_thinking": False}
+        client = llm.build_chat_model("aliyun", "qwen-test")
+        client.extra_body["injected"] = True
+        self.assertNotIn("injected", self.configs["aliyun"]["models"]["qwen-test"]["extra_body"])
 
-    def test_cached_instance_does_not_accumulate_state(self):
+    def test_parse_tool_calls_rejects_non_list_and_non_string_id(self):
+        client = self.client()
+        with self.assertRaisesRegex(llm.LLMError, "不是数组"):
+            client._parse_tool_calls({"id": "c1"})
+        with self.assertRaisesRegex(llm.LLMError, "id 不是文本"):
+            client._parse_tool_calls(
+                [{"id": 123, "function": {"name": "rag_search", "arguments": "{}"}}]
+            )
+
+    def test_aopen_translates_invalid_url_to_llm_error(self):
         import asyncio
 
-        m = llm.get_chat_model("stub")
-        self.assertIs(m, llm.get_chat_model("stub"), "应命中缓存复用同一实例")
+        client = llm.OpenAICompatibleChat(
+            model="test-model",
+            base_url="http://[::1",
+            api_key="k",
+            retries=0,
+            backoff=0,
+        )
+        with self.assertRaisesRegex(llm.LLMError, "请求地址非法"):
+            asyncio.run(client.ainvoke([HumanMessage(content="问题")]))
+
+
+class StubStatelessTests(unittest.TestCase):
+    """M1 回归：stub 实例必须无状态，任何累积型字段都会导致复用时无界增长。"""
+
+    def test_reused_instance_does_not_accumulate_state(self):
+        import asyncio
+
+        m = llm.build_chat_model("stub")
         before = m.model_dump()
 
         async def drain_once() -> None:
@@ -491,7 +512,7 @@ class StubStatelessTests(unittest.TestCase):
     def test_concurrent_invocations_do_not_cross_talk(self):
         import asyncio
 
-        m = llm.get_chat_model("stub")
+        m = llm.build_chat_model("stub")
         inputs = ["基本存款账户开立需要什么材料", "企业开立基本存款账户需要什么材料"] * 20
 
         async def gather_all() -> list[str]:
@@ -520,6 +541,43 @@ class StubStatelessTests(unittest.TestCase):
         out = asyncio.run(m.ainvoke(msgs)).content
         self.assertIn("[1]", out, "应返回答案，不是路由输出")
         self.assertNotIn("恒判业务问题", out)
+
+    def test_multi_turn_tool_call_ignores_previous_turn_tool_message(self):
+        """回归：多轮对话第 2 轮不得被第 1 轮的 ToolMessage 误导而跳过 rag_search。"""
+        import asyncio
+
+        from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+
+        class _Tool:
+            def __init__(self, name: str) -> None:
+                self.name = name
+
+        model = llm.StubChat().bind_tools([_Tool("rag_search"), _Tool("AnswerDraft")])
+        history = [
+            HumanMessage(content="第一轮问题"),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {"name": "rag_search", "args": {"query": "第一轮问题"}, "id": "call-1"}
+                ],
+            ),
+            ToolMessage(content="第一轮证据", tool_call_id="call-1"),
+            AIMessage(content="第一轮回答 [1]"),
+            HumanMessage(content="第二轮问题"),
+        ]
+        reply = asyncio.run(model.ainvoke(history))
+        self.assertEqual(len(reply.tool_calls), 1)
+        self.assertEqual(reply.tool_calls[0]["name"], "rag_search")
+        self.assertEqual(reply.tool_calls[0]["args"], {"query": "第二轮问题"})
+
+        after_turn2_tool = [
+            *history,
+            reply,
+            ToolMessage(content="第二轮证据", tool_call_id="stub-call-1"),
+        ]
+        final = asyncio.run(model.ainvoke(after_turn2_tool))
+        self.assertEqual(len(final.tool_calls), 1)
+        self.assertEqual(final.tool_calls[0]["name"], "AnswerDraft")
 
 
 class _FakeAsyncConn:
@@ -850,6 +908,120 @@ class AsyncTransportTests(_ModelTestCase):
 
         with patch.object(llm.C, "LLM_PROVIDER", "stub"):
             self.assertIn("stub", asyncio.run(health._check_llm(probe=True)))
+
+    def test_aopen_closes_client_when_cancelled_during_send(self):
+        import asyncio
+
+        closed = []
+
+        class _CancellingClient:
+            def __init__(self, **kwargs):
+                pass
+
+            def build_request(self, method, url, **kwargs):
+                return (method, url)
+
+            async def send(self, req, stream=True):
+                raise asyncio.CancelledError
+
+            async def aclose(self):
+                closed.append(True)
+
+        client = self.client().model_copy(update={"retries": 1})
+        with patch.object(llm.httpx, "AsyncClient", _CancellingClient):
+            with self.assertRaises(asyncio.CancelledError):
+                asyncio.run(client._aopen({"model": "x", "messages": []}))  # noqa: SLF001
+        self.assertEqual(len(closed), 1, "取消时必须关闭已建的 AsyncClient")
+
+    def test_aopen_5xx_aread_timeout_closes_and_retries(self):
+        import asyncio
+
+        import httpx
+
+        events = []
+
+        class _BrokenResp:
+            status_code = 503
+
+            async def aread(self):
+                raise httpx.ReadTimeout("body timeout")
+
+            async def aclose(self):
+                events.append("resp_closed")
+
+        class _FakeClient:
+            def __init__(self, **kwargs):
+                pass
+
+            def build_request(self, method, url, **kwargs):
+                return (method, url)
+
+            async def send(self, req, stream=True):
+                return _BrokenResp()
+
+            async def aclose(self):
+                events.append("client_closed")
+
+        client = self.client().model_copy(update={"retries": 1, "backoff": 0})
+        with patch.object(llm.httpx, "AsyncClient", _FakeClient):
+            with self.assertRaises(llm.LLMError) as cm:
+                asyncio.run(client._aopen({"model": "x", "messages": []}))  # noqa: SLF001
+        self.assertTrue(cm.exception.retryable)
+        self.assertEqual(events, ["resp_closed", "client_closed"] * 2)
+
+    def test_aopen_4xx_aread_timeout_closes_and_fails_immediately(self):
+        import asyncio
+
+        import httpx
+
+        events = []
+
+        class _BrokenResp:
+            status_code = 400
+
+            async def aread(self):
+                raise httpx.ReadTimeout("body timeout")
+
+            async def aclose(self):
+                events.append("resp_closed")
+
+        class _FakeClient:
+            def __init__(self, **kwargs):
+                pass
+
+            def build_request(self, method, url, **kwargs):
+                return (method, url)
+
+            async def send(self, req, stream=True):
+                return _BrokenResp()
+
+            async def aclose(self):
+                events.append("client_closed")
+
+        client = self.client().model_copy(update={"retries": 2, "backoff": 0})
+        with patch.object(llm.httpx, "AsyncClient", _FakeClient):
+            with self.assertRaises(llm.LLMError) as cm:
+                asyncio.run(client._aopen({"model": "x", "messages": []}))  # noqa: SLF001
+        self.assertFalse(cm.exception.retryable)
+        self.assertEqual(events, ["resp_closed", "client_closed"])
+
+    def test_async_conn_aclose_closes_client_even_if_response_close_fails(self):
+        import asyncio
+
+        client_closed = []
+
+        class _BadResp:
+            async def aclose(self):
+                raise RuntimeError("resp close boom")
+
+        class _Client:
+            async def aclose(self):
+                client_closed.append(True)
+
+        conn = llm._AsyncConn(_Client(), _BadResp())  # noqa: SLF001
+        with self.assertRaisesRegex(RuntimeError, "resp close boom"):
+            asyncio.run(conn.aclose())
+        self.assertEqual(client_closed, [True])
 
 
 def _content(chunk) -> str:

@@ -23,6 +23,7 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
 
 from src.infra.llm import build_chat_model
+from src.infra.logging import setup_logging
 from src.retrieval.context import RetrievalContext
 from src.tools.contracts import TraceRecorder
 
@@ -179,7 +180,7 @@ async def _main() -> int:
     parser.add_argument("--stream", action="store_true", help="逐 token 打印，而不是整段 JSON")
     args = parser.parse_args()
 
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
+    setup_logging()
     kwargs = {"session_id": args.session_id, "channel_id": args.channel_id, "model": args.model}
     if args.stream:
         async for kind, payload in astream(args.query, **kwargs):

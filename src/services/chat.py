@@ -311,7 +311,7 @@ class ChatService:
 
         构造失败不在这里抛：紧接着 `astream` 会用同一份配置报出真正的错误，
         这里提前失败只会把「配置错」伪装成「流开始失败」，还少一帧上下文。
-        `get_chat_model` 带 cache，这里的构造不会产生第二个客户端。
+        客户端构造只做轻量配置校验与对象初始化（不建网络连接），无连接池开销。
         """
         try:
             return _client_label(self.model_factory(command.channel_id, command.model))

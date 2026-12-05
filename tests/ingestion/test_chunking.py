@@ -7,13 +7,16 @@
 
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
+from typing import NotRequired, get_origin, get_type_hints
 from unittest.mock import patch
 
 from src.infra import settings as C
-from src.ingestion.chunking import make_chunks, read_md
+from src.ingestion import chunking, contract
+from src.ingestion.chunking import make_chunks, mark_duplicates, read_md
 from src.ingestion.contract import ChunkDataError, doc_sort_key, load_chunks, validate_chunks
 
 # 行号（1-based）：1..6 是 front matter，7 起是正文，9 是页标记
@@ -158,6 +161,66 @@ class ChunkContractTests(unittest.TestCase):
             with patch.object(C, "CHUNKS", path), self.assertRaises(ChunkDataError):
                 load_chunks()
 
+    def test_load_reports_actual_line_number_after_blank_lines(self) -> None:
+        bad = self._chunk()
+        bad["page_start"] = 0
+        lines = [
+            json.dumps(self._meta(n_docs=1, n_chunks=1), ensure_ascii=False),
+            "",
+            "   ",
+            json.dumps(bad, ensure_ascii=False),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "chunks.jsonl"
+            path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            with patch.object(C, "CHUNKS", path), self.assertRaises(ChunkDataError) as ctx:
+                load_chunks()
+        self.assertIn("第 4 行", str(ctx.exception))
+
+    def test_missing_meta_fields_do_not_duplicate_type_errors(self) -> None:
+        with self.assertRaises(ChunkDataError) as ctx:
+            validate_chunks({"_type": "meta"}, [self._chunk()])
+        msg = str(ctx.exception)
+        self.assertIn("（1 项）", msg)
+        self.assertIn("meta 缺字段", msg)
+        self.assertNotIn("meta.n_docs 不是非负整数", msg)
+        self.assertNotIn("meta.n_chunks 不是非负整数", msg)
+        self.assertNotIn("meta.md_manifest_sha256 不是", msg)
+
+    def test_error_truncation_count_excludes_ellipsis_and_only_marks_remaining(self) -> None:
+        def _bad_chunk(idx: int) -> dict:
+            c = self._chunk()
+            c["chunk_id"] = f"A01#{idx:03d}"
+            c["page_start"] = 0
+            return c
+
+        # 恰好 8 行各错 1 项：后面无剩余行，不应误印省略提示，项数仍为 8。
+        eight = [_bad_chunk(i) for i in range(1, 9)]
+        with self.assertRaises(ChunkDataError) as ctx8:
+            validate_chunks(self._meta(n_docs=1, n_chunks=8), eight)
+        self.assertIn("（8 项）", str(ctx8.exception))
+        self.assertNotIn("后续错误省略", str(ctx8.exception))
+
+        # 10 行各错 1 项：第 8 行触发截断，提示省略，但项数仍为 8 而非 9。
+        ten = [_bad_chunk(i) for i in range(1, 11)]
+        with self.assertRaises(ChunkDataError) as ctx10:
+            validate_chunks(self._meta(n_docs=1, n_chunks=10), ten)
+        self.assertIn("（8 项）", str(ctx10.exception))
+        self.assertIn("后续错误省略", str(ctx10.exception))
+
+    def test_chunk_record_typeddict_matches_validation_constants(self) -> None:
+        hints = get_type_hints(contract.ChunkRecord, include_extras=True)
+        optional = {k for k, tp in hints.items() if get_origin(tp) is NotRequired}
+        required = set(hints) - optional
+        self.assertEqual(set(contract.REQUIRED_FIELDS), required)
+        self.assertEqual(set(contract._OPTIONAL_STRING_FIELDS), optional)
+        covered_required = (
+            set(contract._STRING_FIELDS)
+            | set(contract._POSITIVE_INT_FIELDS)
+            | {"section_span", "char_len", "is_template"}
+        )
+        self.assertEqual(covered_required, set(contract.REQUIRED_FIELDS))
+
 
 class DocSortKeyTests(unittest.TestCase):
     """M9：排序键对非规范文件名不得抛异常，合法名顺序必须与旧实现一致。
@@ -179,6 +242,64 @@ class DocSortKeyTests(unittest.TestCase):
         legacy = sorted(paths, key=lambda p: int(p.name.split("_")[0][1:]))
         new = sorted(paths, key=doc_sort_key)
         self.assertEqual([p.name for p in legacy], [p.name for p in new])
+
+
+class DuplicateAndMainGuardTests(unittest.TestCase):
+    """近重复聚类统计一致性与空切块门禁防护。"""
+
+    @staticmethod
+    def _chunk(doc_id: str, idx: int, text: str) -> contract.ChunkRecord:
+        return {
+            "chunk_id": f"{doc_id}#{idx:03d}",
+            "doc_id": doc_id,
+            "doc_title": "测试规程",
+            "status": "现行有效",
+            "section": "一、目的",
+            "section_span": [],
+            "text": text,
+            "char_len": len(text),
+            "page_start": 1,
+            "line_start": 7,
+            "line_end": 7,
+            "source_md_sha256": "a" * 64,
+            "dup_group": "",
+            "is_template": False,
+        }
+
+    def test_mark_duplicates_counts_pairs_and_template_threshold(self) -> None:
+        tpl_text = "本制度适用于对公账户开立与变更操作全流程管理规范。"
+        ver_text = "工程款专用账户监管协议审核与资金拨付细则要求说明。"
+        uniq_text = "完全独立的条款内容，不与其他文档共享连续短语片段。"
+        chunks = [
+            *(self._chunk(f"A{i:02d}", 1, tpl_text) for i in range(1, 6)),
+            self._chunk("A10", 1, ver_text),
+            self._chunk("A11", 1, ver_text),
+            self._chunk("A12", 1, uniq_text),
+        ]
+        stats = mark_duplicates(chunks)
+        # 5 块模板组形成 C(5,2)=10 对，2 块版本组形成 1 对，共 11 对。
+        self.assertEqual(stats, {"pairs": 11, "groups": 2, "blocks": 7, "templates": 5})
+        self.assertTrue(all(c["is_template"] for c in chunks[:5]))
+        self.assertTrue(all(c["dup_group"] and not c["is_template"] for c in chunks[5:7]))
+        self.assertEqual(chunks[7]["dup_group"], "")
+        self.assertFalse(chunks[7]["is_template"])
+
+    def test_main_returns_1_without_crashing_when_all_md_bodies_are_empty(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            md_dir = Path(tmp) / "documents"
+            md_dir.mkdir()
+            (md_dir / "A01_空正文.md").write_text(
+                "---\ndoc_id: 'A01'\nstatus: '现行有效'\n---\n\n", encoding="utf-8"
+            )
+            chunks_path = Path(tmp) / "chunks.jsonl"
+            with (
+                patch.object(C, "MD_DIR", md_dir),
+                patch.object(C, "CHUNKS", chunks_path),
+                patch("builtins.print"),
+            ):
+                rc = chunking.main()
+            self.assertEqual(rc, 1)
+            self.assertFalse(chunks_path.exists())
 
 
 if __name__ == "__main__":

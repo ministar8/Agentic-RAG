@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Any, cast
-
 import numpy as np
 from qdrant_client import models
 
 from src.infra import embeddings, reranker, vectorstore
+from src.infra.vectorstore import ScannedChunk, VectorHit
 
 
 class HttpEmbedder:
@@ -23,7 +22,7 @@ class QdrantVectorStore:
 
     def build_filter(self, **eq_fields: str | int | bool | None) -> models.Filter | None:
         """构造元数据等值过滤器。"""
-        return vectorstore.build_filter(**cast(dict[str, str | None], eq_fields))
+        return vectorstore.build_filter(**eq_fields)
 
     async def search(
         self,
@@ -32,13 +31,13 @@ class QdrantVectorStore:
         exact: bool,
         top_k: int,
         query_filter: models.Filter | None = None,
-    ) -> list[dict[str, Any]]:
+    ) -> list[VectorHit]:
         """检索向量候选。"""
         return await vectorstore.asearch(
             query_vec, exact=exact, top_k=top_k, query_filter=query_filter
         )
 
-    async def scan(self) -> list[dict[str, Any]]:
+    async def scan(self) -> list[ScannedChunk]:
         """扫描完整语料。"""
         return await vectorstore.ascan_points()
 

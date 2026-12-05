@@ -1,14 +1,12 @@
 """按节切块：`documents/*.md` → `chunks.jsonl`，并做跨文档近重复标注。
 
-切分顺序即优先级：
+切分流水线：
+1. 以 `## ` 二级标题为基本单元顺序装箱，允许短节合并跨节（其余节名记入 `section_span`）；
+2. 累计超 `MAX_CHARS` 或已达 `TARGET_CHARS` 时封块；
+3. 仍超 `HARD_MAX` 的块按行硬切（单行自身超限直接报错，不静默截断）；
+4. 短于 `MIN_CHARS` 的碎块在不超 `MAX_CHARS` 时向前合并。
 
-1. 以 `## ` 二级标题为最小边界，按节顺序装箱：节是不可再分的最小单位，但短节会与相邻
-   节合成一块，因此块可以跨节，跨到的其余节名记在 `section_span`；
-2. 装满即切：累计超过 `MAX_CHARS`、或已达 `TARGET_CHARS` 就另起一块；
-3. 仍超 `HARD_MAX` 的块按行硬切，单行自身超限则直接报错，不做静默截断；
-4. 短于 `MIN_CHARS` 的碎块向前合并（受 `MAX_CHARS` 约束），减少无信息量的残块。
-
-切完再检测近重复，把模板段打上 `dup_group`/`is_template`，供排序层降权或组内限量。
+切分后以 8-gram 倒排 + 并查集标注 `dup_group` / `is_template`，供排序层降权或限量。
 """
 
 from __future__ import annotations
@@ -21,39 +19,39 @@ from datetime import datetime
 from pathlib import Path
 
 from src.infra import settings as C
-from src.ingestion.contract import ChunkRecord, doc_sort_key, md_manifest_digest, sha256_text
+from src.ingestion.contract import (
+    ChunkRecord,
+    doc_sort_key,
+    md_manifest_digest,
+    sha256_text,
+    validate_chunks,
+)
 
-# 块长三档：TARGET 是理想值，MAX 是装载边界（超过就另起块），HARD_MAX 是绝对天花板
-# （超过才按行硬切），MIN 以下视为碎块、向前合并。
+# 块长阈值：TARGET 为封块目标，MAX 为装箱上限，HARD_MAX（留 30 字缓冲避免单节微超即拆）
+# 为硬切天花板，低于 MIN 视为碎块向前合并。
 TARGET_CHARS = 400
 MAX_CHARS = 600
-# HARD_MAX 只比 MAX_CHARS 高 30：单节自身略超 600 时（601–630 这一段），硬切会把一个
-# 完整节拆成两块更碎的，得不偿失；超过 630 才值得切。
 HARD_MAX = 630
 MIN_CHARS = 150
-# 只认 `## ` 二级标题为节边界：一级标题是文档名，三级以下常是条目内部细分，
-# 切到那一层会把一条制度拆成互不相关的小块。
+# 仅认 `## ` 为节边界：一级为文档名，三级以下为条目细分。
 SECTION_PREFIX = "## "
-# 页码标记由 loaders 写在正文里，形如 `<!-- page:3 -->`，切块后用于回溯起始页码。
+# loaders 写入的页码标记，用于回溯块起始页码。
 PAGE_RE = re.compile(r"^<!-- page:(\d+) -->$")
 
 
 def read_md(path: Path) -> tuple[dict[str, str], list[str], list[int], list[int]]:
-    """拆开 front matter 与正文，并给每行记上所属页码与原始行号。
+    """解析 Markdown 的 front matter 与正文，并记录每行对应的页码和原始行号。
 
-    页码标记行本身不进正文，只更新「当前页码」；因此正文行永远携带它之前最近的
-    `page:N`，切块时据此回填 `page_start`，不必回头再读 PDF。
+    `<!-- page:N -->` 标记行不进入正文，仅更新当前页码供后续行继承。
 
     Args:
-        path: 已清洗过的 md 路径，首行必须是 `---`。
+        path: 已清洗的 Markdown 路径（首行须为 `---`）。
 
     Returns:
-        `(meta, body, pages, line_nums)`：`meta` 是 front matter 键值对（值已去掉外层
-        引号），`body` 是剔除 front matter 与页码标记后的正文行，`pages`/`line_nums`
-        与 `body` 等长，分别是对应页码与原始文件行号。
+        `(meta, body, pages, line_nums)`：`pages` 与 `line_nums` 与 `body` 等长。
 
     Raises:
-        ValueError: 缺少 front matter，或 front matter 未闭合。
+        ValueError: 缺少或未闭合 front matter。
     """
     raw = path.read_text(encoding="utf-8")
     lines = raw.splitlines()
@@ -85,17 +83,15 @@ def read_md(path: Path) -> tuple[dict[str, str], list[str], list[int], list[int]
 
 
 def split_sections(body: list[str]) -> list[tuple[str, int, int]]:
-    """把正文切成 `(节名, 起始行, 结束行)` 区间，行号左闭右开。
+    """将正文划分为 `(节名, 起始行, 结束行)` 左闭右开区间。
 
-    首个 `## ` 之前的正文（通常是文档标题区或前言）不单独成块：它会被并入第一个有名字
-    的节，避免开头冒出一个无名小块、`section` 字段为空。整篇没有节时返回一个覆盖全文
-    的空名区间，让后续装箱仍有边界可用。
+    首个 `## ` 前的前言并入第一节；全文无 `## ` 时返回覆盖全文的空名区间。
 
     Args:
-        body: 正文行列表，行号即列表下标。
+        body: 正文行列表。
 
     Returns:
-        节区间列表；节名不含 `## ` 前缀，首节的起始行可能为 0（含前言）。
+        节区间列表（节名不含 `## ` 前缀）。
     """
     marks: list[tuple[int, str]] = []
     for i, line in enumerate(body):
@@ -120,24 +116,7 @@ def split_sections(body: list[str]) -> list[tuple[str, int, int]]:
 
 
 def span_chars(body: list[str], start: int, end: int) -> int:
-    r"""返回区间内正文的字符数（含行间换行符）。
-
-    与 `make_chunks` 里 `len("\n".join(...))` 的口径一致：换行符计入长度，否则装载
-    判断与 `char_len` 会各算各的，块大小断言永远差几个字对不上。
-
-    Args:
-        body: 正文行列表。
-        start: 起始行下标（含）。
-        end: 结束行下标（不含）；`end <= start` 时结果按空区间处理。
-
-    Returns:
-        该区间的字符数，不会为负。
-    """
-    return len("\n".join(body[start:end]))
-
-
-def trim(body: list[str], start: int, end: int) -> tuple[int, int]:
-    """削掉区间首尾的空白行，只挪边界、不动内容。
+    r"""返回 `body[start:end]` 用换行拼接后的字符数，与 `char_len` 计算口径一致。
 
     Args:
         body: 正文行列表。
@@ -145,8 +124,21 @@ def trim(body: list[str], start: int, end: int) -> tuple[int, int]:
         end: 结束行下标（不含）。
 
     Returns:
-        `(start, end)`：首尾空白行被剔除后的区间；全为空白时返回 `start >= end`，
-        由调用方按空块跳过。
+        区间字符数。
+    """
+    return len("\n".join(body[start:end]))
+
+
+def trim(body: list[str], start: int, end: int) -> tuple[int, int]:
+    """裁剪区间首尾的空白行；全为空白时返回 `start >= end`。
+
+    Args:
+        body: 正文行列表。
+        start: 起始行下标（含）。
+        end: 结束行下标（不含）。
+
+    Returns:
+        裁剪后的 `(start, end)`。
     """
     while start < end and not body[start].strip():
         start += 1
@@ -156,20 +148,16 @@ def trim(body: list[str], start: int, end: int) -> tuple[int, int]:
 
 
 def build(body: list[str]) -> list[tuple[int, int]]:
-    """按节装箱得到块的行区间，必要时按行硬切。
-
-    两遍处理：先按节贪心累加，超 `MAX_CHARS` 或已达 `TARGET_CHARS` 就封块；再把仍超过
-    `HARD_MAX` 的块按行重切。
+    """按节贪心装箱生成块行区间，超 `HARD_MAX` 时按行硬切。
 
     Args:
         body: 正文行列表。
 
     Returns:
-        行区间列表，顺序即块的顺序，区间左闭右开。
+        有序的左闭右开行区间列表。
 
     Raises:
-        ValueError: 单行正文自身超过 `HARD_MAX`——硬切无法把一行再拆，这里选择报错而非
-            截断，否则会静默丢字，C2 的「块文本是 md 子串」断言也就失去意义。
+        ValueError: 单行自身超过 `HARD_MAX`（拒绝静默截断以保正文完整）。
     """
     blocks: list[tuple[int, int]] = []
     cur: tuple[int, int] | None = None
@@ -181,8 +169,7 @@ def build(body: list[str]) -> list[tuple[int, int]]:
             continue
         size = span_chars(body, s, e)
 
-        # 已达目标值就封块，不等装到上限：块越贴近上限，命中后能提供的上下文越杂，
-        # 400 字左右的块在「够回答」与「够聚焦」之间更平衡。
+        # 达到 TARGET_CHARS 即封块，兼顾上下文完整度与语义聚焦。
         if cur and (n + size > MAX_CHARS or n >= TARGET_CHARS):
             blocks.append(cur)
             cur, n = None, 0
@@ -205,8 +192,7 @@ def build(body: list[str]) -> list[tuple[int, int]]:
             if span_chars(body, a, a + 1) > HARD_MAX:
                 raise ValueError(f"正文第 {a} 行超过 {HARD_MAX} 字，无法按行硬切")
             b = a + 1
-            # 续块按 MAX_CHARS 收口而不是贴着 HARD_MAX：这样续块与普通块共用一套容量
-            # 口径，块长分布不会被少数硬切块拉出第二峰。
+            # 硬切续块按 MAX_CHARS 收口，保持与普通块一致的块长分布。
             while b < e and span_chars(body, a, b + 1) <= MAX_CHARS:
                 b += 1
             out.append((a, b))
@@ -215,18 +201,14 @@ def build(body: list[str]) -> list[tuple[int, int]]:
 
 
 def merge_short(body: list[str], blocks: list[tuple[int, int]]) -> list[tuple[int, int]]:
-    """把短于 `MIN_CHARS` 的块并入前一块，合并后不得超过 `MAX_CHARS`。
-
-    只向前合并不向后：向后合并会把下一节的引言拖进本节，跨节之后 `section` 字段
-    只能记第一节，溯源反而更含糊。
+    """将短于 `MIN_CHARS` 的块向前并入前一块（仅当合并后 ≤ `MAX_CHARS`）。
 
     Args:
         body: 正文行列表。
-        blocks: `build` 产出的行区间。
+        blocks: `build` 产出的行区间列表。
 
     Returns:
-        合并后的行区间列表。合并会越界的碎块原样保留，交给 main 的 C3c 断言统计
-        （容忍 ≤5 块），不在这里为了凑数强行联合。
+        合并后的行区间列表；合并会越界的碎块原样保留（由 C3c 断言监控）。
     """
     out: list[tuple[int, int]] = []
     for s, e in blocks:
@@ -240,18 +222,15 @@ def merge_short(body: list[str], blocks: list[tuple[int, int]]) -> list[tuple[in
 
 
 def sections_in(body: list[str], start: int, end: int) -> list[str]:
-    """返回区块覆盖到的节名，首个为主节，其余为跨节部分。
-
-    块内没有标题行时（硬切产生的续块），向上找最近的 `## ` 标题充数，保证 `section`
-    既不为空、也不会随切分位置漂移。
+    """提取区间覆盖的节名列表；块内无标题（硬切续块）时向上继承最近的 `## ` 节名。
 
     Args:
         body: 正文行列表。
-        start: 块起始行下标（含）。
-        end: 块结束行下标（不含）。
+        start: 起始行下标（含）。
+        end: 结束行下标（不含）。
 
     Returns:
-        至少一个元素的节名列表；全文无节的文档返回 `[""]`。
+        至少含一个元素的节名列表；全文无节时返回 `[""]`。
     """
     names = [
         body[i].strip()[len(SECTION_PREFIX) :].strip()
@@ -275,24 +254,22 @@ def make_chunks(
     line_nums: list[int],
     md_sha: str,
 ) -> list[ChunkRecord]:
-    """把一份 md 组装成块字典列表，字段口径与 `chunks.jsonl` 契约一致。
+    """将单份 Markdown 切分并组装为符合 `ChunkRecord` 契约的块列表。
 
     Args:
-        doc_id: 文档编号（如 `A01`），用作 `chunk_id` 前缀。
-        meta: front matter 键值对；缺键时对应字段落空串而不是报错，因为业务字段的
-            完整性由 loaders 的断言负责，这里只做搬运。
-        body: 正文行列表，已去掉 front matter 与页码标记。
-        pages: 与 `body` 等长的页码列表，供 `page_start` 取值。
-        line_nums: 与 `body` 等长的原始文件行号，供 `line_start`/`line_end` 溯源。
-        md_sha: 该 md 全文的 SHA-256，写进每块，用于判断块是否来自当前版本。
+        doc_id: 文档编号，用作 `chunk_id` 前缀（形如 `A01#001`）。
+        meta: front matter 元数据字典。
+        body: 去除 front matter 与页码标记后的正文行。
+        pages: 与 `body` 等长的页码列表。
+        line_nums: 与 `body` 等长的原始文件行号。
+        md_sha: 源 Markdown 全文 SHA-256。
 
     Returns:
-        块字典列表，顺序与正文顺序一致，`chunk_id` 形如 `A01#001`。
+        按正文顺序排列的 `ChunkRecord` 列表。
     """
     chunks: list[ChunkRecord] = []
     for idx, (s, e) in enumerate(merge_short(body, build(body)), 1):
-        # 主节与跨节分开存：`section` 保持单值、可精确匹配，跨节名放 `section_span` 供
-        # 展示时拼回路径；合成「甲 / 乙」这种复合值会让等值匹配与分组统计一起失配。
+        # 主节与跨节分存，确保 section 可用于精确等值过滤。
         names = sections_in(body, s, e)
         text = "\n".join(body[s:e])
         chunks.append(
@@ -310,8 +287,7 @@ def make_chunks(
                 "section_span": names[1:],
                 "text": text,
                 "char_len": len(text),
-                # 整篇只剩 front matter 时 pages 为空，兜底第 1 页而非 0：页码在下游
-                # 一律按 1 起算，出现 0 会让溯源逻辑多一个特例。
+                # 兜底第 1 页而非 0，保持下游页码一律 1-based。
                 "page_start": pages[s] if s < len(pages) else 1,
                 "line_start": line_nums[s],
                 "line_end": line_nums[e - 1],
@@ -323,44 +299,31 @@ def make_chunks(
     return chunks
 
 
-# 8-gram 重叠率达到 90% 才判为同一重复组：留一成余量吸收页码改号、错别字级差异；
-# 低于这个比例的多是同主题的不同条款，归并会让排序层误伤有效召回。
+# 8-gram 重叠率阈值（0.90 吸收少量改号/错别字差异）。
 DUP_OVERLAP = 0.90
-# 模板段要求同一重复组横跨 >=5 份文档：只跨少数几份的多是同一制度的版本迭代，
-# 那是语料本身的沿革，不应当作「模板」整体降权。
+# 同一重复组至少横跨 5 份文档才标为模板段（区分于少数版本迭代）。
 TEMPLATE_DOCS = 5
-
-
-# 单个 8-gram 允许命中的块数上限：超过它的多是「本行制度」这类通用短语，
-# 若参与配对，pair 计数会退化成 O(n²)，且算出来的重叠率全是噪声。
+# 单 gram 命中块数上限，过滤高频通用短语并防止配对退化为 O(n²)。
 DUP_GRAM_FREQ_CAP = 60
 
 
 def mark_duplicates(
     chunks: list[ChunkRecord], cap: int | None = DUP_GRAM_FREQ_CAP
 ) -> dict[str, int]:
-    """跨文档近重复检测：8-gram 倒排 + 并查集，给块打 `dup_group`/`is_template`。
-
-    先用倒排表找出共享 gram 的块对，重叠率达标就用并查集合并。合并是传递闭包：
-    A 与 B 相似、B 与 C 相似时三块同组——模板段的常态正是这样逐级扩散，逐对判定会
-    把它们拆成一堆两两重复的小组。
+    """以 8-gram 倒排 + 并查集做跨文档近重复聚类，原地写入 `dup_group` 与 `is_template`。
 
     Args:
-        chunks: 块字典列表，原地写入 `dup_group`（空串表示不属于任何重复组）与
-            `is_template`（是否模板段）。
-        cap: 单个 gram 允许命中的块数上限，默认 `DUP_GRAM_FREQ_CAP`；传 `None` 关闭该
-            过滤，全量配对在语料放大后会退化成平方复杂度。
+        chunks: 块记录列表（原地修改）。
+        cap: 单 gram 频次上限；传 `None` 关闭频次过滤。
 
     Returns:
-        统计字典：`pairs`（达标块对数）、`groups`（重复组数）、`blocks`（涉及块数）、
-        `templates`（判为模板段的块数），供 main 的 C10 断言核对。
+        含 `pairs`、`groups`、`blocks`、`templates` 的统计字典。
     """
-    # 先去空白再切 gram：PDF 转出的换行与空格位置不稳定，保留空白会让同一段模板文字
-    # 算出不同 gram，重复也就检不出来。
+    # 去空白后再切 8-gram，消除 PDF 折行与空格差异。
     texts = [re.sub(r"\s+", "", c["text"]) for c in chunks]
     index: dict[str, list[int]] = {}
     for i, t in enumerate(texts):
-        # 按块去重：同一块内反复出现的 gram 只记一次，否则长块靠自我重复就能刷高重叠率。
+        # 块内 gram 去重，防止长块自我重复抬高重叠率。
         for g in {t[j : j + 8] for j in range(len(t) - 7)}:
             index.setdefault(g, []).append(i)
 
@@ -388,18 +351,19 @@ def mark_duplicates(
         if ra != rb:
             parent[rb] = ra
 
+    pairs = 0
     for (a, b), n in pair.items():
-        # 分母是较短块的总 gram 数，重叠率即「较短块有多大比例被对方覆盖」：
-        # 这样单向包含也能识别，不必要求两块双向对称。
+        # 以较短块的总 gram 数为分母（单向覆盖率），可识别包含型重复。
         denom = max(1, min(len(texts[a]), len(texts[b])) - 7)
         if n / denom >= DUP_OVERLAP:
+            pairs += 1
             union(a, b)
 
     groups: dict[int, list[int]] = {}
     for i in range(len(chunks)):
         groups.setdefault(find(i), []).append(i)
 
-    stats = {"pairs": 0, "groups": 0, "blocks": 0, "templates": 0}
+    stats = {"pairs": pairs, "groups": 0, "blocks": 0, "templates": 0}
     gid = 0
     for members in groups.values():
         if len(members) < 2:
@@ -416,22 +380,14 @@ def mark_duplicates(
         stats["groups"] += 1
         stats["blocks"] += len(members)
         stats["templates"] += len(members) if is_tpl else 0
-    stats["pairs"] = sum(
-        1
-        for (a, b), n in pair.items()
-        if n / max(1, min(len(texts[a]), len(texts[b])) - 7) >= DUP_OVERLAP
-    )
     return stats
 
 
 def main() -> int:
-    """CLI 入口：切块 → 近重复标注 → 断言 → 落盘 `chunks.jsonl` 与两份报告。
-
-    断言全过才写盘：半份或超限的产物一旦落盘，下游只会看到「有个能读的文件」，
-    错配就从显式失败变成静默问题。断言失败时只在终端打印明细后退出，产物与报告都不写。
+    """CLI 入口：切块 → 近重复标注 → C1–C10 断言（全过才写 `chunks.jsonl` 与报告）。
 
     Returns:
-        进程退出码：0 断言全过并已写盘；1 有断言失败（未写盘）；2 找不到输入 md。
+        0 表示全部通过并已落盘；1 表示断言失败（未落盘）；2 表示找不到输入 md。
     """
     files = sorted(C.MD_DIR.glob("*.md"), key=doc_sort_key)
     if not files:
@@ -445,7 +401,7 @@ def main() -> int:
     for f in files:
         raw = f.read_text(encoding="utf-8")
         meta, body, pages, line_nums = read_md(f)
-        doc_id = meta.get("doc_id", f.stem[:4])
+        doc_id = meta.get("doc_id") or f.stem.split("_", 1)[0]
         md_sha = sha256_text(raw)
         baselines[doc_id] = "\n".join(body)
 
@@ -469,10 +425,12 @@ def main() -> int:
         },
         "chunker_version": "v1",
     }
-    # 构建时间只进报告、不进 jsonl：时间戳会让每次产物都不同，指纹就失去可比性。
+    # 构建时间仅记入报告而不写入 chunks.jsonl，避免指纹因时间戳漂移。
     built_at = datetime.now().isoformat(timespec="seconds")
 
     sizes = [c["char_len"] for c in all_chunks]
+    median_size = statistics.median(sizes) if sizes else 0
+    max_size = max(sizes, default=0)
     substr_ok = sum(1 for c in all_chunks if c["text"] in baselines[c["doc_id"]])
     first_of_doc: dict[str, str] = {}
     for c in all_chunks:
@@ -482,17 +440,16 @@ def main() -> int:
     continuation = [c for c in non_heading if first_of_doc[c["doc_id"]] != c["chunk_id"]]
     ids = [c["chunk_id"] for c in all_chunks]
 
-    # 断言的数值区间按当前语料（100 份制度、约 500 块）标定，语料规模一变就要重设；
-    # 否则断言会从「防线」退化成「过期的期望值」，通过了也不代表没问题。
+    # 断言区间按当前 100 份语料标定；语料规模变动时须同步重设。
     checks = [
         ("C1 块数 450–550", 450 <= len(all_chunks) <= 550, str(len(all_chunks))),
         ("C2 块文本为 md 子串", substr_ok == len(all_chunks), f"{substr_ok}/{len(all_chunks)}"),
         (
             "C3 中位 400–600",
-            400 <= statistics.median(sizes) <= 600,
-            f"{statistics.median(sizes):.0f}",
+            bool(sizes) and 400 <= median_size <= 600,
+            f"{median_size:.0f}",
         ),
-        ("C3b 最大 ≤630", max(sizes) <= HARD_MAX, str(max(sizes))),
+        ("C3b 最大 ≤630", bool(sizes) and max_size <= HARD_MAX, str(max_size)),
         (
             "C3c <150 的块 ≤5",
             sum(1 for s in sizes if s < MIN_CHARS) <= 5,
@@ -528,6 +485,8 @@ def main() -> int:
             print(f"{'PASS' if p else 'FAIL'}  {n}  {d}")
         print("\n断言失败，未写入 chunks.jsonl")
         return 1
+
+    validate_chunks(header, all_chunks)
 
     C.CHUNKS.parent.mkdir(parents=True, exist_ok=True)
     with C.CHUNKS.open("w", encoding="utf-8", newline="\n") as fh:
@@ -579,9 +538,10 @@ def main() -> int:
         "> 这些块在检索时会造成 top-k 被同一模板占满，需在排序层降权或去重。",
         "",
     ]
+    C.CHUNKS_REPORT.parent.mkdir(parents=True, exist_ok=True)
     C.CHUNKS_REPORT.write_text("\n".join(L), encoding="utf-8", newline="\n")
 
-    C.TMP.mkdir(parents=True, exist_ok=True)
+    C.CHUNKS_PREVIEW.parent.mkdir(parents=True, exist_ok=True)
     P = ["# 前 20 块预览", ""]
     for c in all_chunks[:20]:
         P += [

@@ -15,8 +15,9 @@ from fastapi import Depends, Header, Request
 
 from src.api.contracts import MessageCreate
 from src.services.access import DEFAULT_OWNER, release, try_claim
+from src.services.auth import AuthService
 from src.services.chat import validate_model_choice
-from src.services.errors import BadRequest, SessionBusy
+from src.services.errors import BadRequest, SessionBusy, Unauthorized
 
 MAX_QUESTION = 2000
 _MAX_OWNER = 64
@@ -24,8 +25,37 @@ _MAX_OWNER = 64
 _OWNER_PATTERN = re.compile(rf"[A-Za-z0-9._:@+-]{{1,{_MAX_OWNER}}}")
 
 
-def owner_of(x_user_id: Annotated[str | None, Header(alias="X-User-Id")] = None) -> str:
-    """解析调用方归属：缺省回退 `DEFAULT_OWNER`，传入时按白名单正则校验。"""
+def extract_bearer_token(authorization: str | None) -> str | None:
+    """从 `Authorization: Bearer <token>` 请求头提取令牌；头存在但格式错误时抛 `Unauthorized`。"""
+    if authorization is None:
+        return None
+    raw = authorization.strip()
+    if not raw:
+        raise Unauthorized("认证头格式错误")
+    scheme, _, token = raw.partition(" ")
+    token = token.strip()
+    if scheme.lower() != "bearer" or not token:
+        raise Unauthorized("仅支持 Bearer 认证头")
+    return token
+
+
+def owner_of(
+    request: Request,
+    authorization: Annotated[str | None, Header(alias="Authorization")] = None,
+    x_user_id: Annotated[str | None, Header(alias="X-User-Id")] = None,
+) -> str:
+    """解析调用方归属：鉴权启用时强制校验 Bearer JWT，关闭时兼容 `X-User-Id` 调试模式。"""
+    auth_enabled = bool(getattr(request.app.state, "auth_enabled", True))
+    auth_service: AuthService | None = getattr(request.app.state, "auth_service", None)
+    token = extract_bearer_token(authorization)
+    if auth_enabled:
+        if not token:
+            raise Unauthorized("请先登录")
+        if auth_service is None:
+            raise Unauthorized("认证服务未初始化")
+        return auth_service.verify_access_token(token)
+    if token is not None and auth_service is not None:
+        return auth_service.verify_access_token(token)
     raw = (x_user_id or "").strip()
     if not raw:
         return DEFAULT_OWNER

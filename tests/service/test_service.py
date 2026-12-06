@@ -35,12 +35,14 @@ from src.main import create_app, lifespan
 from src.retrieval.bootstrap import build_retrieval_context
 from src.retrieval.context import RetrievalContext
 from src.services import access
+from src.services.auth import AuthService
 from src.services.chat import ChatCommand, ChatService
 from src.services.errors import ServiceError
 from src.services.health import Check, StartupError, _timed, report
 from src.services.sessions import SessionService
 from src.stores.runs import RunStore
 from src.stores.sessions import SessionStore
+from src.stores.users import UserStore
 
 FAKE_PACK = {
     "evidence": [
@@ -174,6 +176,8 @@ class LifespanResourceTests(unittest.IsolatedAsyncioTestCase):
             patch("src.main.build_checkpointer", new=AsyncMock(return_value=object())),
             patch("src.main.build_session_store", return_value=SessionStore(":memory:")),
             patch("src.main.build_run_store", return_value=RunStore(":memory:")),
+            patch("src.main.build_user_store", return_value=UserStore(":memory:")),
+            patch("src.main.resolve_jwt_secret", return_value="test-jwt-secret"),
             patch("src.main.aclose_checkpointer", new=AsyncMock()),
             patch("src.main.reset_async_client", new=AsyncMock()),
             patch("src.main.report_preflight", return_value="PASS qdrant") as report,
@@ -232,6 +236,12 @@ class ServiceTests(unittest.TestCase):
         # 运行记录表同样换成内存库；不替换的话每次聊天都会往仓库的 data/sessions.db 里追加行
         self._runs = patch("src.main.build_run_store", return_value=RunStore(":memory:"))
         self._runs.start()
+        self._users = patch("src.main.build_user_store", return_value=UserStore(":memory:"))
+        self._users.start()
+        self._jwt_secret = patch("src.main.resolve_jwt_secret", return_value="test-jwt-secret")
+        self._jwt_secret.start()
+        self._auth_off = patch("src.main.C.AUTH_ENABLED", False)
+        self._auth_off.start()
         # 编排层是模型驱动：打桩点放在工具的检索实现上，而不是工具本身——这样
         # 「工具是否被模型调用、调用几次」仍由真实链路决定，测试只替换检索结果。
         # 工具只有一个异步入口（coroutine → aretrieve），不再有同步打桩点。
@@ -250,6 +260,9 @@ class ServiceTests(unittest.TestCase):
     def tearDown(self):
         self.client.__exit__(None, None, None)
         self._atool.stop()
+        self._auth_off.stop()
+        self._jwt_secret.stop()
+        self._users.stop()
         self._cp_app.stop()
         self._store.stop()
         self._runs.stop()
@@ -260,6 +273,7 @@ class ServiceTests(unittest.TestCase):
         self.assertIs(self.client.app.state.model_factory, build_chat_model)
         self.assertIsInstance(self.client.app.state.chat_service, ChatService)
         self.assertIsInstance(self.client.app.state.session_service, SessionService)
+        self.assertIsInstance(self.client.app.state.auth_service, AuthService)
         self.assertIsInstance(self.client.app.state.run_store, RunStore)
         self.assertIs(self.client.app.state.chat_service.runs, self.client.app.state.run_store)
 

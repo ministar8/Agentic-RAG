@@ -10,10 +10,14 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 
 from src.api.contracts import (
+    AuthLoginRequest,
+    AuthMeResponse,
+    AuthRegisterRequest,
+    AuthTokenResponse,
     CancelRunResponse,
     HealthCheckResponse,
     HealthResponse,
@@ -28,12 +32,19 @@ from src.api.contracts import (
     SessionRename,
     SessionResponse,
 )
-from src.api.deps import checked_message, checked_uuid, claimed_session, owner_of
+from src.api.deps import (
+    checked_message,
+    checked_uuid,
+    claimed_session,
+    extract_bearer_token,
+    owner_of,
+)
 from src.api.errors import request_id_of
 from src.api.sse import stream_frames
 from src.services import run_control
+from src.services.auth import REFRESH_COOKIE_NAME, REFRESH_COOKIE_PATH, AuthService
 from src.services.chat import ChatCommand
-from src.services.errors import BadRequest
+from src.services.errors import BadRequest, Unauthorized
 from src.services.health import preflight
 from src.services.models import catalog
 from src.services.sessions import DEFAULT_LIST_LIMIT, SessionService
@@ -48,6 +59,109 @@ MESSAGE_PAGE_MAX = 100
 # 一律 False；只有长到不可能成立的输入才 400，既避免原样回显任意长串，也不把「没有任务」
 # 误报成错误。
 MAX_RUN_ID = 64
+
+
+def _set_refresh_cookie(response: Response, token: str, *, max_age: int, secure: bool) -> None:
+    response.set_cookie(
+        key=REFRESH_COOKIE_NAME,
+        value=token,
+        max_age=max_age,
+        httponly=True,
+        samesite="lax",
+        secure=secure,
+        path=REFRESH_COOKIE_PATH,
+    )
+
+
+def _clear_refresh_cookie(response: Response, *, secure: bool) -> None:
+    response.delete_cookie(
+        key=REFRESH_COOKIE_NAME,
+        httponly=True,
+        samesite="lax",
+        secure=secure,
+        path=REFRESH_COOKIE_PATH,
+    )
+
+
+@router.post("/api/auth/register", status_code=201)
+async def register_user(
+    body: AuthRegisterRequest,
+    request: Request,
+    response: Response,
+) -> AuthTokenResponse:
+    """注册新用户并返回 Access Token，同时通过 HttpOnly Cookie 下发 Refresh Token。"""
+    auth: AuthService = request.app.state.auth_service
+    payload, refresh_token = await auth.register(body.username, body.password)
+    _set_refresh_cookie(
+        response,
+        refresh_token,
+        max_age=auth.refresh_ttl_seconds,
+        secure=bool(getattr(request.app.state, "cookie_secure", False)),
+    )
+    return payload
+
+
+@router.post("/api/auth/login", status_code=200)
+async def login_user(
+    body: AuthLoginRequest,
+    request: Request,
+    response: Response,
+) -> AuthTokenResponse:
+    """校验用户名与密码并签发双 Token（Refresh Token 写入 HttpOnly Cookie）。"""
+    auth: AuthService = request.app.state.auth_service
+    payload, refresh_token = await auth.login(body.username, body.password)
+    _set_refresh_cookie(
+        response,
+        refresh_token,
+        max_age=auth.refresh_ttl_seconds,
+        secure=bool(getattr(request.app.state, "cookie_secure", False)),
+    )
+    return payload
+
+
+@router.post("/api/auth/refresh", status_code=200)
+async def refresh_token(
+    request: Request,
+    response: Response,
+) -> AuthTokenResponse:
+    """凭 HttpOnly Refresh Cookie 轮换刷新双 Token。"""
+    auth: AuthService = request.app.state.auth_service
+    raw_cookie = request.cookies.get(REFRESH_COOKIE_NAME)
+    payload, next_refresh = await auth.refresh(raw_cookie)
+    _set_refresh_cookie(
+        response,
+        next_refresh,
+        max_age=auth.refresh_ttl_seconds,
+        secure=bool(getattr(request.app.state, "cookie_secure", False)),
+    )
+    return payload
+
+
+@router.post("/api/auth/logout", status_code=204)
+async def logout_user(request: Request) -> Response:
+    """吊销当前 Refresh Token 并清除 Cookie（幂等）。"""
+    auth: AuthService = request.app.state.auth_service
+    await auth.logout(request.cookies.get(REFRESH_COOKIE_NAME))
+    resp = Response(status_code=204)
+    _clear_refresh_cookie(resp, secure=bool(getattr(request.app.state, "cookie_secure", False)))
+    return resp
+
+
+@router.get("/api/auth/me", status_code=200)
+async def auth_me(
+    request: Request,
+    authorization: Annotated[str | None, Header(alias="Authorization")] = None,
+) -> AuthMeResponse:
+    """返回当前登录用户信息与服务端鉴权开关状态。"""
+    auth_enabled = bool(getattr(request.app.state, "auth_enabled", True))
+    auth: AuthService = request.app.state.auth_service
+    token = extract_bearer_token(authorization)
+    if not token:
+        if auth_enabled:
+            raise Unauthorized("请先登录")
+        return {"user": None, "auth_enabled": False}
+    user = await auth.current_user(token)
+    return {"user": user, "auth_enabled": auth_enabled}
 
 
 @router.post("/api/sessions/{session_id}/messages", response_class=EventSourceResponse)

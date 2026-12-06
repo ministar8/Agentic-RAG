@@ -26,6 +26,13 @@ class BadRequest(ServiceError):
     default_message = "请求参数不合法"
 
 
+class Unauthorized(ServiceError):
+    """未提供认证凭证、凭证无效或已过期。"""
+
+    code = "UNAUTHORIZED"
+    default_message = "请先登录"
+
+
 class SessionNotFound(ServiceError):
     """会话不存在，或不属于当前调用方。"""
 

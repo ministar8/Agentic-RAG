@@ -153,10 +153,35 @@ def _strs(name: str) -> tuple[str, ...]:
     return tuple(part.strip() for part in raw.split(",") if part.strip())
 
 
-# ---------------------------------------------------------------- 日志 / HTTP
+def _bool(name: str, default: bool) -> bool:
+    """读布尔配置（支持 true/false/1/0/yes/no/on/off），非法值直接抛错。"""
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    val = raw.strip().lower()
+    if val in ("1", "true", "yes", "on"):
+        return True
+    if val in ("0", "false", "no", "off"):
+        return False
+    raise ValueError(f".env 配置 {name}={raw!r} 不是合法布尔值")
+
+
+# ---------------------------------------------------------------- 日志 / HTTP / 鉴权
 LOG_LEVEL = _str("LOG_LEVEL", "INFO").upper()
 # 分域部署时填写逗号分隔来源；留空表示同源，不挂 CORS 中间件
 CORS_ORIGINS = _strs("CORS_ORIGINS")
+
+# JWT 登录鉴权：默认启用；本地无登录调试可设 AUTH_ENABLED=false 退回 X-User-Id。
+AUTH_ENABLED = _bool("AUTH_ENABLED", True)
+# 生产环境建议通过环境变量或 .env.local 注入高熵密钥；留空时由 security.resolve_jwt_secret
+# 自动生成并持久化到 data/.jwt_secret。
+JWT_SECRET = _str("JWT_SECRET", "")
+JWT_ACCESS_TTL_SECONDS = _int("JWT_ACCESS_TTL_SECONDS", 1800, minimum=60, maximum=86400)
+JWT_REFRESH_TTL_SECONDS = _int(
+    "JWT_REFRESH_TTL_SECONDS", 7 * 86400, minimum=300, maximum=90 * 86400
+)
+JWT_COOKIE_SECURE = _bool("JWT_COOKIE_SECURE", False)
+JWT_SECRET_FILE = DATA / ".jwt_secret"
 
 # ---------------------------------------------------------------- Qdrant
 # Docker 单容器（数据挂 data/index/qdrant/），固定走 REST（见 infra/vectorstore.py）
@@ -274,6 +299,11 @@ if __name__ == "__main__":
     _keys = [
         ("LOG_LEVEL", LOG_LEVEL),
         ("CORS_ORIGINS", ",".join(CORS_ORIGINS) or "(同源，未启用)"),
+        ("AUTH_ENABLED", AUTH_ENABLED),
+        ("JWT_SECRET", _mask(JWT_SECRET)),
+        ("JWT_ACCESS_TTL_SECONDS", JWT_ACCESS_TTL_SECONDS),
+        ("JWT_REFRESH_TTL_SECONDS", JWT_REFRESH_TTL_SECONDS),
+        ("JWT_COOKIE_SECURE", JWT_COOKIE_SECURE),
         ("QDRANT_HOST", QDRANT_HOST),
         ("QDRANT_PORT", QDRANT_PORT),
         ("QDRANT_TIMEOUT", QDRANT_TIMEOUT),

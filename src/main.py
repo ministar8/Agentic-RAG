@@ -25,16 +25,19 @@ from src.infra import settings as C
 from src.infra.checkpointer import aclose_checkpointer, build_checkpointer
 from src.infra.llm import build_chat_model
 from src.infra.logging import setup_logging
+from src.infra.security import resolve_jwt_secret
 from src.infra.vectorstore import reset_async_client
 from src.prompts.registry import validate_all as validate_prompts
 from src.retrieval.bootstrap import build_retrieval_context
 from src.retrieval.context import RetrievalContext
+from src.services.auth import AuthService
 from src.services.chat import ChatService
 from src.services.health import preflight
 from src.services.health import report as report_preflight
 from src.services.sessions import SessionService
 from src.stores.runs import build_run_store
 from src.stores.sessions import build_session_store
+from src.stores.users import build_user_store
 
 logger = logging.getLogger(__name__)
 
@@ -68,8 +71,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         logger.info("启动自检通过：\n%s", report_preflight(checks))
         cp = await build_checkpointer("sqlite")
         store = build_session_store()
+        user_store = build_user_store()
+        auth_service = AuthService(
+            users=user_store,
+            secret=resolve_jwt_secret(),
+            access_ttl_seconds=C.JWT_ACCESS_TTL_SECONDS,
+            refresh_ttl_seconds=C.JWT_REFRESH_TTL_SECONDS,
+        )
         app.state.retrieval_context = retrieval_context
         app.state.model_factory = build_chat_model
+        app.state.auth_service = auth_service
+        app.state.auth_enabled = C.AUTH_ENABLED
+        app.state.cookie_secure = C.JWT_COOKIE_SECURE
         app.state.chat_service = ChatService(
             checkpointer=cp,
             sessions=store,

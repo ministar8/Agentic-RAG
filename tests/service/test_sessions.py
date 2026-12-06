@@ -18,6 +18,7 @@ from src.services import access, run_control, sessions
 from src.services.run_control import RunHandle
 from src.stores.runs import RunStore
 from src.stores.sessions import DEFAULT_TITLE, SessionStore, title_from_question
+from src.stores.users import UserStore
 
 PACK = {
     "evidence": [
@@ -50,6 +51,12 @@ class SessionApiTests(unittest.TestCase):
         # 运行记录同样换成内存库：不替换会直接写进仓库的 data/sessions.db
         self._runs = patch("src.main.build_run_store", return_value=RunStore(":memory:"))
         self._runs.start()
+        self._users = patch("src.main.build_user_store", return_value=UserStore(":memory:"))
+        self._users.start()
+        self._jwt_secret = patch("src.main.resolve_jwt_secret", return_value="test-jwt-secret")
+        self._jwt_secret.start()
+        self._auth_off = patch("src.main.C.AUTH_ENABLED", False)
+        self._auth_off.start()
         # 只替换检索结果：工具是否被调用、调几次仍由真实链路决定
         self._aretrieve = patch("src.tools.agent_tools.aretrieve")
         self._aretrieve_mock = self._aretrieve.start()
@@ -65,6 +72,9 @@ class SessionApiTests(unittest.TestCase):
     def tearDown(self):
         self.client.__exit__(None, None, None)
         self._aretrieve.stop()
+        self._auth_off.stop()
+        self._jwt_secret.stop()
+        self._users.stop()
         self._cp.stop()
         self._store.stop()
         self._runs.stop()

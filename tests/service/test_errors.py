@@ -29,6 +29,7 @@ from src.services.errors import (
     ServiceError,
     SessionBusy,
     SessionNotFound,
+    Unauthorized,
 )
 
 
@@ -230,6 +231,7 @@ class StatusForTests(unittest.TestCase):
     def test_mapping(self):
         cases = [
             (BadRequest("x"), 400),
+            (Unauthorized("x"), 401),
             (SessionNotFound("x"), 404),
             (SessionBusy("x"), 409),
             (Conflict("x"), 409),

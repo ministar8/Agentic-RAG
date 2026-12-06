@@ -10,13 +10,19 @@ from typing import TypedDict
 from pydantic import BaseModel
 
 from src.services.dto import (
+    AuthTokenResponse,
     SessionDetailResponse,
     SessionMessagesResponse,
     SessionMetaResponse,
     SessionRow,
+    UserPublicResponse,
 )
 
 __all__ = [
+    "AuthLoginRequest",
+    "AuthMeResponse",
+    "AuthRegisterRequest",
+    "AuthTokenResponse",
     "CancelRunResponse",
     "HealthCheckResponse",
     "HealthResponse",
@@ -35,7 +41,29 @@ __all__ = [
     "SseDelta",
     "SseError",
     "SseStart",
+    "UserPublicResponse",
 ]
+
+
+class AuthRegisterRequest(BaseModel):
+    """`POST /api/auth/register` 注册请求体。"""
+
+    username: str
+    password: str
+
+
+class AuthLoginRequest(BaseModel):
+    """`POST /api/auth/login` 登录请求体。"""
+
+    username: str
+    password: str
+
+
+class AuthMeResponse(TypedDict):
+    """`GET /api/auth/me` 响应：当前登录用户与服务端鉴权开关状态。"""
+
+    user: UserPublicResponse | None
+    auth_enabled: bool
 
 
 class MessageCreate(BaseModel):

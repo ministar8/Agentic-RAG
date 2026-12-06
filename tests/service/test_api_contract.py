@@ -35,6 +35,7 @@ from src.main import create_app
 from src.services import access
 from src.stores.runs import RunStore
 from src.stores.sessions import SessionStore
+from src.stores.users import UserStore
 
 ENVELOPE_KEYS = {"code", "message", "data", "request_id"}
 REQUEST_ID_HEADER = "X-Request-ID"
@@ -95,6 +96,14 @@ class ApiContractCase(unittest.TestCase):
         cls._stack.enter_context(
             patch("src.main.build_run_store", return_value=RunStore(":memory:"))
         )
+        cls._stack.enter_context(
+            patch("src.main.build_user_store", return_value=UserStore(":memory:"))
+        )
+        cls._stack.enter_context(
+            patch("src.main.resolve_jwt_secret", return_value="test-jwt-secret")
+        )
+        # 契约测试测的是 X-User-Id / 会话 / SSE 协议；JWT 鉴权由 test_auth.py 单独覆盖。
+        cls._stack.enter_context(patch("src.main.C.AUTH_ENABLED", False))
         cls.client = TestClient(create_app())
         cls.client.__enter__()
 

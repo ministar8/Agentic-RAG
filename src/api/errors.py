@@ -24,6 +24,7 @@ from src.services.errors import (
     ServiceError,
     SessionBusy,
     SessionNotFound,
+    Unauthorized,
 )
 
 logger = logging.getLogger(__name__)
@@ -39,6 +40,7 @@ GENERIC_500_MESSAGE = "服务器内部错误"
 # 499 仅用于流内 retryable 推导（<500）；HTTP 通道在 `_handle_service_error` 中归一为 500。
 _STATUS_BY_ERROR: dict[type[ServiceError], int] = {
     BadRequest: 400,
+    Unauthorized: 401,
     SessionNotFound: 404,
     SessionBusy: 409,
     Conflict: 409,
@@ -170,7 +172,12 @@ async def _handle_service_error(request: Request, exc: Exception) -> JSONRespons
     logger.warning(
         "业务异常 %s %s（request_id=%s）→ %s", request.url.path, exc.code, rid, exc.message
     )
-    return JSONResponse(status_code=status, content=_body(exc.code, exc.message, request))
+    headers = {"WWW-Authenticate": "Bearer"} if status == 401 else None
+    return JSONResponse(
+        status_code=status,
+        content=_body(exc.code, exc.message, request),
+        headers=headers,
+    )
 
 
 async def _handle_validation(request: Request, exc: Exception) -> JSONResponse:

@@ -2,19 +2,31 @@
 
 from __future__ import annotations
 
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 from src.agents.contracts import HistoryTurnItem
 from src.stores.sessions import SessionMetaResponse
+from src.stores.users import UserPublicResponse
 
 __all__ = [
+    "AuthTokenResponse",
     "ModelChannelRow",
     "ModelsCatalog",
     "SessionDetailResponse",
     "SessionMessagesResponse",
     "SessionMetaResponse",
     "SessionRow",
+    "UserPublicResponse",
 ]
+
+
+class AuthTokenResponse(TypedDict):
+    """登录、注册或刷新成功后的访问令牌载荷（Refresh Token 通过 HttpOnly Cookie 下发）。"""
+
+    access_token: str
+    token_type: Literal["Bearer"]
+    expires_in: int
+    user: UserPublicResponse
 
 
 class SessionRow(TypedDict):

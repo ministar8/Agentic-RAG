@@ -31,6 +31,7 @@ __pycache__/
 *.sqlite
 *.sqlite3
 /data/sessions.db*
+/data/.jwt_secret
 
 # 编辑器与系统
 .idea/

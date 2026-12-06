@@ -10,6 +10,8 @@ import asyncio
 import json
 import statistics
 import time
+from collections.abc import Mapping, Sequence
+from typing import Any
 
 import numpy as np
 
@@ -22,12 +24,14 @@ from src.ingestion.contract import load_chunks
 from src.ingestion.indexer import check_fresh
 
 
-def to_order(hits: list[dict], by_chunk: dict[str, int]) -> np.ndarray:
+def to_order(hits: Sequence[Mapping[str, Any]], by_chunk: dict[str, int]) -> np.ndarray:
     """把 Qdrant 的返回映射成 chunks 的索引序列，便于复用 score_case。"""
-    return np.asarray([by_chunk[h["chunk_id"]] for h in hits], dtype=int)
+    return np.asarray(
+        [by_chunk[h["chunk_id"]] for h in hits if h["chunk_id"] in by_chunk], dtype=int
+    )
 
 
-def render_report(d: dict) -> str:
+def render_report(d: dict[str, Any]) -> str:
     """由结果 dict 生成报告。所有数字、案例与结论均来自数据，不写死。"""
     cs = d["consistency"]
     n_cases, k = d["n_cases"], d.get("k", K)
@@ -175,108 +179,124 @@ def render_report(d: dict) -> str:
 async def main() -> int:
     """命令行入口。"""
     _, chunks = load_chunks()
-    client = await vs.get_async_client()
-    vectors = await vs.adump_vectors(client)
-    cases = [json.loads(x) for x in C.BENCH.read_text(encoding="utf-8").splitlines() if x.strip()]
+    cases: list[dict[str, Any]] = [
+        json.loads(x) for x in C.BENCH.read_text(encoding="utf-8").splitlines() if x.strip()
+    ]
     by_chunk = {c["chunk_id"]: i for i, c in enumerate(chunks)}
 
-    ok, reason = await check_fresh()
-    if not ok:
-        raise SystemExit(f"{reason}，先跑 python -m src.ingestion.indexer")
+    try:
+        client = await vs.get_async_client()
+        vectors = await vs.adump_vectors(client)
 
-    print(f"Qdrant 就绪，{len(cases)} 题，开始编码 query")
-    qvecs = await aembed_texts(
-        [C.QUERY_PREFIXES[C.QUERY_PREFIX_MODE] + c["question"] for c in cases]
-    )
+        ok, reason = await check_fresh()
+        if not ok:
+            raise SystemExit(f"{reason}，先跑 python -m src.ingestion.indexer")
 
-    # ---- Q2 / Q3：exact 与 numpy 的一致性 ----
-    print("对齐 exact 模式与 numpy …")
-    identical = 0  # 顺序也完全一致
-    seq_same = 0  # 分数序列逐位一致
-    order_diff: list[tuple[str, list[str], list[str]]] = []  # 同集合、仅顺序不同
-    set_diff: list[tuple] = []  # 集合不同
-    boundary_explained = 0  # 集合差异中可用边界并列解释的
-    score_diffs: list[float] = []
-    t_np: list[float] = []
-    t_exact: list[float] = []
-    t_ann: list[float] = []
+        print(f"Qdrant 就绪，{len(cases)} 题，开始编码 query")
+        qvecs = await aembed_texts(
+            [C.QUERY_PREFIXES[C.QUERY_PREFIX_MODE] + c["question"] for c in cases]
+        )
 
-    np_orders: list[np.ndarray] = []
-    exact_orders: list[np.ndarray] = []
-    ann_orders: list[np.ndarray] = []
+        # ---- Q2 / Q3：exact 与 numpy 的一致性 ----
+        print("对齐 exact 模式与 numpy …")
+        identical = 0  # 顺序也完全一致
+        seq_same = 0  # 分数序列逐位一致
+        order_diff: list[tuple[str, list[str], list[str]]] = []  # 同集合、仅顺序不同
+        set_diff: list[tuple[str, bool, str, str, float, float]] = []  # 集合不同
+        boundary_explained = 0  # 集合差异中可用边界并列解释的
+        score_diffs: list[float] = []
+        t_np: list[float] = []
+        t_exact: list[float] = []
+        t_ann: list[float] = []
 
-    for qv, case in zip(qvecs, cases):
-        t0 = time.perf_counter()
-        full = np.argsort(-(vectors @ qv))
-        np_order = full[:K]
-        t_np.append((time.perf_counter() - t0) * 1000)
+        np_orders: list[np.ndarray] = []
+        exact_orders: list[np.ndarray] = []
+        ann_orders: list[np.ndarray] = []
 
-        t0 = time.perf_counter()
-        hits_exact = await vs.asearch(qv, top_k=K, exact=True)
-        t_exact.append((time.perf_counter() - t0) * 1000)
+        for qv, case in zip(qvecs, cases):
+            t0 = time.perf_counter()
+            full = np.argsort(-(vectors @ qv))
+            np_order = full[:K]
+            t_np.append((time.perf_counter() - t0) * 1000)
 
-        t0 = time.perf_counter()
-        hits_ann = await vs.asearch(qv, top_k=K, exact=False)
-        t_ann.append((time.perf_counter() - t0) * 1000)
+            t0 = time.perf_counter()
+            hits_exact = await vs.asearch(qv, top_k=K, exact=True)
+            t_exact.append((time.perf_counter() - t0) * 1000)
 
-        np_ids = [chunks[i]["chunk_id"] for i in np_order]
-        ex_ids = [h["chunk_id"] for h in hits_exact]
+            t0 = time.perf_counter()
+            hits_ann = await vs.asearch(qv, top_k=K, exact=False)
+            t_ann.append((time.perf_counter() - t0) * 1000)
 
-        # 分数序列是否逐位相同（这才是"取回同一批分数"的判据）
-        np_seq = [float(vectors[i] @ qv) for i in np_order]
-        ex_seq = [h["score"] for h in hits_exact]
-        if all(abs(a - b) < 1e-4 for a, b in zip(np_seq, ex_seq)):
-            seq_same += 1
+            np_ids = [chunks[i]["chunk_id"] for i in np_order]
+            ex_ids = [h["chunk_id"] for h in hits_exact]
 
-        if np_ids == ex_ids:
-            identical += 1
-        elif set(np_ids) == set(ex_ids):
-            # 顺序不同但集合相同：只可能是并列分数
-            order_diff.append((case["case_id"], np_ids, ex_ids))
-        else:
-            # 集合不同：必须能用"第 K 名与第 K+1 名同分"解释
-            sixth = float(vectors[full[K]] @ qv) if len(full) > K else -9.0
-            boundary_tie = abs(sixth - np_seq[-1]) < 1e-6
-            set_diff.append(
-                (case["case_id"], boundary_tie, np_ids[-1], ex_ids[-1], sixth, np_seq[-1])
-            )
-            if boundary_tie:
-                boundary_explained += 1
+            # 分数序列是否逐位相同（必须长度相等，防止空结果在 zip 下误计一致）
+            np_seq = [float(vectors[i] @ qv) for i in np_order]
+            ex_seq = [float(h["score"]) for h in hits_exact]
+            if len(np_seq) == len(ex_seq) and all(
+                abs(a - b) < 1e-4 for a, b in zip(np_seq, ex_seq)
+            ):
+                seq_same += 1
 
-        np_scores = {chunks[i]["chunk_id"]: float(vectors[i] @ qv) for i in np_order}
-        for h in hits_exact:
-            if h["chunk_id"] in np_scores:
-                score_diffs.append(abs(h["score"] - np_scores[h["chunk_id"]]))
+            if np_ids == ex_ids:
+                identical += 1
+            elif set(np_ids) == set(ex_ids):
+                # 顺序不同但集合相同：只可能是并列分数
+                order_diff.append((case["case_id"], np_ids, ex_ids))
+            else:
+                # 集合不同：必须能用"第 K 名与第 K+1 名同分"解释
+                sixth = float(vectors[full[K]] @ qv) if len(full) > K else -9.0
+                last_np = np_seq[-1] if np_seq else -9.0
+                boundary_tie = bool(np_seq and ex_ids and abs(sixth - last_np) < 1e-6)
+                set_diff.append(
+                    (
+                        case["case_id"],
+                        boundary_tie,
+                        np_ids[-1] if np_ids else "",
+                        ex_ids[-1] if ex_ids else "",
+                        sixth,
+                        last_np,
+                    )
+                )
+                if boundary_tie:
+                    boundary_explained += 1
 
-        np_orders.append(np_order)
-        exact_orders.append(to_order(hits_exact, by_chunk))
-        ann_orders.append(to_order(hits_ann, by_chunk))
+            np_scores = {chunks[i]["chunk_id"]: float(vectors[i] @ qv) for i in np_order}
+            for h in hits_exact:
+                if h["chunk_id"] in np_scores:
+                    score_diffs.append(abs(float(h["score"]) - np_scores[h["chunk_id"]]))
 
-    max_diff = max(score_diffs) if score_diffs else 0.0
-    n_cases = len(cases)
+            np_orders.append(np_order)
+            exact_orders.append(to_order(hits_exact, by_chunk))
+            ann_orders.append(to_order(hits_ann, by_chunk))
 
-    # ---- 三组指标 ----
-    def pack(orders: list[np.ndarray]) -> list[tuple[np.ndarray, dict, list[dict]]]:
-        return [(o, c, chunks) for o, c in zip(orders, cases)]
+        max_diff = max(score_diffs) if score_diffs else 0.0
+        n_cases = len(cases)
 
-    res_np = aggregate_cases(pack(np_orders), K)
-    res_exact = aggregate_cases(pack(exact_orders), K)
-    res_ann = aggregate_cases(pack(ann_orders), K)
+        # ---- 三组指标 ----
+        def pack(
+            orders: list[np.ndarray],
+        ) -> list[tuple[np.ndarray, Mapping[str, Any], Sequence[Mapping[str, Any]]]]:
+            return [(o, c, chunks) for o, c in zip(orders, cases)]
 
-    # ---- Q9：版本状态过滤对「版本更新」类的影响 ----
-    # 不能只看整体：这批题里有相当一部分问的正是「旧版本」，
-    # 过滤掉已废止文档等于把答案删掉。必须按「应命中是否含旧版」分层看。
-    print("测试 status=现行有效 过滤（仅版本更新类）…")
-    ver_idx = [i for i, c in enumerate(cases) if c["qtype"] == "版本更新"]
-    ver_cases = [cases[i] for i in ver_idx]
-    ver_vecs = [qvecs[i] for i in ver_idx]
-    base_orders = [exact_orders[i] for i in ver_idx]
-    flt = vs.build_filter(status="现行有效")
+        res_np = aggregate_cases(pack(np_orders), K)
+        res_exact = aggregate_cases(pack(exact_orders), K)
+        res_ann = aggregate_cases(pack(ann_orders), K)
 
-    filt_orders = []
-    for qv in ver_vecs:
-        hits = await vs.asearch(qv, top_k=K, exact=True, query_filter=flt)
-        filt_orders.append(to_order(hits, by_chunk) if hits else np.asarray([], dtype=int))
+        # ---- Q9：版本状态过滤对「版本更新」类的影响 ----
+        print("测试 status=现行有效 过滤（仅版本更新类）…")
+        ver_idx = [i for i, c in enumerate(cases) if c["qtype"] == "版本更新"]
+        ver_cases = [cases[i] for i in ver_idx]
+        ver_vecs = [qvecs[i] for i in ver_idx]
+        base_orders = [exact_orders[i] for i in ver_idx]
+        flt = vs.build_filter(status="现行有效")
+
+        filt_orders: list[np.ndarray] = []
+        for qv in ver_vecs:
+            hits = await vs.asearch(qv, top_k=K, exact=True, query_filter=flt)
+            filt_orders.append(to_order(hits, by_chunk) if hits else np.asarray([], dtype=int))
+    finally:
+        await vs.reset_async_client()
 
     status_of = {c["doc_id"]: c.get("status", "") for c in chunks}
     mask_all_valid = [
@@ -284,8 +304,10 @@ async def main() -> int:
     ]
     mask_has_old = [not m for m in mask_all_valid]
 
-    def eval_subset(orders: list[np.ndarray], mask: list[bool]) -> dict:
-        pairs = [(o, c, chunks) for o, c, m in zip(orders, ver_cases, mask) if m]
+    def eval_subset(orders: list[np.ndarray], mask: list[bool]) -> dict[str, Any]:
+        pairs: list[tuple[np.ndarray, Mapping[str, Any], Sequence[Mapping[str, Any]]]] = [
+            (o, c, chunks) for o, c, m in zip(orders, ver_cases, mask) if m
+        ]
         return (
             aggregate_cases(pairs, K)
             if pairs
@@ -325,7 +347,11 @@ async def main() -> int:
             }
             break
 
-    out = {
+    np_p50 = statistics.median(t_np) if t_np else 0.0
+    exact_p50 = statistics.median(t_exact) if t_exact else 0.0
+    ann_p50 = statistics.median(t_ann) if t_ann else 0.0
+
+    out: dict[str, Any] = {
         "collection": C.QDRANT_COLLECTION,
         "n_chunks": len(chunks),
         "n_cases": len(cases),
@@ -345,9 +371,9 @@ async def main() -> int:
         "qdrant_exact": res_exact,
         "qdrant_ann": res_ann,
         "latency": {
-            "numpy_p50": statistics.median(t_np),
-            "exact_p50": statistics.median(t_exact),
-            "ann_p50": statistics.median(t_ann),
+            "numpy_p50": np_p50,
+            "exact_p50": exact_p50,
+            "ann_p50": ann_p50,
         },
         "version_filter": {
             "all": {"base": res_ver_base, "filtered": res_ver_filt},
@@ -356,6 +382,7 @@ async def main() -> int:
         },
         "example": example,
     }
+    C.REPORT_DIR.mkdir(parents=True, exist_ok=True)
     C.REPORT_DIR.joinpath("qdrant_consistency.md").write_text(render_report(out), encoding="utf-8")
     C.REPORT_DIR.joinpath("qdrant_consistency.json").write_text(
         json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8"
@@ -365,11 +392,9 @@ async def main() -> int:
     for name, ok_, detail in checks:
         print(f"{'PASS' if ok_ else 'FAIL'}  {name}  {detail}")
     print()
-    print(f"numpy        recall@5 {res_np['recall']:.4f}  p50 {statistics.median(t_np):.2f} ms")
-    print(
-        f"Qdrant exact recall@5 {res_exact['recall']:.4f}  p50 {statistics.median(t_exact):.2f} ms"
-    )
-    print(f"Qdrant ANN   recall@5 {res_ann['recall']:.4f}  p50 {statistics.median(t_ann):.2f} ms")
+    print(f"numpy        recall@5 {res_np['recall']:.4f}  p50 {np_p50:.2f} ms")
+    print(f"Qdrant exact recall@5 {res_exact['recall']:.4f}  p50 {exact_p50:.2f} ms")
+    print(f"Qdrant ANN   recall@5 {res_ann['recall']:.4f}  p50 {ann_p50:.2f} ms")
     print(f"ANN 召回损失 {res_exact['recall'] - res_ann['recall']:+.4f}")
     print(f"版本过滤 {res_ver_base['recall']:.4f} → {res_ver_filt['recall']:.4f}")
     print(f"\n报告 → {C.REPORT_DIR / 'qdrant_consistency.md'}")

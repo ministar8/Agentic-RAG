@@ -26,13 +26,17 @@ import json
 import re
 import sys
 import time
+from collections.abc import Mapping, Sequence
+from typing import Any, cast
 
 import numpy as np
 
 from evals.metrics import EVAL_K, score_case
 from src.infra import settings as C
+from src.infra.vectorstore import reset_async_client
 from src.ingestion.contract import load_chunks
 from src.retrieval.chain import arun_chain
+from src.retrieval.contracts import EvidencePack
 from src.retrieval.decompose import merge_evidence
 from src.retrieval.fuse import RRF_K
 from src.retrieval.pack import DOWNWEIGHT_LAM
@@ -44,7 +48,12 @@ GENERIC_WORDS = ("另外", "还有", "以及", "同时", "顺带")
 MERGE_CLUSTER = "跨文档合并"
 
 
-async def _ranked(q: str, idx_of: dict, chunks: list[dict], case: dict) -> tuple[list[str], float]:
+async def _ranked(
+    q: str,
+    idx_of: dict[str, int],
+    chunks: Sequence[Mapping[str, Any]],
+    case: Mapping[str, Any],
+) -> tuple[list[str], float]:
     out = await arun_chain(
         q, tier=4, top_k=EVAL_K, exact=True, measure=True, downweight_lam=DOWNWEIGHT_LAM
     )
@@ -54,9 +63,12 @@ async def _ranked(q: str, idx_of: dict, chunks: list[dict], case: dict) -> tuple
 
 
 def _quota(lists: list[list[str]], k: int) -> list[str]:
+    if not lists or k <= 0:
+        return []
     q, rem = divmod(k, len(lists))
     quotas = [q + (1 if i < rem else 0) for i in range(len(lists))]
-    picked, seen = [], set()
+    picked: list[str] = []
+    seen: set[str] = set()
     for lst, n in zip(lists, quotas):
         c = 0
         for cid in lst:
@@ -66,19 +78,16 @@ def _quota(lists: list[list[str]], k: int) -> list[str]:
                 picked.append(cid)
                 seen.add(cid)
                 c += 1
-    i = 0
-    while len(picked) < k:
-        added = False
+    max_len = max((len(lst) for lst in lists), default=0)
+    for i in range(max_len):
+        if len(picked) >= k:
+            break
         for lst in lists:
             if i < len(lst) and lst[i] not in seen:
                 picked.append(lst[i])
                 seen.add(lst[i])
-                added = True
                 if len(picked) >= k:
                     break
-        if not added:
-            break
-        i += 1
     return picked[:k]
 
 
@@ -92,7 +101,9 @@ def _rrf(lists: list[list[str]], k: int) -> list[str]:
 
 def _rr(lists: list[list[str]], k: int) -> list[str]:
     """轮转，与生产 decompose.merge_evidence 同口径（此处对 chunk_id 列表操作）。"""
-    packs = [{"evidence": [{"chunk_id": c} for c in lst]} for lst in lists]
+    packs = cast(
+        list[EvidencePack], [{"evidence": [{"chunk_id": c} for c in lst]} for lst in lists]
+    )
     return [e["chunk_id"] for e in merge_evidence(packs, k)]
 
 
@@ -116,84 +127,94 @@ async def main() -> int:
     merged = [r for r in hard if r["perturbation"] == MERGE_CLUSTER]
     print(f"难集 {len(hard)} 题，其中{MERGE_CLUSTER} {len(merged)} 题", file=sys.stderr)
 
-    def rec(ids: list[str], case: dict) -> float:
+    def rec(ids: list[str], case: Mapping[str, Any]) -> float:
         arr = np.array([idx_of[c] for c in ids if c in idx_of], dtype=np.int64)
         return score_case(arr, chunks, case, EVAL_K)[0]
 
-    base_ids, base_rec = {}, {}
-    for r in hard:
-        base_ids[r["case_id"]], base_rec[r["case_id"]] = await _ranked(
-            r["question"], idx_of, chunks, r
-        )
-    b_all = float(np.mean(list(base_rec.values())))
-    b_merged = float(np.mean([base_rec[r["case_id"]] for r in merged]))
-    print(f"基线：全集 {b_all:.4f}  合并题 {b_merged:.4f}", file=sys.stderr)
-
-    variants = {
-        "A_oracle": None,
-        "B_bench_joiners": re.compile("|".join(map(re.escape, BENCH_JOINERS))),
-        "G1_generic_bare": re.compile("|".join(map(re.escape, GENERIC_WORDS))),
-        "G2_generic_clause": re.compile(
-            r"[，；,;]\s*(?:" + "|".join(map(re.escape, GENERIC_WORDS)) + r")"
-        ),
-    }
-    out = {}
-    for name, pat in variants.items():
-        strat_rec: dict[str, list[float]] = {k: [] for k in STRATEGIES}
-        got: dict[str, float] = {}
-        fp, fn, tp = [], [], 0
-        cache: dict[str, list[str]] = {}
+    out: dict[str, dict[str, Any]] = {}
+    try:
+        base_ids: dict[str, list[str]] = {}
+        base_rec: dict[str, float] = {}
         for r in hard:
-            if pat is None:
-                subs = (
-                    [
-                        official[r["source_case_id"]]["question"],
-                        official[r["merge_partner_id"]]["question"],
-                    ]
-                    if r["perturbation"] == MERGE_CLUSTER
-                    else [r["question"]]
-                )
-            else:
-                subs = [p.strip() for p in pat.split(r["question"]) if p.strip()] or [r["question"]]
-            is_m = r["perturbation"] == MERGE_CLUSTER
-            if len(subs) >= 2:
-                tp += is_m
-                if not is_m:
-                    fp.append(r["case_id"])
-                lists = []
-                for s in subs:
-                    if s not in cache:
-                        cache[s] = (await _ranked(s, idx_of, chunks, r))[0]
-                    lists.append(cache[s])
-                cand = {k: f(lists, EVAL_K) for k, f in STRATEGIES.items()}
-                for k, ids in cand.items():
-                    strat_rec[k].append(rec(ids, r) if is_m else None)
-                got[r["case_id"]] = rec(cand["round_robin"], r)
-            else:
-                if is_m:
-                    fn.append(r["case_id"])
-                got[r["case_id"]] = base_rec[r["case_id"]]
-        out[name] = {
-            "circular": name == "B_bench_joiners",
-            "triggered": tp + len(fp),
-            "true_positive": tp,
-            "false_positive": fp,
-            "false_negative": fn,
-            "precision": tp / (tp + len(fp)) if (tp + len(fp)) else 0.0,
-            "detection": tp / len(merged),
-            "merged_recall": {
-                k: float(np.mean([v for v in vals if v is not None]))
-                for k, vals in strat_rec.items()
-            },
-            "overall_recall": float(np.mean(list(got.values()))),
-            "overall_delta_pp": (float(np.mean(list(got.values()))) - b_all) * 100,
+            base_ids[r["case_id"]], base_rec[r["case_id"]] = await _ranked(
+                r["question"], idx_of, chunks, r
+            )
+        b_all = float(np.mean(list(base_rec.values()))) if base_rec else 0.0
+        b_merged = float(np.mean([base_rec[r["case_id"]] for r in merged])) if merged else 0.0
+        print(f"基线：全集 {b_all:.4f}  合并题 {b_merged:.4f}", file=sys.stderr)
+
+        variants = {
+            "A_oracle": None,
+            "B_bench_joiners": re.compile("|".join(map(re.escape, BENCH_JOINERS))),
+            "G1_generic_bare": re.compile("|".join(map(re.escape, GENERIC_WORDS))),
+            "G2_generic_clause": re.compile(
+                r"[，；,;]\s*(?:" + "|".join(map(re.escape, GENERIC_WORDS)) + r")"
+            ),
         }
-        print(
-            f"  {name}: 触发{tp + len(fp)} 误{len(fp)} 漏{len(fn)} "
-            f"合并题轮转{out[name]['merged_recall']['round_robin']:.4f} "
-            f"全集{out[name]['overall_recall']:.4f}",
-            file=sys.stderr,
-        )
+        for name, pat in variants.items():
+            strat_rec: dict[str, list[float]] = {k: [] for k in STRATEGIES}
+            got: dict[str, float] = {}
+            fp: list[str] = []
+            fn: list[str] = []
+            tp = 0
+            cache: dict[str, list[str]] = {}
+            for r in hard:
+                if pat is None:
+                    subs = (
+                        [
+                            official[r["source_case_id"]]["question"],
+                            official[r["merge_partner_id"]]["question"],
+                        ]
+                        if r["perturbation"] == MERGE_CLUSTER
+                        else [r["question"]]
+                    )
+                else:
+                    subs = [p.strip() for p in pat.split(r["question"]) if p.strip()] or [
+                        r["question"]
+                    ]
+                is_m = r["perturbation"] == MERGE_CLUSTER
+                if len(subs) >= 2:
+                    tp += int(is_m)
+                    if not is_m:
+                        fp.append(r["case_id"])
+                    lists: list[list[str]] = []
+                    for s in subs:
+                        if s not in cache:
+                            cache[s] = (await _ranked(s, idx_of, chunks, r))[0]
+                        lists.append(cache[s])
+                    cand = {k: f(lists, EVAL_K) for k, f in STRATEGIES.items()}
+                    if is_m:
+                        for k, ids in cand.items():
+                            strat_rec[k].append(rec(ids, r))
+                    got[r["case_id"]] = rec(cand["round_robin"], r)
+                else:
+                    if is_m:
+                        fn.append(r["case_id"])
+                    got[r["case_id"]] = base_rec[r["case_id"]]
+            merged_recall = {
+                k: float(np.mean(vals)) if vals else 0.0 for k, vals in strat_rec.items()
+            }
+            overall = float(np.mean(list(got.values()))) if got else 0.0
+            out[name] = {
+                "circular": name == "B_bench_joiners",
+                "triggered": tp + len(fp),
+                "true_positive": tp,
+                "false_positive": fp,
+                "false_negative": fn,
+                "precision": tp / (tp + len(fp)) if (tp + len(fp)) else 0.0,
+                "detection": tp / len(merged) if merged else 0.0,
+                "merged_recall": merged_recall,
+                "overall_recall": overall,
+                "overall_delta_pp": (overall - b_all) * 100,
+            }
+            print(
+                f"  {name}: 触发{tp + len(fp)} 误{len(fp)} 漏{len(fn)} "
+                f"合并题轮转{merged_recall['round_robin']:.4f} "
+                f"全集{overall:.4f}",
+                file=sys.stderr,
+            )
+    finally:
+        await reset_async_client()
 
     result = {
         "n_hard": len(hard),
@@ -216,7 +237,7 @@ async def main() -> int:
     return 0
 
 
-def render(d: dict) -> str:
+def render(d: dict[str, Any]) -> str:
     """由数据生成报告，不写死结论。"""
     L = [
         "# 多意图查询分解实验",

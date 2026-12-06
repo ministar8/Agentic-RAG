@@ -19,13 +19,16 @@ import copy
 import json
 import sys
 import time
+from collections.abc import Sequence
+from typing import Any
 
 import numpy as np
 
 from evals.metrics import EVAL_K, score_case
 from src.infra import settings as C
+from src.infra.vectorstore import reset_async_client
 from src.ingestion.chunking import DUP_GRAM_FREQ_CAP, mark_duplicates
-from src.ingestion.contract import load_chunks
+from src.ingestion.contract import ChunkRecord, load_chunks
 from src.retrieval.chain import arun_chain
 from src.retrieval.pack import DOWNWEIGHT_LAM
 
@@ -33,9 +36,9 @@ from src.retrieval.pack import DOWNWEIGHT_LAM
 CAPS: tuple[int | None, ...] = (40, 60, 80, 100, 150, 250, None)
 
 
-def labels_for(chunks: list[dict], cap: int | None) -> dict[str, bool]:
+def labels_for(chunks: Sequence[ChunkRecord], cap: int | None) -> dict[str, bool]:
     """用生产函数产出该上限下的降权标记（dup_group 非空）。"""
-    work = copy.deepcopy(chunks)
+    work = copy.deepcopy(list(chunks))
     mark_duplicates(work, cap)
     return {c["chunk_id"]: bool(c["dup_group"]) for c in work}
 
@@ -47,10 +50,10 @@ def top5_weighted(items: list[tuple[str, float]], dup: dict[str, bool], lam: flo
     return [cid for cid, _ in scored[:EVAL_K]]
 
 
-async def collect_candidates(cases: list[dict]) -> list[dict]:
+async def collect_candidates(cases: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """跑一次 tier4 链（不降权），取最终候选表供各上限复用。"""
     t0 = time.perf_counter()
-    out = []
+    out: list[dict[str, Any]] = []
     for i, case in enumerate(cases, 1):
         pack = await arun_chain(case["question"], tier=4, top_k=EVAL_K, exact=True, measure=True)
         out.append(
@@ -58,7 +61,7 @@ async def collect_candidates(cases: list[dict]) -> list[dict]:
                 "case_id": case.get("case_id"),
                 "qtype": case.get("qtype", ""),
                 "expected": case["expected_doc_ids"],
-                "items": [(x["chunk_id"], x["score"]) for x in pack["trace"]["rerank"]],
+                "items": [(x["chunk_id"], float(x["score"])) for x in pack["trace"]["rerank"]],
             }
         )
         if i % 150 == 0:
@@ -66,7 +69,7 @@ async def collect_candidates(cases: list[dict]) -> list[dict]:
     return out
 
 
-def render(d: dict) -> str:
+def render(d: dict[str, Any]) -> str:
     """由数据生成报告，不写死结论。"""
     base = d["base_recall"]
     best = max(d["rows"], key=lambda r: r["recall"])
@@ -149,19 +152,22 @@ async def main() -> int:
 
     print(f"块 {len(chunks)}，题 {len(cases)}，扫描上限 {CAPS}", file=sys.stderr)
     label_sets = {cap: labels_for(chunks, cap) for cap in CAPS}
-    cand = await collect_candidates(cases)
+    try:
+        cand = await collect_candidates(cases)
+    finally:
+        await reset_async_client()
 
     def recall(dup: dict[str, bool] | None) -> tuple[float, list[float]]:
-        rows = []
+        rows: list[float] = []
         for pr in cand:
             ids = (
                 [c for c, _ in pr["items"][:EVAL_K]]
                 if dup is None
                 else top5_weighted(pr["items"], dup, DOWNWEIGHT_LAM)
             )
-            arr = np.array([idx_of[c] for c in ids], dtype=np.int64)
+            arr = np.array([idx_of[c] for c in ids if c in idx_of], dtype=np.int64)
             rows.append(score_case(arr, chunks, {"expected_doc_ids": pr["expected"]}, EVAL_K)[0])
-        return sum(rows) / len(rows), rows
+        return (sum(rows) / len(rows) if rows else 0.0), rows
 
     base, _ = recall(None)
     rows, per_case = [], {}

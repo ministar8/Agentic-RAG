@@ -14,11 +14,14 @@ import json
 import sys
 import time
 from collections import Counter, defaultdict
+from collections.abc import Mapping
+from typing import Any
 
 import numpy as np
 
-from evals.metrics import EVAL_K, score_case
+from evals.metrics import EVAL_K, aggregate, score_case
 from src.infra import settings as C
+from src.infra.vectorstore import reset_async_client
 from src.ingestion.contract import load_chunks
 from src.retrieval.chain import arun_chain
 from src.retrieval.pack import DOWNWEIGHT_LAM
@@ -40,7 +43,7 @@ U05_LAM = DOWNWEIGHT_LAM  # 与链内降权系数同源，避免两处各写一�
 
 def attribute_doc(
     stages: dict[str, set[str]],
-    filters_applied: dict,
+    filters_applied: Mapping[str, Any],
     exp_doc: str,
     status_of: dict[str, str],
     family_of: dict[str, str],
@@ -70,9 +73,11 @@ def attribute_doc(
     return label
 
 
-def render_report(d: dict) -> str:
+def render_report(d: dict[str, Any]) -> str:
     """由结果 dict 生成报告。数字与结论全部来自数据。"""
-    tiers = d["tiers"]
+    tiers: list[dict[str, Any]] = d["tiers"]
+    if not tiers:
+        return "# 在线检索链分档评测\n\n（无评测档位结果）"
     L = [
         "# 在线检索链分档评测",
         "",
@@ -154,8 +159,8 @@ def render_report(d: dict) -> str:
                     neg.append(f"{qt} {dd:+.2f}pp")
         if neg:
             L.append(f"  - ⚠ 分类型负向：{'；'.join(neg)}（全量增益掩盖了这些类别的退化）")
-    losses = {k: v for k, v in best["attribution"].items() if k != "OK" and v}
-    top_loss = max(losses, key=losses.get) if losses else "—"
+    losses: dict[str, int] = {k: int(v) for k, v in best["attribution"].items() if k != "OK" and v}
+    top_loss = max(losses, key=lambda k: losses[k]) if losses else "—"
     L.append(
         f"- 最优档 {best['tier']} 的剩余瓶颈标签：**{top_loss}**"
         + (f"（{losses[top_loss]} 个文档）" if losses else "")
@@ -178,15 +183,17 @@ async def main(argv: list[str] | None = None) -> int:
     import argparse
 
     ap = argparse.ArgumentParser()
-    ap.add_argument("--tiers", type=int, nargs="+", default=[1, 2, 3, 4])
+    ap.add_argument("--tiers", type=int, nargs="+", choices=[1, 2, 3, 4], default=[1, 2, 3, 4])
     args = ap.parse_args(argv)
 
-    meta, chunks = load_chunks()
+    _, chunks = load_chunks()
     idx_of = {c["chunk_id"]: i for i, c in enumerate(chunks)}
     status_of = {c["doc_id"]: c["status"] for c in chunks}
     family_of = {c["doc_id"]: c.get("family") or "" for c in chunks}
     doc_of = {c["chunk_id"]: c["doc_id"] for c in chunks}
-    cases = [json.loads(x) for x in C.BENCH.read_text(encoding="utf-8").splitlines() if x.strip()]
+    cases: list[dict[str, Any]] = [
+        json.loads(x) for x in C.BENCH.read_text(encoding="utf-8").splitlines() if x.strip()
+    ]
 
     tier_desc = {
         1: "归一+语义路+打包",
@@ -195,58 +202,66 @@ async def main(argv: list[str] | None = None) -> int:
         4: "+条件化版本过滤",
     }
 
-    results = []
+    results: list[dict[str, Any]] = []
     t_start = time.time()
     dup_of = {c["chunk_id"]: bool(c.get("dup_group")) for c in chunks}
-    final_lists: dict[int, list] = {}  # tier → [(case, 最终候选表 [(chunk_id, score)])]
-    for tier in args.tiers:
-        rows_by_type: dict[str, list] = defaultdict(list)
-        rows: list = []
-        attr_counter: Counter = Counter()
-        final_lists[tier] = []
-        for ci, case in enumerate(cases):
-            out = await arun_chain(
-                case["question"], tier=tier, top_k=EVAL_K, exact=True, measure=True
-            )
-            tr = out["trace"]
-            final_lists[tier].append((case, [(x["chunk_id"], x["score"]) for x in tr["rerank"]]))
-            order = np.array([idx_of[c] for c in tr["top5"] if c in idx_of], dtype=np.int64)
-            r = score_case(order, chunks, case, EVAL_K)
-            rows.append(r)
-            rows_by_type[case["qtype"]].append(r)
-
-            stages = {
-                "recall": {
-                    doc_of[x["chunk_id"]] for x in tr["recall_semantic"] + tr["recall_keyword"]
-                },
-                "fusion": {doc_of[x["chunk_id"]] for x in tr["fusion"]},
-                "final": {doc_of[c] for c in tr["top5"]},
-                "pack": {doc_of[c] for c in tr["pack"]},
-            }
-            pack_doc_ids = [doc_of[c] for c in tr["pack"]]
-            for d in case["expected_doc_ids"]:
-                lab = attribute_doc(
-                    stages, out["query"]["filters_applied"], d, status_of, family_of, pack_doc_ids
+    final_lists: dict[int, list[tuple[dict[str, Any], list[tuple[str, float]]]]] = {}
+    try:
+        for tier in args.tiers:
+            rows_by_type: dict[str, list[tuple[float, int, float]]] = defaultdict(list)
+            rows: list[tuple[float, int, float]] = []
+            attr_counter: Counter[str] = Counter()
+            final_lists[tier] = []
+            for ci, case in enumerate(cases):
+                pack = await arun_chain(
+                    case["question"], tier=tier, top_k=EVAL_K, exact=True, measure=True
                 )
-                attr_counter[lab] += 1
-            if (ci + 1) % 50 == 0:
-                print(f"  tier {tier}: {ci + 1}/{len(cases)}", file=sys.stderr)
+                tr = pack["trace"]
+                final_lists[tier].append(
+                    (case, [(x["chunk_id"], float(x["score"])) for x in tr["rerank"]])
+                )
+                order = np.array([idx_of[c] for c in tr["top5"] if c in idx_of], dtype=np.int64)
+                r = score_case(order, chunks, case, EVAL_K)
+                rows.append(r)
+                rows_by_type[case["qtype"]].append(r)
 
-        from evals.metrics import aggregate
+                stages = {
+                    "recall": {
+                        doc_of[x["chunk_id"]] for x in tr["recall_semantic"] + tr["recall_keyword"]
+                    },
+                    "fusion": {doc_of[x["chunk_id"]] for x in tr["fusion"]},
+                    "final": {doc_of[c] for c in tr["top5"]},
+                    "pack": {doc_of[c] for c in tr["pack"]},
+                }
+                pack_doc_ids = [doc_of[c] for c in tr["pack"]]
+                for d in case["expected_doc_ids"]:
+                    lab = attribute_doc(
+                        stages,
+                        pack["query"]["filters_applied"],
+                        d,
+                        status_of,
+                        family_of,
+                        pack_doc_ids,
+                    )
+                    attr_counter[lab] += 1
+                if (ci + 1) % 50 == 0:
+                    print(f"  tier {tier}: {ci + 1}/{len(cases)}", file=sys.stderr)
 
-        m = aggregate(rows, rows_by_type)
-        results.append(
-            {
-                "tier": tier,
-                "added": {1: "基线", 2: "关键词路+RRF", 3: "重排", 4: "条件化版本过滤"}[tier],
-                "metrics": m,
-                "attribution": dict(attr_counter),
-            }
-        )
-        print(
-            f"tier {tier} recall={m['recall']:.4f} strict={m['strict']:.4f} mrr={m['mrr']:.4f}",
-            file=sys.stderr,
-        )
+            m = aggregate(rows, rows_by_type)
+            results.append(
+                {
+                    "tier": tier,
+                    "added": {1: "基线", 2: "关键词路+RRF", 3: "重排", 4: "条件化版本过滤"}[tier],
+                    "metrics": m,
+                    "attribution": dict(attr_counter),
+                }
+            )
+            print(
+                f"tier {tier} recall={m['recall']:.4f} strict={m['strict']:.4f} mrr={m['mrr']:.4f}",
+                file=sys.stderr,
+            )
+    finally:
+        await reset_async_client()
 
     # U05 离线重排（与链内降权严格等价：同一批最终候选表、同一确定性排序）
     def top5_weighted(items: list[tuple[str, float]], lam: float) -> list[str]:
@@ -254,19 +269,23 @@ async def main(argv: list[str] | None = None) -> int:
         scored.sort(key=lambda t: (-t[1], t[0]))
         return [cid for cid, _ in scored[:EVAL_K]]
 
-    u05_rows = []
+    u05_rows: list[dict[str, Any]] = []
     for tier in args.tiers:
         pairs = final_lists[tier]
-        base_r, w_r = [], []
+        base_r: list[float] = []
+        w_r: list[float] = []
         for case, items in pairs:
-            ids_b = np.array([idx_of[c] for c, _ in items[:EVAL_K]], dtype=np.int64)
-            ids_w = np.array([idx_of[c] for c in top5_weighted(items, U05_LAM)], dtype=np.int64)
+            ids_b = np.array([idx_of[c] for c, _ in items[:EVAL_K] if c in idx_of], dtype=np.int64)
+            ids_w = np.array(
+                [idx_of[c] for c in top5_weighted(items, U05_LAM) if c in idx_of], dtype=np.int64
+            )
             base_r.append(score_case(ids_b, chunks, case, EVAL_K)[0])
             w_r.append(score_case(ids_w, chunks, case, EVAL_K)[0])
-        b, w = sum(base_r) / len(base_r), sum(w_r) / len(w_r)
+        b = sum(base_r) / len(base_r) if base_r else 0.0
+        w = sum(w_r) / len(w_r) if w_r else 0.0
         u05_rows.append({"tier": tier, "base": b, "weighted": w, "delta_pp": (w - b) * 100})
 
-    out = {
+    report: dict[str, Any] = {
         "n_chunks": len(chunks),
         "n_cases": len(cases),
         "k": EVAL_K,
@@ -284,10 +303,11 @@ async def main(argv: list[str] | None = None) -> int:
         },
         "elapsed_s": round(time.time() - t_start, 1),
     }
+    C.REPORT_DIR.mkdir(parents=True, exist_ok=True)
     C.REPORT_DIR.joinpath("retrieval_eval.json").write_text(
-        json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8"
+        json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
     )
-    C.REPORT_DIR.joinpath("retrieval_eval.md").write_text(render_report(out), encoding="utf-8")
+    C.REPORT_DIR.joinpath("retrieval_eval.md").write_text(render_report(report), encoding="utf-8")
     print(f"报告 → {C.REPORT_DIR / 'retrieval_eval.md'}")
     return 0
 

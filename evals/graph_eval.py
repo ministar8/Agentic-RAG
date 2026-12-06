@@ -27,10 +27,10 @@
 from __future__ import annotations
 
 import argparse
-import asyncio
 import json
 import re
 import sys
+from typing import Any
 
 import numpy as np
 
@@ -76,12 +76,12 @@ def _attach_citations(answer: str) -> str:
     return "\n".join(merged)
 
 
-def frozen_rule(r: dict) -> bool:
+def frozen_rule(r: dict[str, Any]) -> bool:
     """生成侧判据：模型自认证据不足 且 答案偏长。"""
-    return bool(r["hedge"]) and r["answer_chars"] > FROZEN_RULE_CHARS
+    return bool(r["hedge"]) and int(r["answer_chars"]) > FROZEN_RULE_CHARS
 
 
-def rule_confusion(rows: list[dict]) -> dict:
+def rule_confusion(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """把冻结规则当「检索失败」检测器，算混淆矩阵与比率。"""
     ok = [r for r in rows if not r["llm_error"]]
     tp = sum(1 for r in ok if frozen_rule(r) and r["failed"])
@@ -105,7 +105,7 @@ def rule_confusion(rows: list[dict]) -> dict:
     }
 
 
-def summarize_quality(ok: list[dict]) -> dict:
+def summarize_quality(ok: list[dict[str, Any]]) -> dict[str, Any]:
     """聚合生成质量指标；`ok` 为无 LLM 错误的行。"""
     n = len(ok)
     return {
@@ -117,12 +117,12 @@ def summarize_quality(ok: list[dict]) -> dict:
     }
 
 
-def summarize_discrimination(ok: list[dict]) -> dict:
+def summarize_discrimination(ok: list[dict[str, Any]]) -> dict[str, Any]:
     """失败组与成功组在各信号上的均值差；用于判断信号有无判别力。"""
     failed = [r for r in ok if r["failed"]]
     good = [r for r in ok if not r["failed"]]
     keys = ("n_bad_citations", "n_uncited_claims", "cited_ratio", "n_citations", "hedge")
-    out: dict = {}
+    out: dict[str, Any] = {}
     for k in (*keys, "answer_chars"):
         out[k] = {
             "failed_mean": float(np.mean([r[k] for r in failed])) if failed else None,
@@ -137,14 +137,18 @@ def reeval_reports() -> int:
     旧口径的聚合值整体存进 `quality_outdated`，让「改口径」这件事可追溯；
     逐行明细直接覆盖，因为 `cited_ratio` 就是被修正的那个量。
     """
-    paths = sorted(C.REPORT_DIR.glob("graph_eval_*.json"))
+    paths = sorted(
+        p
+        for p in C.REPORT_DIR.glob("graph_eval_*.json")
+        if not p.name.startswith("graph_eval_e2e_")
+    )
     if not paths:
-        print("没有找到 graph_eval_*.json", file=sys.stderr)
+        print("没有找到 graph_eval_*.json（不含 e2e 报告）", file=sys.stderr)
         return 1
     for path in paths:
         d = json.loads(path.read_text(encoding="utf-8"))
         rows = d.get("rows") or []
-        if not rows:
+        if not isinstance(rows, list) or not rows or "llm_error" not in rows[0]:
             continue
         before = float(d.get("quality", {}).get("mean_cited_ratio") or 0)
         d.setdefault("quality_outdated", d.get("quality"))
@@ -167,7 +171,7 @@ def reeval_reports() -> int:
     return 0
 
 
-def gen_signals(answer: str, n_evidence: int) -> dict:
+def gen_signals(answer: str, n_evidence: int) -> dict[str, Any]:
     """从答案文本算生成侧信号。
 
     **覆盖率按句切分，不含逗号**：提示词只要求「每条结论后标注引用」，
@@ -205,8 +209,8 @@ def gen_signals(answer: str, n_evidence: int) -> dict:
     }
 
 
-async def main(argv: list[str] | None = None) -> int:
-    """命令行入口：逐题检索 + 真实模型生成，采集质量指标与判据信号。"""
+def main(argv: list[str] | None = None) -> int:
+    """命令行入口：仅保留历史报告复算（`--reeval`）；在线评测请用 `evals.e2e_probe`。"""
     ap = argparse.ArgumentParser(description="生成侧评测（会产生 API 费用）")
     ap.add_argument("--channel-id", default=None, help="模型渠道，如 xiaomi / deepseek / aliyun")
     ap.add_argument("--model", default=None, help="白名单内的 API 模型名")
@@ -250,10 +254,5 @@ async def main(argv: list[str] | None = None) -> int:
     )
 
 
-def _llm_type(model: object) -> str:
-    """取模型类型标识，仅用于日志。"""
-    return str(getattr(model, "_llm_type", type(model).__name__))
-
-
 if __name__ == "__main__":
-    raise SystemExit(asyncio.run(main()))
+    raise SystemExit(main())

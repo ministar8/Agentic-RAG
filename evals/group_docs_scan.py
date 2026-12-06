@@ -9,21 +9,26 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-import pathlib
 from collections import defaultdict
+from collections.abc import Mapping
+from typing import Any
 
+from src.infra import settings as C
+from src.infra.vectorstore import reset_async_client
 from src.retrieval import bootstrap, chain
 from src.retrieval import pack as packing
 
-BENCH = pathlib.Path("data/eval/benches/bench_450.jsonl")
-OUT_MD = pathlib.Path("data/eval/reports/group_docs_scan.md")
-OUT_JSON = pathlib.Path("data/eval/reports/group_docs_scan.json")
+BENCH = C.BENCH
+OUT_MD = C.REPORT_DIR / "group_docs_scan.md"
+OUT_JSON = C.REPORT_DIR / "group_docs_scan.json"
 GROUP_LIMITS = (2, 3, 4, 5)
 
 
-def load_cases(limit: int = 0) -> list[dict]:
+def load_cases(limit: int = 0) -> list[dict[str, Any]]:
     """读取 450 题库，limit=0 表示全量。"""
-    rows = [json.loads(line) for line in BENCH.read_text(encoding="utf-8").splitlines() if line]
+    rows: list[dict[str, Any]] = [
+        json.loads(line) for line in BENCH.read_text(encoding="utf-8").splitlines() if line.strip()
+    ]
     return rows[:limit] if limit else rows
 
 
@@ -32,7 +37,7 @@ def docs_of(chunk_ids: list[str]) -> list[str]:
     return [c.split("#")[0] for c in chunk_ids]
 
 
-def doc_metrics(chunk_ids: list[str], expected: set[str]) -> dict:
+def doc_metrics(chunk_ids: list[str], expected: set[str]) -> dict[str, Any]:
     """按文档级口径计算 recall/strict/MRR 与文档数。"""
     docs = list(dict.fromkeys(docs_of(chunk_ids)))
     hit = len(expected & set(docs))
@@ -54,11 +59,11 @@ def budget_for(limit: int) -> int:
     return packing._budget_for(limit)
 
 
-def pack_metrics(pack: dict, expected: set[str], limit: int) -> dict:
+def pack_metrics(pack: Mapping[str, Any], expected: set[str], limit: int) -> dict[str, Any]:
     """计算单个分组证据包的文档覆盖与 token 指标。"""
     ids = [e["chunk_id"] for e in pack["evidence"]]
     m = doc_metrics(ids, expected)
-    tokens = pack["stats"].get("pack_tokens") or 0
+    tokens = int(pack["stats"].get("pack_tokens") or 0)
     m.update(
         {
             "limit": limit,
@@ -72,7 +77,7 @@ def pack_metrics(pack: dict, expected: set[str], limit: int) -> dict:
     return m
 
 
-async def run_one(case: dict) -> dict:
+async def run_one(case: Mapping[str, Any]) -> dict[str, Any]:
     """跑一题的 top5 与 group 2/3/4/5 指标。"""
     q = case["question"]
     expected = set(case["expected_doc_ids"])
@@ -83,7 +88,7 @@ async def run_one(case: dict) -> dict:
         measure=True,
         downweight_lam=packing.DOWNWEIGHT_LAM,
     )
-    out = {
+    out: dict[str, Any] = {
         "case_id": case["case_id"],
         "qtype": case["qtype"],
         "n_expected": len(expected),
@@ -98,24 +103,36 @@ async def run_one(case: dict) -> dict:
     return out
 
 
-def agg(rows: list[dict], key: str) -> dict:
+def agg(rows: list[dict[str, Any]], key: str) -> dict[str, Any]:
     """汇总某一配置的文档覆盖与 token 指标。"""
     vals = [r[key] for r in rows]
+    if not vals:
+        return {
+            "n": 0,
+            "recall": 0.0,
+            "strict": 0.0,
+            "mrr": 0.0,
+            "n_docs": 0.0,
+            "n_evidence": None,
+            "tokens": None,
+            "max_tokens": None,
+            "over_budget_n": None,
+        }
 
     def mean(field: str) -> float | None:
         if field not in vals[0]:
             return None
-        return round(sum(v[field] for v in vals) / len(vals), 4) if vals else 0.0
+        return round(sum(float(v[field]) for v in vals) / len(vals), 4)
 
     def total(field: str) -> int | None:
         if field not in vals[0]:
             return None
-        return sum(v[field] for v in vals)
+        return sum(int(v[field]) for v in vals)
 
     def peak(field: str) -> int | None:
         if field not in vals[0]:
             return None
-        return max(v[field] for v in vals)
+        return max(int(v[field]) for v in vals)
 
     return {
         "n": len(vals),
@@ -130,14 +147,14 @@ def agg(rows: list[dict], key: str) -> dict:
     }
 
 
-def summarize(rows: list[dict]) -> dict:
+def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """汇总总表、分题型表与文档集差异。"""
     configs = {"top5": agg(rows, "top5")}
     for limit in GROUP_LIMITS:
         configs[f"g{limit}"] = agg(rows, f"g{limit}")
 
-    by_type: dict[str, dict] = {}
-    buckets: dict[str, list[dict]] = defaultdict(list)
+    by_type: dict[str, dict[str, Any]] = {}
+    buckets: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for r in rows:
         buckets[r["qtype"]].append(r)
     for qtype, items in buckets.items():
@@ -153,7 +170,7 @@ def summarize(rows: list[dict]) -> dict:
     return {"n": len(rows), "configs": configs, "by_type": by_type, "doc_diffs": diffs}
 
 
-def render(s: dict) -> str:
+def render(s: dict[str, Any]) -> str:
     """渲染 Markdown 报告。"""
     c = s["configs"]
     L = [
@@ -190,7 +207,7 @@ def render(s: dict) -> str:
         )
 
     def delta(a: str, b: str, field: str) -> float:
-        return c[b][field] - c[a][field]
+        return float(c[b][field]) - float(c[a][field])
 
     L += [
         "",
@@ -250,7 +267,10 @@ async def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--limit", type=int, default=0)
     args = ap.parse_args()
-    rows = [await run_one(c) for c in load_cases(args.limit)]
+    try:
+        rows = [await run_one(c) for c in load_cases(args.limit)]
+    finally:
+        await reset_async_client()
     s = summarize(rows)
     OUT_MD.parent.mkdir(parents=True, exist_ok=True)
     OUT_MD.write_text(render(s), encoding="utf-8", newline="\n")

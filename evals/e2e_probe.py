@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 import time
@@ -28,6 +29,7 @@ import urllib.error
 import urllib.request
 import uuid
 from datetime import UTC, datetime
+from typing import Any
 
 from evals.graph_eval import gen_signals
 from src.agents.metrics import bad_citations
@@ -40,19 +42,42 @@ SUMMARY_VERSION = 3
 _CITE = re.compile(r"\[(\d{1,3})\]")
 
 
-def register(session_id: str) -> None:
-    """先登记会话：消息接口绑定在会话路径下，不存在的会话会 404。幂等，重复登记忽略。"""
+def _auth_headers(token: str | None) -> dict[str, str]:
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return headers
+
+
+def login(username: str, password: str, timeout: int = 10) -> str:
+    """向 `/api/auth/login` 换取 Access Token，供开启 JWT 鉴权的服务端探针使用。"""
+    req = urllib.request.Request(
+        f"{BASE}/api/auth/login",
+        data=json.dumps({"username": username, "password": password}).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        payload: dict[str, Any] = json.loads(resp.read().decode("utf-8"))
+    token = str(payload.get("access_token") or "")
+    if not token:
+        raise RuntimeError("登录响应缺少 access_token")
+    return token
+
+
+def register(session_id: str, *, token: str | None = None) -> None:
+    """先登记会话：消息接口绑定在会话路径下，不存在的会话会 404。幂等，已存在（409）忽略。"""
     req = urllib.request.Request(
         f"{BASE}/api/sessions",
         data=json.dumps({"session_id": session_id}).encode(),
-        headers={"Content-Type": "application/json"},
+        headers=_auth_headers(token),
         method="POST",
     )
     try:
         with urllib.request.urlopen(req, timeout=10):
             pass
     except urllib.error.HTTPError as e:
-        if e.code not in (409, 400):  # 已存在 / 已登记过的 id，都可以继续用
+        if e.code != 409:
             raise
 
 
@@ -62,22 +87,24 @@ def ask(
     channel: str,
     model: str,
     timeout: int = DEFAULT_TIMEOUT,
-) -> dict:
+    *,
+    token: str | None = None,
+) -> dict[str, Any]:
     """发一次 SSE 请求，返回时序、完整证据/trace 与出口字段。"""
     body = json.dumps({"question": question, "channel_id": channel, "model": model}).encode()
     req = urllib.request.Request(
         f"{BASE}/api/sessions/{session_id}/messages",
         data=body,
-        headers={"Content-Type": "application/json"},
+        headers=_auth_headers(token),
     )
     t0 = time.perf_counter()
     deltas: list[str] = []
-    done: dict = {}
-    sse_errors: list[dict] = []
+    done: dict[str, Any] = {}
+    sse_errors: list[dict[str, Any]] = []
     event_counts: dict[str, int] = {}
     ttft: float | None = None
     n_frames = 0
-    probe_errors: list[dict] = []
+    probe_errors: list[dict[str, Any]] = []
     completed = False
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -148,23 +175,23 @@ def ask(
     }
 
 
-def pick(per_type: int, offset: int, cases_arg: str) -> list[dict]:
+def pick(per_type: int, offset: int, cases_arg: str) -> list[dict[str, Any]]:
     """按题号或按扰动类型分层抽样。难集按类型排序，连续切片会全落在同一类型上。"""
-    all_cases = [
+    all_cases: list[dict[str, Any]] = [
         json.loads(line)
         for line in C.BENCH_HARD.read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
     if cases_arg:
-        want = {c.strip() for c in cases_arg.split(",")}
+        want = {c.strip() for c in cases_arg.split(",") if c.strip()}
         return [c for c in all_cases if c["case_id"] in want]
-    by_type: dict[str, list[dict]] = {}
+    by_type: dict[str, list[dict[str, Any]]] = {}
     for c in all_cases:
         by_type.setdefault(str(c.get("perturbation", "")), []).append(c)
     return [c for group in by_type.values() for c in group[offset : offset + per_type]]
 
 
-def summarize(rows: list[dict]) -> dict:
+def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """聚合时延、引用合法性与生成质量。"""
     ok = [r for r in rows if not r["errors"]]
     answered = [r for r in rows if r.get("answer")]
@@ -280,12 +307,25 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT, help="单请求 SSE 超时秒数")
     ap.add_argument("--tag", default="", help="报告文件名后缀；用于区分不同回归跑次")
     ap.add_argument("--session-id", default=None, help="复用同一会话跑多轮；缺省每题独立 thread")
+    ap.add_argument(
+        "--token",
+        default=None,
+        help="Bearer JWT（缺省读 PROBE_TOKEN；未传时可配 --username/--password 自动登录）",
+    )
+    ap.add_argument("--username", default="", help="自动登录用户名（配合 --password 使用）")
+    ap.add_argument("--password", default="", help="自动登录密码（配合 --username 使用）")
     ap.add_argument("--reeval", action="store_true", help="不调模型，按当前口径重算已有报告")
     args = ap.parse_args(argv)
     if args.reeval:
         return reeval_reports()
     if args.timeout < 1:
         ap.error("--timeout 必须大于 0")
+    if bool(args.username) ^ bool(args.password):
+        ap.error("--username 与 --password 必须同时提供")
+
+    token: str | None = (args.token or os.environ.get("PROBE_TOKEN") or "").strip() or None
+    if not token and args.username and args.password:
+        token = login(args.username, args.password)
 
     cases = pick(args.per_type, args.offset, args.cases)
     print(f"抽样 {len(cases)} 题，模型 {args.channel}/{args.model}", file=sys.stderr)
@@ -294,8 +334,21 @@ def main(argv: list[str] | None = None) -> int:
     for i, case in enumerate(cases, 1):
         tid = args.session_id or str(uuid.uuid4())
         if i == 1 or not args.session_id:
-            register(tid)
-        rec = ask(case["question"], tid, args.channel, args.model, timeout=args.timeout)
+            if token is not None:
+                register(tid, token=token)
+            else:
+                register(tid)
+        if token is not None:
+            rec = ask(
+                case["question"],
+                tid,
+                args.channel,
+                args.model,
+                timeout=args.timeout,
+                token=token,
+            )
+        else:
+            rec = ask(case["question"], tid, args.channel, args.model, timeout=args.timeout)
         rec.update(
             {
                 "case_id": case["case_id"],

@@ -28,6 +28,7 @@ import json
 import random
 import re
 from collections import Counter
+from typing import Any
 
 from src.infra import settings as C
 from src.retrieval.normalize import has_content, normalize
@@ -157,7 +158,9 @@ def _typo(q: str, rng: random.Random) -> str:
     return text + "？"
 
 
-def _merge(a: dict, b: dict, rng: random.Random) -> tuple[str, list[str], str, str]:
+def _merge(
+    a: dict[str, Any], b: dict[str, Any], rng: random.Random
+) -> tuple[str, list[str], str, str]:
     left = _strip_q(a["question"])
     if len(left) > 42:
         left = left[:42].rstrip("，、 ")
@@ -169,20 +172,22 @@ def _merge(a: dict, b: dict, rng: random.Random) -> tuple[str, list[str], str, s
     return question, docs, answer, behavior
 
 
-def _load_base() -> list[dict]:
+def _load_base() -> list[dict[str, Any]]:
     return [json.loads(x) for x in C.BENCH.read_text(encoding="utf-8").splitlines() if x.strip()]
 
 
-def _candidates(rng: random.Random, rows: list[dict], per_qtype: int) -> dict[str, list[dict]]:
+def _candidates(
+    rng: random.Random, rows: list[dict[str, Any]], per_qtype: int
+) -> dict[str, list[dict[str, Any]]]:
     """按 qtype 分层给候选母题，每个题型独立洗牌。
 
     多取一些是为了跳过「扰动规则无命中」的题：与其给一道题硬塞一个不相干的
     兜底替换（那样归因就断了），不如换一道真能产生实质变化的母题。
     """
-    by_type: dict[str, list[dict]] = {}
+    by_type: dict[str, list[dict[str, Any]]] = {}
     for r in rows:
         by_type.setdefault(r["qtype"], []).append(r)
-    out: dict[str, list[dict]] = {}
+    out: dict[str, list[dict[str, Any]]] = {}
     for qt in QTYPES:
         pool = list(by_type.get(qt, []))
         rng.shuffle(pool)
@@ -190,12 +195,12 @@ def _candidates(rng: random.Random, rows: list[dict], per_qtype: int) -> dict[st
     return out
 
 
-def build() -> tuple[list[dict], list[str]]:
+def build() -> tuple[list[dict[str, Any]], list[str]]:
     """生成难集并跑静态断言，返回题目与断言说明。"""
     rng = random.Random(SEED)
     base = _load_base()
     index = {r["case_id"]: r for r in base}
-    out: list[dict] = []
+    out: list[dict[str, Any]] = []
 
     for ptype in PERTURBATIONS:
         pools = _candidates(rng, base, PER_TYPE * 3)
@@ -333,7 +338,7 @@ def build() -> tuple[list[dict], list[str]]:
     return out, checks
 
 
-def render(rows: list[dict], checks: list[str]) -> str:
+def render(rows: list[dict[str, Any]], checks: list[str]) -> str:
     """由难集题目与断言结果生成构成报告。"""
     dist = Counter(r["perturbation"] for r in rows)
     qdist = Counter(r["qtype"] for r in rows)

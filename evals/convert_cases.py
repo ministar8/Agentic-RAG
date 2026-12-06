@@ -9,8 +9,9 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
+from typing import Any
 
-from openpyxl import load_workbook
+from openpyxl import load_workbook  # type: ignore[import-untyped]
 
 from src.infra import settings as C
 
@@ -49,13 +50,16 @@ def main() -> int:
         raise SystemExit(f"缺少 {C.CASES_XLSX}")
 
     wb = load_workbook(C.CASES_XLSX, data_only=True)
-    ws = wb["测试案例"]
-    rows = [r for r in ws.iter_rows(values_only=True)][1:]
+    try:
+        ws = wb["测试案例"]
+        rows = [r for r in ws.iter_rows(values_only=True)][1:]
+    finally:
+        wb.close()
 
     # 语料里实际存在的文档，用来交叉核对
     have_docs = {p.name.split("_")[0] for p in C.MD_DIR.glob("*.md")}
 
-    cases: list[dict] = []
+    cases: list[dict[str, Any]] = []
     missing_docs: list[tuple[str, str]] = []
     empty_ids: list[str] = []
 
@@ -132,9 +136,10 @@ def main() -> int:
     lines += ["", "| 难度 | 数量 |", "|---|---|"]
     for k, v in difficulties.most_common():
         lines.append(f"| {k} | {v} |")
+    multi_ratio = multi / len(cases) if cases else 0.0
     lines += [
         "",
-        f"**多目标案例**（应命中 ≥2 份文档）：{multi} 条（{multi / len(cases):.0%}）",
+        f"**多目标案例**（应命中 ≥2 份文档）：{multi} 条（{multi_ratio:.0%}）",
         "",
         "> 多目标必须用 `doc_recall@k`（命中数 / 应命中数），单目标 `hit@k` 会把结论吃掉。",
         "",

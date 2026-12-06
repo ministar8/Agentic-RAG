@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
+from typing import Any
 
 import numpy as np
 
@@ -11,7 +12,10 @@ EVAL_K = 5  # 评测截断位置，等于最终证据包条数
 
 
 def score_case(
-    order: np.ndarray, chunks: list[dict], case: dict, k: int = EVAL_K
+    order: np.ndarray,
+    chunks: Sequence[Mapping[str, Any]],
+    case: Mapping[str, Any],
+    k: int = EVAL_K,
 ) -> tuple[float, int, float]:
     """返回 (doc_recall@k, strict_hit@k, mrr@k)。
 
@@ -42,13 +46,13 @@ def score_case(
 def aggregate(
     rows: list[tuple[float, int, float]],
     by_type: dict[str, list[tuple[float, int, float]]] | None = None,
-) -> dict:
+) -> dict[str, Any]:
     """汇总逐题结果；by_type 传分类型明细时一并返回。
 
     所有评测脚本共用这一份口径，避免同一指标在不同报告里算法不同。
     """
 
-    def agg(items: list[tuple[float, int, float]]) -> dict:
+    def agg(items: list[tuple[float, int, float]]) -> dict[str, Any]:
         return {
             "n": len(items),
             "recall": sum(x[0] for x in items) / len(items) if items else float("nan"),
@@ -63,8 +67,9 @@ def aggregate(
 
 
 def aggregate_cases(
-    orders_and_cases: Iterable[tuple[np.ndarray, dict, list[dict]]], k: int = EVAL_K
-) -> dict:
+    orders_and_cases: Iterable[tuple[np.ndarray, Mapping[str, Any], Sequence[Mapping[str, Any]]]],
+    k: int = EVAL_K,
+) -> dict[str, Any]:
     """从 (排序, 案例, 块列表) 序列直接算指标并按问题类型分组。"""
     per_type: dict[str, list[tuple[float, int, float]]] = defaultdict(list)
     for order, case, chunks in orders_and_cases:

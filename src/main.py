@@ -26,7 +26,7 @@ from src.infra.checkpointer import aclose_checkpointer, build_checkpointer
 from src.infra.llm import build_chat_model
 from src.infra.logging import setup_logging
 from src.infra.vectorstore import reset_async_client
-from src.prompts import validate as validate_prompts
+from src.prompts.registry import validate_all as validate_prompts
 from src.retrieval.bootstrap import build_retrieval_context
 from src.retrieval.context import RetrievalContext
 from src.services.chat import ChatService

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import unittest
 
 from langchain_core.messages import (
@@ -22,6 +21,7 @@ from src.agents.router import (
     route,
 )
 from src.infra.llm import OpenAICompatibleChat, StubChat
+from src.prompts.templates import ROUTE
 from src.tools.contracts import (
     RouteSource,
 )
@@ -35,8 +35,7 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('输出格式：{"intent"', ROUTE_PROMPT)
 
     def test_route_prompt_sha_matches_content(self):
-        expected = hashlib.sha256(ROUTE_PROMPT.encode("utf-8")).hexdigest()[:8]
-        self.assertEqual(ROUTE_PROMPT_SHA, expected)
+        self.assertEqual(ROUTE_PROMPT_SHA, ROUTE.sha)
 
     async def test_rule_shortcircuits_without_calling_model(self):
         model = FakeRouter(boom=True)

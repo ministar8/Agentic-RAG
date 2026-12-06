@@ -13,16 +13,15 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import re
 from typing import Any, Literal
 
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel
 
+from src.prompts.templates import ROUTE
 from src.tools.contracts import RouteSource
 
 from .schemas import Intent
@@ -38,20 +37,8 @@ class RouteResult(BaseModel):
     source: RouteSource = "model"
 
 
-ROUTE_PROMPT = """
-你是对公账户运营制度问答系统的意图路由节点。判断用户本轮消息属于哪一类。
-
-intent 只能取以下三个值：
-- policy：制度条款、账户类型、办理材料、流程、时限、审批权限、版本有效性等业务问题
-- smalltalk：寒暄、感谢、告别，或与制度业务无关的闲聊
-- offtopic：明确属于其他专业领域（医疗、法律咨询、投资建议、编程等）的请求
-
-reason：用一句话说明判定依据。
-请调用 RouteResult 结构化工具返回结果，只填写 intent 和 reason；source 由程序设置。
-不要在主消息文本中输出 JSON、Markdown 或额外解释。
-""".strip()
-
-ROUTE_PROMPT_SHA = hashlib.sha256(ROUTE_PROMPT.encode("utf-8")).hexdigest()[:8]
+ROUTE_PROMPT = ROUTE.render_system()
+ROUTE_PROMPT_SHA = ROUTE.sha
 
 SocialIntent = Literal["greeting", "thanks", "goodbye"]
 
@@ -138,7 +125,7 @@ async def _model_route(
         f"最近对话：\n{context.strip()}\n\n本轮问题：{question}" if context.strip() else question
     )
     result = await structured.with_config({"tags": ["nostream"]}).ainvoke(
-        [SystemMessage(content=ROUTE_PROMPT), HumanMessage(content=route_input)]
+        ROUTE.format_messages(route_input=route_input)
     )
     if not isinstance(result, dict):
         return None

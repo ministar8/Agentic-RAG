@@ -1,27 +1,25 @@
 # 提示词模块约定
 
-文本住 `.md`，代码只读取 / 展开 / 渲染（改提示词不动 Python）。机制与契约见 `__init__.py` 的模块 docstring，回归测试见 `tests/test_prompts.py`。
+全项目在线提示词统一使用结构化 Python 模板（`PromptSpec` + 原生 LangChain `ChatPromptTemplate`），收口于 `src/prompts/`，避免散落在编排节点中的裸字符串。
 
-## 文件
+## 模块分工
 
-- `<节点名>.md`：一个模型调用点一份，以节点名命名。在线只有 `answer`（仅 system 段，经 `agents/prompt.py` 拼上工具规则后交给 `create_agent`）；`assess` / `rewrite` 是已删除五节点编排的历史资料，不在在线路径。
-- `_partials/<name>.md`：共享片段，只能被 `@@INCLUDE@@` 引入，不能独立 `load`。
+- `base.py`：`PromptSpec` 与 `PromptMeta`，提供构造期变量契约核对、渲染期严格参数校验、文本卫生检查、确定性 SHA 指纹与结构化 `DEBUG` 日志。
+- `partials.py`：跨模板复用的共享约束常量（`DOMAIN_CONTEXT`、`HISTORY_RULE`），原生 `import` 复用。
+- `templates.py`：全部在线提示词单一真源（`POLICY_ANSWER`、`ROUTE`、`ANSWER_REPAIR`、`ANSWER_VALIDATION_REPAIR`）。
+- `registry.py`：统一注册表、启动期 `validate_all()` 校验、全局溯源指纹 `prompt_fingerprint()` 及 CLI 预览工具。
 
-## 格式
+## 新增与修改规范
 
-- system 段；需要把变量渲染进 user 消息的提示词再加一行 `---USER---` + user 段（user 段可省略）。
-- system 段用 `【角色】【规则】【输出】` 组织；工具使用规则不写在 .md 里，由 `agents/prompt.py` 追加。
-- 共享约束用严格整行标记 `@@INCLUDE: name@@`（名字限 `[a-z_]+`，独占一行，不递归）。
-- 占位符 `{name}`；字面花括号写双花括号 `{{ }}`。
+1. 在 `templates.py` 中新增 `PromptSpec`，显式声明 `id`、`version`、`required_vars`、`optional_vars` 与 `example_vars`，并加入 `ALL_SPECS`。
+2. 支持任意 LangChain 消息组合：`system`、`human`、`ai`（few-shot）以及 `MessagesPlaceholder`（多轮对话历史）。
+3. 改动线上提示词正文时同步更新 `version`；`prompt_fingerprint()` 会自动反映所有模板的 SHA 变化并写入运行元数据。
 
-## 占位符契约
+## 调试与校验
 
-- `PROMPTS` 注册表（`__init__.py`）是单一真源；新增提示词先注册。
-- 占位符**一律必传**；「可选」内容用空值表达（history 空 → 「（无）」）。
-- 只有 system 段的提示词契约登记为空元组 `()`。
+```bash
+python -m src.prompts.registry          # 全量契约校验并列出版本与指纹
+python -m src.prompts.registry --dump   # 打印所有提示词的样例渲染结果
+```
 
-## 改动纪律
-
-- 改提示词 = 改实验条件：`prompt_sha` 随之变，真模型评测报告须记录该指纹。
-- 两处以上共用才抽片段；节点私有约束留本文件。
-- 被证伪的版本留 git 历史，不删。
+回归测试见 `tests/prompts/test_prompts.py`。

@@ -19,7 +19,6 @@ from src.agents.finalize_node import _record_trace, finalize_node
 from src.agents.graph import _next_branch, build_graph
 from src.agents.messages import MODEL_CONTEXT_TURNS, last_answer_text
 from src.agents.nodes import OFFTOPIC_REPLY, SMALLTALK_REPLY
-from src.agents.prompt import TOOL_GUIDE_SHA
 from src.agents.response import ChatResponse, empty_response, to_response
 from src.agents.route_node import make_route_node
 from src.agents.router import (
@@ -29,6 +28,7 @@ from src.agents.router import (
 from src.agents.run import arun, astream
 from src.infra.llm import StubChat
 from src.memory.sessions import list_sessions
+from src.prompts.templates import POLICY_ANSWER
 from src.retrieval.bootstrap import build_retrieval_context
 from src.retrieval.chain import PRODUCT_TIER
 from src.tools.agent_tools import apolicy_search
@@ -250,7 +250,7 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
         response = to_response(out)
         self.assertEqual(response["meta"]["retrieval_tier"], PRODUCT_TIER)
         self.assertIn(f"route:{ROUTE_PROMPT_SHA}", response["meta"]["prompt_sha"])
-        self.assertIn(f"tool:{TOOL_GUIDE_SHA}", response["meta"]["prompt_sha"])
+        self.assertIn(f"policy_answer:{POLICY_ANSWER.sha}", response["meta"]["prompt_sha"])
         self.assertEqual(set(response["meta"]), set(AgentMeta.__optional_keys__))
         self.assertNotIn("route", out["meta"])
         self.assertNotIn("route_source", out["meta"])

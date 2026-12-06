@@ -12,6 +12,8 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, System
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph.state import CompiledStateGraph
 
+from src.prompts.templates import ANSWER_REPAIR, ANSWER_VALIDATION_REPAIR
+
 from .answer import AnswerDraft, AnswerValidationError, render_answer
 from .messages import recent_turn_messages
 from .nodes import AgentNode
@@ -23,11 +25,6 @@ logger = logging.getLogger(__name__)
 PolicyAgentGraph = CompiledStateGraph[
     LangChainAgentState[AnswerDraft], Any, InputAgentState, OutputAgentState[AnswerDraft]
 ]
-
-_ANSWER_REPAIR_PROMPT = (
-    "上一轮未返回 AnswerDraft。请仅根据以上对话与已有检索证据，立即输出 AnswerDraft；"
-    "不得新增事实或重新检索，证据未覆盖的材料、流程等内容必须明确说明未检索到。"
-)
 
 
 async def _repair_draft(
@@ -59,7 +56,7 @@ def make_policy_node(policy: PolicyAgentGraph, repair_model: BaseChatModel) -> A
         if not isinstance(draft, AnswerDraft):
             logger.warning("policy 未返回 AnswerDraft，启用一次无检索结构化修复")
             draft = await _repair_draft(
-                repair_model, list(result["messages"]), config, _ANSWER_REPAIR_PROMPT
+                repair_model, list(result["messages"]), config, ANSWER_REPAIR.render_human()
             )
             repaired = True
 
@@ -82,9 +79,8 @@ def make_policy_node(policy: PolicyAgentGraph, repair_model: BaseChatModel) -> A
                 raise
             logger.warning("policy AnswerDraft 校验失败，启用一次无检索结构化修复：%s", exc)
             valid_range = f"1..{n_evidence}" if n_evidence else "空集"
-            instruction = (
-                f"上一轮 AnswerDraft 校验失败：{exc}。请仅修正 claim 与 evidence_ranks，"
-                f"合法 rank 范围为 {valid_range}；不得新增事实或重新检索。"
+            instruction = ANSWER_VALIDATION_REPAIR.render_human(
+                error=str(exc), valid_range=valid_range
             )
             draft = await _repair_draft(repair_model, list(result["messages"]), config, instruction)
             answer = render_answer(draft, n_evidence)

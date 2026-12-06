@@ -125,8 +125,18 @@ class RunStoreTests(unittest.TestCase):
         self.assertEqual([r.run_id for r in self.store.list_by_session("t1")], ["b", "a"])
         self.assertEqual(self.store.list_by_session("t2")[0].run_id, "c")
         self.assertEqual(len(self.store.list_by_session("t1", limit=1)), 1)
-        with self.assertRaises(ValueError):
-            self.store.list_by_session("t1", limit=0)
+        for bad in (0, -1, True, False):
+            with self.subTest(limit=bad), self.assertRaises(ValueError):
+                self.store.list_by_session("t1", limit=bad)  # type: ignore[arg-type]
+
+    def test_terminal_upsert_preserves_placeholder_model_and_channel_when_none(self):
+        self.store.add(
+            record_started(run_id="r1", session_id="t1", model="stub", channel_id="aliyun")
+        )
+        self.store.add(_record("t1", run_id="r1", model=None, channel_id=None))
+        row = self.store.list_by_session("t1")[0]
+        self.assertEqual(row.model, "stub")
+        self.assertEqual(row.channel_id, "aliyun")
 
     def test_count_by_status_groups(self):
         self.store.add(_record("t1", run_id="a", status="ok"))
@@ -247,8 +257,34 @@ class RecordProjectionTests(unittest.TestCase):
         record = record_from_state({}, run_id="r1", session_id="t1", latency_ms=1)
         self.assertEqual(record.turn, 0)
         self.assertEqual(record.status, "generate_error")
+        self.assertEqual(record.error, "EmptyAnswer")
         self.assertEqual(record.tool_calls, 0)
         self.assertIsNone(record.model)
+
+    def test_record_from_state_aligns_error_with_terminal_status(self):
+        ok_with_limit = {
+            "turn": 1,
+            "status": "ok",
+            "route": "policy",
+            "trace": [
+                {
+                    "node": "rag_search",
+                    "query": "丙",
+                    "ok": False,
+                    "error": "ToolCallLimitError",
+                    "elapsed_ms": 0.1,
+                    "turn": 1,
+                }
+            ],
+        }
+        self.assertIsNone(
+            record_from_state(ok_with_limit, run_id="r-ok", session_id="t1", latency_ms=5).error
+        )
+        cited_bad = {"turn": 1, "status": "citation_invalid", "route": "policy", "trace": []}
+        self.assertEqual(
+            record_from_state(cited_bad, run_id="r-bad", session_id="t1", latency_ms=5).error,
+            "CitationOutOfRange",
+        )
 
     def test_record_from_failure_marks_generate_error(self):
         record = record_from_failure(

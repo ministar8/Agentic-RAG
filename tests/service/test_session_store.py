@@ -161,6 +161,29 @@ class StoreTests(unittest.TestCase):
             self.assertEqual(version, 99, "不能改写别人占用的库级版本")
             self.assertEqual(row[0], _SCHEMA_VERSION)
 
+    def test_blank_owner_or_explicit_session_id_is_rejected(self):
+        with self.assertRaises(ValueError):
+            self.store.create_or_get("   ", "标题")
+        with self.assertRaises(ValueError):
+            self.store.create_or_get("local", "标题", "   ")
+        with self.assertRaises(ValueError):
+            self.store.touch("   ", "t1", "问题")
+        with self.assertRaises(ValueError):
+            self.store.touch("local", "   ", "问题")
+
+    def test_memory_conn_rolls_back_on_base_exception(self):
+        class _Abort(BaseException):
+            pass
+
+        with self.assertRaises(_Abort):
+            with self.store._conn() as conn:
+                conn.execute(
+                    "INSERT INTO sessions(session_id, owner, title, created_at, updated_at)"
+                    " VALUES('aborted', 'local', '未提交', 't', 't')"
+                )
+                raise _Abort
+        self.assertIsNone(self.store.get("local", "aborted"))
+
 
 class FileStoreConcurrencyTests(unittest.TestCase):
     """文件 SQLite 的并发写入：临时数据库，不污染运行时 sessions.db。"""

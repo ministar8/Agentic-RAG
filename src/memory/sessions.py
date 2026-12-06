@@ -1,34 +1,51 @@
-"""会话读投影：从 checkpoint 单一真源投影会话列表与历史。
+"""会话读投影：从 checkpoint 单一真源投影会话列表与单会话历史。
 
-只读，不写状态；**不另建会话索引表**——第二份索引迟早与 checkpoint 漂移。
-service 路由消费，前端侧栏渲染。短期会话语义见 `state.history`（3 轮滑窗，只喂模型）；
-`state.turns` 是只追加的全量日志，供 `GET /api/sessions/{id}/messages` 分页。长期记忆不在本轮
-（`long_term/` 留空占位）。
+只读不写状态，不另建独立索引表，避免与 checkpoint 漂移。
+`state.history` 保存最近 3 轮摘要（服务旧快照兜底与侧栏），`state.turns` 保存
+全量轮次记录（供历史分页接口消费）；长期记忆模块见 `long_term/` 占位包。
 """
 
 from __future__ import annotations
 
-from typing import TypedDict, cast
+from collections.abc import Mapping
+from typing import Any, TypedDict, cast
 
 from langgraph.checkpoint.base import BaseCheckpointSaver, CheckpointTuple
+from langgraph.checkpoint.memory import InMemorySaver
 
-from src.agents.contracts import AgentConfigurable, HistoryItem
-from src.agents.messages import last_human_text
+from src.agents.contracts import AgentConfigurable, HistoryItem, HistoryTurnItem
+from src.agents.messages import last_human_text, project_turn_evidence
 
-# 侧栏默认看到的会话数。它是「最近活跃」视图，不是全量导出。
+# 侧栏默认返回的最近活跃会话数（非全量导出）。
 DEFAULT_SESSION_LIMIT = 50
 
-# 单次投影最多看多少条 checkpoint。checkpoint 每轮写多条（步骤级），轮次多的会话会
-# 把条数放大；这是兜底上界，防止「会话很少但轮次很多」时退化成全表扫描。
+# 单次枚举扫描的 checkpoint 上界，避免单会话轮次过多时退化为全表扫描。
 DEFAULT_SCAN_LIMIT = 2000
 
 
 class SessionProjection(TypedDict):
-    """checkpoint 投影出的会话列表字段。"""
+    """checkpoint 投影出的会话列表条目。"""
 
     session_id: str
     last_question: str
     updated_at: str
+
+
+def _turn_sort_key(item: HistoryItem) -> tuple[int, int]:
+    """按整数 `turn` 升序排序；缺失或非整数（含 `bool`）排在前面并保持原序。"""
+    turn = item.get("turn")
+    if isinstance(turn, int) and not isinstance(turn, bool):
+        return (1, turn)
+    return (0, 0)
+
+
+def _copy_turn_item(item: HistoryItem) -> HistoryTurnItem:
+    """浅拷贝轮次条目并隔离 `sources` 列表，避免修改返回结果时污染 checkpoint。"""
+    copied = dict(item)
+    sources = copied.get("sources")
+    if isinstance(sources, list):
+        copied["sources"] = list(sources)
+    return cast(HistoryTurnItem, copied)
 
 
 async def list_sessions(
@@ -37,83 +54,118 @@ async def list_sessions(
     *,
     scan_limit: int = DEFAULT_SCAN_LIMIT,
 ) -> list[SessionProjection]:
-    """按会话去重取最新 checkpoint，投影 {session_id, last_question, updated_at}。
+    """按会话去重取最新根图 checkpoint，投影最近活跃会话列表。
 
-    **顺序是契约**：`BaseCheckpointSaver.alist` 按 `checkpoint_id DESC` 枚举（新的在前），
-    所以某个会话第一次出现的那条就是它最新的一条。据此可以在收满 `limit` 个会话时
-    立即停止——后面出现的会话只会更旧，反正也要被截断。这让侧栏的读开销从「全表」
-    降到「约 limit 个会话的步骤数」。
+    持久化后端（如 `AsyncSqliteSaver`）按 `checkpoint_id` 全局降序枚举，集满 `limit` 个
+    不同会话即早停；`InMemorySaver` 按线程插入序枚举，不早停以免丢掉最新活跃会话。
+    全路径均使用 `aclosing` 关闭异步生成器，确保提前退出或异常时立即释放底层锁与游标；
+    仅统计根图（跳过带 `checkpoint_ns` 的子图快照）。
 
-    `scan_limit` 是兜底：会话很少但轮次很多时（比如只有一个会话跑了几百轮），
-    `limit` 永远收不满，靠它给扫描条数封顶。截断意味着极冷会话可能不出现在列表里，
-    这对「最近活跃」视图是可接受的；要全量导出就显式传更大的值。
+    Args:
+        cp: LangGraph checkpointer 实例。
+        limit: 最多返回的会话数；传 `None` 表示不按会话数截断（仍受 `scan_limit` 限制）。
+        scan_limit: 单次最多扫描的 checkpoint 条数上限。
 
-    **只看根图 namespace**：子图也会往同一个 `thread_id` 写 checkpoint，它的
-    `channel_values` 是子图 state（不含对话），`ts` 还可能比根图更新——一起算的话，
-    侧栏副标题会在流式进行中突然变空，更新时间也会和只读根图的详情接口对不上。
+    Returns:
+        按 `updated_at` 降序排列的会话摘要列表。
+
+    Raises:
+        ValueError: `limit`（非 `None` 时）或 `scan_limit` 非正整数（含 `bool`）。
     """
-    if limit is not None and limit < 1:
+    if limit is not None and (isinstance(limit, bool) or limit < 1):
         raise ValueError("limit 必须大于 0，或显式传 None")
-    if scan_limit < 1:
+    if isinstance(scan_limit, bool) or scan_limit < 1:
         raise ValueError("scan_limit 必须大于 0")
+    can_stop_early = limit is not None and not isinstance(cp, InMemorySaver)
     latest: dict[str, tuple[str, SessionProjection]] = {}
-    async for tup in cp.alist(None, limit=scan_limit):
-        cfg = cast(AgentConfigurable, tup.config.get("configurable") or {})
-        if cfg.get("checkpoint_ns"):
-            continue  # 子图 checkpoint：不是这一轮对话的终态
-        session_id = cfg.get("thread_id")  # LangGraph 的键名；对外的会话 id 就是它
-        if not session_id:
-            continue
-        ts = tup.checkpoint.get("ts") or ""
-        cv = tup.checkpoint["channel_values"]
-        row: SessionProjection = {
-            "session_id": session_id,
-            "last_question": last_human_text(cv.get("messages") or []),
-            "updated_at": ts,
-        }
-        if session_id not in latest or ts > latest[session_id][0]:
-            latest[session_id] = (ts, row)
-        # 收满一页就停：后续会话更旧，不会进入 top-limit
-        if limit is not None and len(latest) >= limit:
-            break
+    stream = cp.alist(None, limit=scan_limit)
+    try:
+        async for tup in stream:
+            cfg: Mapping[str, Any] = tup.config.get("configurable") or {}
+            if cfg.get("checkpoint_ns"):
+                continue  # 跳过子图 checkpoint，仅保留根图会话状态
+            session_id = cfg.get("thread_id")  # 框架键名 thread_id 对应业务侧 session_id
+            if not isinstance(session_id, str) or not session_id.strip():
+                continue
+            ts = tup.checkpoint.get("ts") or ""
+            cv = tup.checkpoint.get("channel_values") or {}
+            row: SessionProjection = {
+                "session_id": session_id,
+                "last_question": last_human_text(cv.get("messages") or []),
+                "updated_at": ts,
+            }
+            if session_id not in latest or ts > latest[session_id][0]:
+                latest[session_id] = (ts, row)
+            if can_stop_early and limit is not None and len(latest) >= limit:
+                break
+    finally:
+        aclose = getattr(stream, "aclose", None)
+        if callable(aclose):
+            await aclose()
     rows = [row for _, row in sorted(latest.values(), key=lambda item: item[0], reverse=True)]
     return rows if limit is None else rows[:limit]
 
 
 class SessionSnapshot(TypedDict):
-    """单会话的最新快照：全量轮次 + checkpoint 时间戳。"""
+    """单会话的最新快照：全量轮次与 checkpoint 时间戳。"""
 
-    turns: list[HistoryItem]
+    turns: list[HistoryTurnItem]
     updated_at: str
 
 
-def snapshot_from_tuple(tup: CheckpointTuple | None) -> SessionSnapshot:
-    """把一条 checkpoint tuple 投影成快照；`None` 视为空。
+def snapshot_from_tuple(
+    tup: CheckpointTuple | None, *, include_evidence: bool = False
+) -> SessionSnapshot:
+    """将单条 checkpoint tuple 纯投影为会话快照，不执行任何 I/O。
 
-    授权阶段为判断「老会话是否存在」已经读过 tuple，调用方直接复用这份结果，
-    不必再读第二次；这里不做任何 IO，纯投影。
+    Args:
+        tup: 已读取的 checkpoint tuple；为 `None` 时返回空快照。
+        include_evidence: 为 `True` 时从 `messages` 中的 `rag_search` artifact
+            按需回填每轮条款证据；元信息接口保持 `False` 以减少开销。
+
+    Returns:
+        按 `turn` 升序排列的会话快照（与 checkpoint 内部对象隔离）。
     """
     if tup is None:
         return {"turns": [], "updated_at": ""}
-    values = tup.checkpoint["channel_values"]
-    items = list(values.get("turns") or values.get("history") or [])
+    values = tup.checkpoint.get("channel_values") or {}
+    raw_items = values.get("turns") or values.get("history") or []
+    items: list[HistoryItem] = [
+        cast(HistoryItem, item) for item in raw_items if isinstance(item, dict)
+    ]
+    ordered = [_copy_turn_item(item) for item in sorted(items, key=_turn_sort_key)]
+    turns: list[HistoryTurnItem] = (
+        project_turn_evidence(values.get("messages") or [], ordered)
+        if include_evidence
+        else ordered
+    )
     return {
-        "turns": sorted(items, key=lambda item: item.get("turn") or 0),
+        "turns": turns,
         "updated_at": tup.checkpoint.get("ts") or "",
     }
 
 
-async def session_snapshot(cp: BaseCheckpointSaver[str], session_id: str) -> SessionSnapshot:
-    """取该会话最新 state 的全量轮次与时间戳；没有会话返回空快照。
+async def session_snapshot(
+    cp: BaseCheckpointSaver[str], session_id: str, *, include_evidence: bool = False
+) -> SessionSnapshot:
+    """读取单会话最新 checkpoint 并投影为轮次列表与更新时间。
 
-    时间戳与 `list_sessions` 的投影同口径（`checkpoint["ts"]`）：详情页据此与列表对齐，
-    否则老会话会出现「列表里有更新时间、点进去变 null」。
+    通过单次 `aget_tuple` 保证轮次与 `updated_at` 来自同一快照版本，与 `list_sessions`
+    口径一致；优先读取全量 `turns` 通道，旧快照缺少该通道时回退到 `history`。
 
-    轮次取 `turns` 通道的全量日志：`history` 只是最近 3 轮的窗口，拿它做分页永远翻不到
-    更早的轮次。老 checkpoint 没有 `turns` 通道（该通道是本版新增），退回窗口里那几条
-    ——比返回空白有用，且不会假装自己更完整。
+    Args:
+        cp: LangGraph checkpointer 实例。
+        session_id: 会话标识（映射为 `configurable.thread_id`）。
+        include_evidence: 是否回填每轮条款证据。
 
-    只查一次 `aget_tuple`：轮次与时间来自同一条 checkpoint，分两次查会读到两个版本。
+    Returns:
+        单会话快照；会话不存在或 `session_id` 为空时返回空轮次与空时间戳。
     """
-    configurable: AgentConfigurable = {"thread_id": session_id}
-    return snapshot_from_tuple(await cp.aget_tuple({"configurable": dict(configurable)}))
+    sid = (session_id or "").strip()
+    if not sid:
+        return {"turns": [], "updated_at": ""}
+    configurable: AgentConfigurable = {"thread_id": sid}
+    return snapshot_from_tuple(
+        await cp.aget_tuple({"configurable": dict(configurable)}),
+        include_evidence=include_evidence,
+    )

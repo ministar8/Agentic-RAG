@@ -101,6 +101,16 @@ class MergeEvidenceTests(unittest.TestCase):
         self.assertEqual(merge_evidence([], 5), [])
         self.assertEqual(merge_evidence([{"evidence": []}], 5), [])
 
+    def test_non_positive_top_k_returns_empty(self):
+        pack = {"evidence": [_ev("A#1", 1), _ev("A#2", 2)]}
+        self.assertEqual(merge_evidence([pack], 0), [])
+        self.assertEqual(merge_evidence([pack], -1), [])
+
+    def test_skips_missing_chunk_id(self):
+        pack = {"evidence": [{"doc_id": "A", "rank": 1, "score": 1.0}, _ev("A#1", 2)]}
+        out = merge_evidence([pack], 5)
+        self.assertEqual([e["chunk_id"] for e in out], ["A#1"])
+
     def test_deterministic_for_same_input(self):
         a = {"evidence": [_ev("A#1", 1), _ev("A#2", 2)]}
         b = {"evidence": [_ev("B#1", 1), _ev("B#2", 2)]}

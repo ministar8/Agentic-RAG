@@ -1,29 +1,9 @@
-"""多意图查询分解与证据合并（检索策略，不是编排决策）。
+"""多意图 / 多地域查询拆分与证据轮转合并（纯规则检索策略）。
 
-**为什么在 retrieval/ 而不是图节点**：`attempts` 的契约是「本轮检索次数」，
-且有不变量 `len(tried) == attempts`、assess 用 `attempts >= max_attempts` 判超限。
-若分解做成图节点跑两次检索，attempts 记 1 还是 2 都会破坏契约。放在 `retrieve()`
-内部则「一次工具调用 = 一次 attempt」，图、state、assess 全不受影响。
-分解本质是查询→证据的变换，属检索策略，正是本层职责。
-
-**判据检测的是查询结构，不是检索质量**：本项目已实测证明相关度类质量信号
-方向相反（失败时分数反而更高，见 reports/assess_criterion.md），故质量判据不可行。
-而「是否含多个意图」是表层可判定的，不依赖分数——这是本策略与自纠正判据的关键区别。
-
-**合并用轮转，不用 RRF、不按分数排序**：
-- 证据 `score` 是池内 min-max 归一后的混合分，**跨子查询不可比**，禁止按分数合并；
-- RRF 按「两列表共现」加分，而模板/近重复块在两个子查询里都出现 → 被强化 → 实测更差
-  （合并题上 RRF +3.7pp vs 轮转 +6.4pp）；
-- 轮转强制覆盖多样性，且不依赖子查询顺序（配额法实测对顺序敏感）。
-
-**触发器口径**：子句边界 `[，；,;]` + 通用多意图词；或文本含至少两个显式地域词。
-**刻意不用题库构造常量**（`，另外，`/`；还有，`/`，顺带问下，`）——那等于用
-测试数据的生成规则解测试数据，是信息泄漏。地域拆分不依赖「分别/地方」等比较词，
-因为模型改写查询时可能丢失这些修饰词。
-
-**局限**：无比较标记的多地域列举不会拆分；真实多意图查询也可能用「那…呢」
-或「还想问」而无标记，这类仍会漏。地域拆分只解决「一次工具调用覆盖多个属地」，
-不改变同一轮最多两次工具调用的预算。
+由产品入口 `aretrieve()` 内部调用（不作为编排图节点，保证单次工具调用仍计为一次检索）：
+- `split_intents`: 按「子句边界 + 通用多意图连词」或「>= 2 个显式地域词」切分子查询；
+- `merge_evidence`: 按轮转顺序合并各子查询证据、按 `chunk_id` 去重并重编 `rank`
+  （跨子查询的池内归一化分数不可比，不按分数混排，避免首子查询占满槽位或模板块被重复强化）。
 """
 
 from __future__ import annotations
@@ -33,12 +13,19 @@ import re
 from src.retrieval.contracts import EvidenceItem, EvidencePack
 from src.retrieval.normalize import explicit_regions
 
-# 子句边界 + 通用多意图词。不要求词后也有标点，故不同于题库构造模式。
+# 子句边界 + 通用多意图连接词。
 _INTENT_RE = re.compile(r"[，；,;]\s*(?:另外|还有|以及|同时|顺带)")
 
 
 def split_intents(query: str) -> list[str]:
-    """按多意图标记或显式多地域比较切分；切不出两段则原样返回。"""
+    """按多意图连词标记或显式多地域词切分查询；切不出两段则原样返回。
+
+    Args:
+        query: 用户原始或改写后的查询。
+
+    Returns:
+        拆分后的子查询列表；未触发拆分时返回仅含原查询的单元素列表。
+    """
     parts = [p.strip() for p in _INTENT_RE.split(query or "") if p.strip()]
     if len(parts) >= 2:
         return parts
@@ -61,12 +48,19 @@ def split_intents(query: str) -> list[str]:
 
 
 def merge_evidence(packs: list[EvidencePack], top_k: int) -> list[EvidenceItem]:
-    """轮转合并各子查询的证据，按 chunk_id 去重，总数不超过 top_k。
+    """轮转合并各子查询的证据，按 `chunk_id` 去重并重编 `rank`，总数不超过 `top_k`。
 
-    轮转而非拼接：拼接会让第一个子查询占满预算，失去分解的意义。
-    去重后不足 top_k 时按轮转继续从更深处补齐；候选耗尽则返回实际条数
-    （与 `pack()` 的「装得下才装」一致，不硬凑）。
+    轮转取块可避免首子查询占满预算；去重后候选不足时返回实际可用条数。
+
+    Args:
+        packs: 各子查询返回的证据包列表（按子查询原序排列）。
+        top_k: 合并后的证据条数上限。
+
+    Returns:
+        去重并重新编排 `rank` 后的 `EvidenceItem` 列表。
     """
+    if top_k <= 0:
+        return []
     lists = [p.get("evidence") or [] for p in packs]
     picked: list[EvidenceItem] = []
     seen: set[str] = set()
@@ -77,7 +71,7 @@ def merge_evidence(packs: list[EvidencePack], top_k: int) -> list[EvidenceItem]:
                 continue
             e = lst[i]
             cid = e.get("chunk_id")
-            if cid in seen:
+            if not cid or cid in seen:
                 continue
             seen.add(cid)
             picked.append(e)

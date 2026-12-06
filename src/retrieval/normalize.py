@@ -1,18 +1,12 @@
-"""查询归一：纯规则，不调 LLM（在线链第 ① 步）。
+"""查询归一化与意图线索抽取（在线检索链第 ① 步，纯规则、零 LLM）。
 
-职责：
-1. 全半角统一（NFKC）、去口语填充、压缩空白；
-2. 领域别名归一：变体术语替换成规范词，并给出扩展词供关键词路使用；
-3. 抽线索：账户类型 / 地域 / 时间·版本指向，产出**条件化**的过滤候选。
-
-版本过滤候选只在 `time_mode == "current"` 时给出（D25：一刀切实测
-整体 −3.53pp，问「当时的规定」的题 −19.37pp）。U06 定稿的三类指向：
-`version_conflict`（新旧对照，新旧都要）/ `historical`（问历史时点）/
-`current`（问现行，默认）——前两类均不施加过滤。
-
-`clues` 里的账户类型 / 地域 / 日期**当前不参与排序**，只随证据包输出供诊断与溯源：
-payload 里没有 city 字段，地域不能当 filter；若要利用，只能对 doc_title 做字面
-加权，属**未验证的升级路径**（未做 A/B，不得当作已生效能力引用）。
+主要职责：
+- 文本清洗：NFKC 全半角统一、空白压缩与首尾口语填充词剥离（保护领域固定词）；
+- 别名归一：将长变体术语替换为规范词，并产出 `expanded_terms` 供关键词路扩展召回；
+- 线索与条件过滤：抽取账户类型、地域与日期线索（仅用于诊断溯源），并判定时间意图
+  `time_mode`（`version_conflict` / `historical` / `current`）；仅 `current` 生成
+  `status=现行有效` 过滤条件；
+- 空查询护栏：提供 `has_content()` 拦截无检索价值的纯填充/纯标点输入。
 """
 
 from __future__ import annotations
@@ -69,7 +63,6 @@ _PROTECTED = (
     "介绍信",
     "解释权",
     "解释说明",
-    "一次性",
     "一下子",
     "一个人",
     "相关部门",
@@ -85,6 +78,9 @@ _PROTECTED = (
     "相关账户",
     "相关凭证",
 )
+
+# 预按长度降序排列的口语填充词表，避免每次查询重复排序。
+_FILLERS_BY_LEN: tuple[str, ...] = tuple(sorted(_FILLERS, key=len, reverse=True))
 
 # 领域别名组：任一变体出现在查询里 → 替换为组内首个（规范词），
 # 组内其他词加入扩展词表（给关键词路补召回）。
@@ -103,17 +99,18 @@ ALIAS_GROUPS: tuple[tuple[str, ...], ...] = (
     ("反洗钱", "洗钱"),
 )
 
-# 账户类型线索。**当前只随证据包输出供诊断，不参与排序**：
-# 曾设想对 doc_title 做字面加权，但未做 A/B、无加权代码，不得当作已生效能力。
+# 预按变体长度降序排列的 `(变体, 所属别名组)` 列表。
+_ALIAS_VARIANTS: tuple[tuple[str, tuple[str, ...]], ...] = tuple(
+    sorted(((w, g) for g in ALIAS_GROUPS for w in g[1:]), key=lambda x: -len(x[0]))
+)
+
+# 账户类型线索（仅输出至 clues 供诊断溯源，不参与排序与过滤；
+# 在别名替换后匹配，因此基本户/一般户/专用户/临时户已归一为对应全称）。
 _ACCOUNT_TYPES = (
     "基本存款账户",
     "一般存款账户",
     "专用存款账户",
     "临时存款账户",
-    "基本户",
-    "一般户",
-    "专用户",
-    "临时户",
     "核准类",
     "备案类",
     "工程款",
@@ -123,7 +120,8 @@ _ACCOUNT_TYPES = (
     "外币",
 )
 
-# 地域线索（doc_title 里出现的范围词）
+# 地域线索（doc_title 里出现的范围词；除写入 clues.region 外，
+# 也供 explicit_regions() 在多地域拆分时识别显式属地）。
 _REGIONS = (
     "全国",
     "北京",
@@ -167,13 +165,11 @@ _REGIONS = (
     "黑龙江",
 )
 
-# ── 时间 / 版本指向（三类，决定是否施加现行过滤）────────────────
-# version_conflict：新旧对照（「还能按旧的吗」「按哪版执行」「废止版」）——
-#   答案常需同时引用新旧两版，过滤会删掉半份答案（实测该类 −19.4pp）。
-# historical：问历史时点的规定（「当时」「2019年3月的」）——需要旧版，不过滤。
-# current：问现行（默认）——tier 4 才施加 status=现行有效。
+# 时间/版本指向判据（优先级：version_conflict > historical > current）：
+# - version_conflict / historical：需保留旧版或新旧对照，不施加状态过滤；
+# - current（默认）：在档 4 施加 status="现行有效" 过滤。
 
-# 版本对照表述（命中即 version_conflict，优先于 historical）
+# 版本对照触发词（命中即判 version_conflict，优先于 historical）
 _CONFLICT_MARKERS = (
     "废止",
     "旧规程",
@@ -219,17 +215,10 @@ _CONFLICT_MARKERS = (
     "还能检索到",
     "同时显示",
     "判断哪",
-    "按哪版",
-    "看哪版",
-    "按哪套",
     "以哪",
 )
 
-# 历史时点表述。
-# 「已废止 / 废止前」不在此列：两词都含「废止」，会先命中 _CONFLICT_MARKERS
-# 被判成 version_conflict（原表里这两个词永远不可达）。两类都不施加过滤、
-# 行为等价，故删掉死条目，避免后来人以为它们有独立语义。
-# 「失效前」不含任何冲突词，仍然可达，保留。
+# 历史时点触发词（不含「废止」相关词，因后者由 _CONFLICT_MARKERS 优先命中）
 _HISTORICAL_MARKERS = (
     "当时",
     "那时",
@@ -258,9 +247,7 @@ _EVENT_VERBS = (
     "受理",
     "启用",
     "开户",
-    # 以下与 ALIAS_GROUPS 的事件动词兄弟词保持同步：漏一个就会让同义问法
-    # 翻转 time_mode（「2019年3月开户的…」判 current，换成「开立」判 historical，
-    # 于是问现行的题混入已废止块）。改别名组时必须同步这里。
+    # 与 ALIAS_GROUPS 中的账户生命周期动词保持同步，避免同义问法导致 time_mode 翻转。
     "开立",
     "开设",
     "变更",
@@ -269,16 +256,10 @@ _EVENT_VERBS = (
     "注销",
     "撤销",
     "关闭",
-    "新办",
-    "新受理",
     "申请",
     "通过",
-    "提交",
     "交",
     "办",
-    "续办",
-    "刚办",
-    "刚申请",
     "新收",
     "收的",
     "存入",
@@ -291,29 +272,22 @@ _CONTENT_RE = re.compile(r"[0-9A-Za-z\u4e00-\u9fff]")
 
 
 def _strip_edge_fillers(text: str) -> str:
-    """只从查询首尾剥离口语填充，不动中间。
+    """迭代剥离查询首尾的口语填充词，不动句中文本。
 
-    两个约束：
-    1. 整串 replace 会误伤领域词（介绍信→信、解释权→权、一下子→子），
-       所以只动首尾；
-    2. 首尾也可能恰好落在领域词上——「介绍信的开立流程」以「介绍」开头，
-       只做第 1 条仍会剥成「信的开立流程」。命中 `_PROTECTED` 的那一侧不剥。
+    每轮先按长度降序尝试前缀、再尝试后缀；任意一侧命中 `_PROTECTED` 领域词时停止剥离
+    该侧，且不把整串剥为空串。
 
-    另外必须**先剥最长前缀、再剥最长后缀**，不能逐词同时试两侧：
-    「请问一下」会被「问一下」从尾部命中而剥成「请」。
+    Args:
+        text: 空白压缩后的查询文本。
 
-    受保护判定必须**每轮基于当前文本重算**：剥掉「请问」后，
-    「请问介绍信怎么开立」已变成受保护词开头，沿用剥离前的判定会继续
-    剥成「信怎么开立」（同理「麻烦解释一下解释权」→「权」）。
-
-    中间残留的填充词对检索几乎无害（BM25 侧另有停用词表），安全优先。
+    Returns:
+        剥离首尾口语填充词后的文本。
     """
-    fillers = sorted(_FILLERS, key=len, reverse=True)
     changed = True
     while changed and text:
         changed = False
         if not any(text.startswith(p) for p in _PROTECTED):
-            for f in fillers:
+            for f in _FILLERS_BY_LEN:
                 if text.startswith(f) and text[len(f) :].strip():
                     text = text[len(f) :].lstrip()
                     changed = True
@@ -321,7 +295,7 @@ def _strip_edge_fillers(text: str) -> str:
         if changed:
             continue
         if not any(text.endswith(p) for p in _PROTECTED):
-            for f in fillers:
+            for f in _FILLERS_BY_LEN:
                 if text.endswith(f) and text[: -len(f)].strip():
                     text = text[: -len(f)].rstrip()
                     changed = True
@@ -330,19 +304,19 @@ def _strip_edge_fillers(text: str) -> str:
 
 
 def _replace_aliases(text: str) -> tuple[str, list[str]]:
-    """把变体术语替换为规范词，返回（新文本, 扩展词）。
+    """将领域变体词归一为规范词，并收集关键词路扩展词。
 
-    只做「长词优先、长度 ≥3」的替换，短动词（开立/销户/变更等）只扩展不替换——
-    否则「开立临时户」会被替成「开立账户临时存款账户」这种叠词。
-    规范词已在文中时只扩展不替换，避免「基本存款账户和基本户」被替成
-    「基本存款账户和基本存款账户」。
+    按变体长度降序匹配：长度 >= 3 且规范词尚未出现时执行替换；短词（如「开立」「销户」）
+    仅扩展不替换，避免产生叠词。
+
+    Args:
+        text: 剥离口语填充后的查询文本。
+
+    Returns:
+        `(替换后文本, 去重扩展词列表)` 二元组。
     """
     expansions: list[str] = []
-    variants = sorted(
-        ((w, g) for g in ALIAS_GROUPS for w in g[1:]),
-        key=lambda x: -len(x[0]),
-    )
-    for w, group in variants:
+    for w, group in _ALIAS_VARIANTS:
         if len(w) < 3:
             if w in text:
                 expansions.extend(x for x in group if x != w and x not in text)
@@ -355,69 +329,79 @@ def _replace_aliases(text: str) -> tuple[str, list[str]]:
 
 
 def explicit_regions(text: str) -> list[str]:
-    """按出现顺序返回文本中显式提到的地域词。"""
+    """按首次出现位置升序返回文本中显式提到的地域词。
+
+    Args:
+        text: 待检测的查询或文本。
+
+    Returns:
+        命中的地域词列表（去重且按在 `text` 中出现顺序排列）。
+    """
     return sorted((region for region in _REGIONS if region in text), key=text.index)
 
 
 def has_content(text: str) -> bool:
-    """归一后的文本是否还有检索价值（空查询护栏的判据）。
+    """判断归一后的文本是否仍有检索价值（空查询护栏）。
 
-    判为「无内容」的三类：空串、纯标点/空白、**只剩口语填充词**。
-    第三类是本函数存在的理由：`请问一下` 归一后剩 `一下`，字符非空、
-    但对检索与生成都没有信息量，必须与真空查询同等对待。
+    拦截空串、纯标点/空白，以及剥离填充词后无有效字符的纯口语输入（如「请问一下」）。
 
-    判据放在归一模块而不是 pipeline，是因为填充词表在这里；pipeline 只消费
-    结论，避免两处各维护一份词表。
+    Args:
+        text: 经 `normalize()` 处理后的文本。
+
+    Returns:
+        剥离填充词后仍含数字、拉丁字母或 CJK 字符时返回 True，否则返回 False。
     """
     if not text or not _CONTENT_RE.search(text):
         return False
     rest = text
-    for f in sorted(_FILLERS, key=len, reverse=True):
+    for f in _FILLERS_BY_LEN:
         rest = rest.replace(f, "")
     return bool(_CONTENT_RE.search(rest))
 
 
 def normalize(query: str) -> NormalizedQuery:
-    """归一化查询并抽线索。纯规则、确定性、不调 LLM。"""
+    """归一化查询并抽取线索与过滤候选（纯规则、确定性、不调 LLM）。
+
+    Args:
+        query: 用户原始查询文本。
+
+    Returns:
+        包含规范化文本、别名扩展词、结构化线索及条件化过滤条件的 `NormalizedQuery`。
+    """
+    # 1. 全半角统一、压缩空白并剥离首尾口语填充
     raw = query
-    text = unicodedata.normalize("NFKC", query)
-    text = re.sub(r"\s+", " ", text).strip()
-
-    # 去口语填充：只剥首尾（整串替换会误伤介绍信/解释权等领域词）
+    nfkc = unicodedata.normalize("NFKC", query)
+    text = re.sub(r"\s+", " ", nfkc).strip()
     text = _strip_edge_fillers(text)
-    if not text:
-        text = raw.strip()
 
+    # 2. 领域别名归一与基础线索抽取
     text, expansions = _replace_aliases(text)
-
     account_type = next((t for t in _ACCOUNT_TYPES if t in text), None)
-    region = next((r for r in _REGIONS if r in raw), None)
+    regions = explicit_regions(nfkc)
+    region = regions[0] if regions else None
 
-    # 时间 / 版本指向（U06 定稿，三类）：
-    #   version_conflict — 新旧对照题，新旧文档都要，不施加过滤（优先级最高）
-    #   historical — 问历史时点的规定，需要旧版，不施加过滤
-    #   current — 问现行（默认），tier 4 才施加 status=现行有效（D25 条件化）
+    # 3. 判定时间/版本意图（version_conflict > historical > current）与条件化过滤
     date_hint: str | None = None
-    m = _DATE_RE.search(raw)
+    m = _DATE_RE.search(nfkc)
     if m:
         date_hint = m.group(0).strip()
 
     time_mode: TimeMode
-    if any(x in raw for x in _CONFLICT_MARKERS):
+    if any(x in nfkc for x in _CONFLICT_MARKERS):
         time_mode = "version_conflict"
     else:
-        hist = any(x in raw for x in _HISTORICAL_MARKERS)
-        if "历史" in raw and not _NEG_HISTORY_RE.search(raw):
+        hist = any(x in nfkc for x in _HISTORICAL_MARKERS)
+        if "历史" in nfkc and not _NEG_HISTORY_RE.search(nfkc):
             hist = True
         if (
             date_hint
             and m is not None
-            and not any(v in raw[max(0, m.start() - 6) : m.end() + 6] for v in _EVENT_VERBS)
+            and not any(v in nfkc[max(0, m.start() - 6) : m.end() + 6] for v in _EVENT_VERBS)
         ):
-            hist = True  # 日期指向规则时点；事件日期（受理/开户…）不据此判历史
+            # 日期附近无账户事件动词时视为询问历史规则时点
+            hist = True
         time_mode = "historical" if hist else "current"
 
-    # 过滤候选：仅 current 模式给出（tier 4 才消费）
     filters: dict[str, str] = {}
     if time_mode == "current":
         filters["status"] = "现行有效"

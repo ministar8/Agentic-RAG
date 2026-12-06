@@ -105,6 +105,16 @@ class EventVerbConsistencyTests(unittest.TestCase):
     def test_historical_gets_no_filter(self):
         self.assertEqual(normalize("2019年3月当时的规定是什么")["filters"], {})
 
+    def test_fullwidth_date_detected_after_nfkc(self):
+        res = normalize("２０１９年３月的规定是什么")
+        self.assertEqual(res["clues"]["date_hint"], "2019年3月")
+        self.assertEqual(res["clues"]["time_mode"], "historical")
+        self.assertEqual(res["filters"], {})
+
+    def test_region_clue_follows_appearance_order(self):
+        res = normalize("成都工程款专户和全国口径有什么区别")
+        self.assertEqual(res["clues"]["region"], "成都")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,7 +1,7 @@
-"""RRF 融合与混合重排：把双路候选合成一个确定性排序。
+"""RRF 多路融合与混合重排（在线检索链第 ③④ 步）。
 
-融合是纯 CPU；重排只有 cross-encoder 调用是 `await`。α 混合公式只在这里
-实现一份——重复实现的漂移只会体现在指标上，很难查。
+提供纯 CPU 的无权重 RRF 融合（`fuse`）与异步 cross-encoder 混合重排（`arerank_stage`），
+均保证 `(-score, chunk_id)` 确定性排序。
 """
 
 from __future__ import annotations
@@ -12,24 +12,30 @@ from src.retrieval.contracts import Candidate, FusedCandidate, RecallRoute
 from src.retrieval.corpus import CorpusStore, det_sort
 from src.retrieval.ports import Reranker
 
-RRF_K = 60  # RRF 常数
-# 不要放大：50/50 实测产品 −1.77pp，见 recall_pool_scan.md。
+# RRF 平滑常数：单路贡献 1 / (RRF_K + rank)。
+RRF_K = 60
+
+# 进入 cross-encoder 重排的融合候选池大小。
 RERANK_POOL = 20
-# 重排分数混合（U02 定稿）：score = α·重排分 + (1−α)·融合分（池内 min-max 归一）。
-# 实测：纯重排接管排序 −0.4pp、加相对阈值 −3.9pp（正确块被砍，档 3 的元凶）；
-# 混合优于纯融合。设计当时档2→3 +1.32pp、叠加降权 0.7867→0.8056；
-# 当前报告（H1 确定性修复后）档2→3 +0.91pp、降权 0.8003→0.8067。
-# 数字随重排服务端抖动与排序口径变化，**以 data/eval/reports/retrieval_eval.md 为准**。
+
+# 混合重排权重：score = alpha * norm(rerank) + (1 - alpha) * norm(fusion)（池内 min-max）。
 RERANK_BLEND_ALPHA = 0.6
 
 
 def fuse(
     routes: Mapping[RecallRoute, Sequence[Candidate]], *, rrf_k: int | None = None
 ) -> list[FusedCandidate]:
-    """未加权的普通 RRF：score = Σ 1/(k + rank)。rank 用各路内部名次。
+    """未加权的普通 RRF：score = Σ 1/(k + rank)，`rank` 使用各路内部名次。
 
-    rank 必须存在——缺失会让 RRF 退化成「命中路数投票」（踩过的坑）。
-    返回项带 score（融合分）与 hit_by（命中路名）；同块多路命中分数自然叠加。
+    `rank` 必须存在——缺失会让 RRF 退化成「命中路数投票」。
+    同块被多路命中时分数自然叠加，`hit_by` 记录所有命中的召回路由。
+
+    Args:
+        routes: 路由名到该路候选序列的映射。
+        rrf_k: RRF 平滑常数；None 时使用 `RRF_K`。
+
+    Returns:
+        按 `(-score, chunk_id)` 确定性排序的融合候选列表。
     """
     k = RRF_K if rrf_k is None else rrf_k
     acc: dict[str, FusedCandidate] = {}
@@ -51,11 +57,18 @@ def fuse(
 
 
 def _blend(pool_items: list[FusedCandidate], rr: list[float], alpha: float) -> list[FusedCandidate]:
-    """把重排分与融合分按 α 混合（池内 min-max 归一），再确定性排序。
+    """将重排分与融合分在池内 min-max 归一后按 `alpha` 混合，并确定性排序。
 
-    混合公式是本文的检索策略（U02），抽出来单独一份，别在别处再写一遍——
-    重复实现的漂移只会体现在指标上、很难查。
+    Args:
+        pool_items: 待重排候选副本列表（原地更新 `score`）。
+        rr: cross-encoder 返回的相关性分数，与 `pool_items` 一一对应。
+        alpha: 重排分权重，`1 - alpha` 为 RRF 融合分权重。
+
+    Returns:
+        按混合分 `(-score, chunk_id)` 确定性排序后的候选列表。
     """
+    if len(rr) != len(pool_items):
+        raise ValueError(f"重排分数长度不匹配：期望 {len(pool_items)}，得到 {len(rr)}")
     rf = [it["score"] for it in pool_items]
 
     def minmax(vals: list[float]) -> list[float]:
@@ -64,7 +77,7 @@ def _blend(pool_items: list[FusedCandidate], rr: list[float], alpha: float) -> l
         return [(v - lo) / span if span > 0 else 0.0 for v in vals]
 
     rr_n, rf_n = minmax(rr), minmax(rf)
-    for it, rn, fn in zip(pool_items, rr_n, rf_n):
+    for it, rn, fn in zip(pool_items, rr_n, rf_n, strict=True):
         it["score"] = float(alpha * rn + (1 - alpha) * fn)
     return det_sort(pool_items)
 
@@ -72,16 +85,25 @@ def _blend(pool_items: list[FusedCandidate], rr: list[float], alpha: float) -> l
 def _rerank_pool(
     fused: list[FusedCandidate], pool: int | None, alpha: float | None, store: CorpusStore
 ) -> tuple[list[FusedCandidate], list[str], float]:
-    """重排的公共前置：取池、取正文、定 α。返回 (pool_items, texts, alpha)。
+    """截取重排候选池并读取正文（浅拷贝候选，避免修改缓存共享的入参）。
 
-    不改入参（fused 元素可能是缓存共享的）。
+    Args:
+        fused: RRF 融合后的候选列表。
+        pool: 候选池上限；None 时使用 `RERANK_POOL`。
+        alpha: 混合权重；None 时使用 `RERANK_BLEND_ALPHA`。
+        store: 提供块正文的已预热语料存储。
+
+    Returns:
+        `(pool_items, texts, alpha)` 三元组。
     """
-    pool_items = [x.copy() for x in fused[: RERANK_POOL if pool is None else pool]]
-    if not pool_items:
-        return [], [], RERANK_BLEND_ALPHA if alpha is None else alpha
+    limit = RERANK_POOL if pool is None else pool
+    resolved_alpha = RERANK_BLEND_ALPHA if alpha is None else alpha
+    if limit <= 0 or not fused:
+        return [], [], resolved_alpha
+    pool_items = [x.copy() for x in fused[:limit]]
     meta = store.metadata()
     texts = [meta[c["chunk_id"]]["text"] for c in pool_items]
-    return pool_items, texts, RERANK_BLEND_ALPHA if alpha is None else alpha
+    return pool_items, texts, resolved_alpha
 
 
 async def arerank_stage(
@@ -93,7 +115,19 @@ async def arerank_stage(
     store: CorpusStore,
     reranker: Reranker,
 ) -> list[FusedCandidate]:
-    """异步重排。取池与混合公式复用 `_rerank_pool` / `_blend`，只换传输层。"""
+    """异步重排阶段：取融合前 `pool` 条候选，调用 cross-encoder 打分并与融合分混合。
+
+    Args:
+        query: 用户原始查询（保留自然语言语序供 cross-encoder 理解）。
+        fused: RRF 融合后的候选列表（不会原地修改）。
+        pool: 重排池大小；None 时使用 `RERANK_POOL`。
+        blend_alpha: 重排分混合权重；None 时使用 `RERANK_BLEND_ALPHA`。
+        store: 提供候选块正文的已预热语料存储。
+        reranker: cross-encoder 重排端口实现。
+
+    Returns:
+        混合重排并确定性排序后的候选列表；输入为空时返回空列表。
+    """
     pool_items, texts, alpha = _rerank_pool(fused, pool, blend_alpha, store)
     if not pool_items:
         return []

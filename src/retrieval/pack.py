@@ -1,7 +1,10 @@
-"""降权、截断与装包：单包预算、top_k 配额、文档分组展开。
+"""候选降权、截断与证据装包（纯 CPU 同步阶段）。
 
-纯 CPU 阶段，全部同步。450 题基线依赖的打包口径（保底块、单文档上限、
-预算随份数缩放、确定性排序）只在这里实现一份，改造别处不应悄悄改掉它。
+包含四个核心步骤：
+- `downweight`: 对近重复组内的块按系数降权并确定性重排（只降不删）；
+- `_select_top_k`: 截取前 `top_k` 条候选，可选单文档块数配额；
+- `pack`: 按单包 token 预算整块装包；
+- `_group_by_docs`: 将 Stage 1 命中结果按文档分组展开为结构化证据包。
 """
 
 from __future__ import annotations
@@ -11,32 +14,38 @@ import re
 from src.retrieval.contracts import EvidenceItem, EvidencePack, EvidenceSeed, FusedCandidate
 from src.retrieval.corpus import CorpusStore, det_sort, est_tokens
 
-PACK_BUDGET_TOKENS = 3000  # 证据包 token 预算
+# 单包默认 token 预算（也作为分组预算线性缩放的基准值）。
+PACK_BUDGET_TOKENS = 3000
 
-# U05 模板/近重复降权：dup_group 非空的块 score × (1−λ)。
-# 系数由 450 题扫描定（λ 0.6–0.8 平台取中值 0.7）；只降权不删除（D25）。
-# is_template 是 dup_group 的真子集，故只用 dup_group 一个标记。
+# 近重复块降权系数：`dup_group` 非空的块执行 score * (1 - DOWNWEIGHT_LAM)。
 DOWNWEIGHT_LAM = 0.7
 
-# 全局块排序会被模板段挤占，故按文档分组展开。M=4 由 50 题 MiMo 答案质量 A/B
-# 标定（group4 优于 group2）；装包用「每文档保底 1 块 + 单文档上限」，450 题覆盖
-# 扫描确认 group4 为拐点（见 group_docs_scan.md / pack_budget_scan.md）。
-# 默认份数与预算锚点分开，见 `_budget_for`。
+# 文档分组展开的默认文档份数。
 GROUP_DOC_LIMIT = 4
 
-# 预算锚点：M=2 对应 `PACK_BUDGET_TOKENS`，M=4 对应 6000；不随默认份数漂移。
+# 分组预算的基准文档份数（与默认份数解耦：2 份对应 PACK_BUDGET_TOKENS，4 份对应 6000）。
 PACK_BUDGET_BASE_DOCS = 2
 
-# 单文档 token 上限：6000 总预算 / 4 份文档 = 1500，防止高分文档吃光预算。
+# 分组展开时的单文档 token 上限，避免单份高分文档耗尽总预算。
 PER_DOC_CAP_TOKENS = 1500
 
+# 从补充通知正文中提取其声明补充的主规程编号（如「仅补充 A02」）。
 _SUPPLEMENT_PRIMARY_RE = re.compile(r"(?:只|仅)补充\s*(A\d{2,3})")
 
 
 def _with_referenced_primaries(
     docs: list[str], evidence: list[EvidenceItem], *, store: CorpusStore
 ) -> list[str]:
-    """补充通知入选时，把其声明的主规程插到自身后面。"""
+    """当补充通知入选时，将其正文声明的主规程 `doc_id` 紧随其后补入文档列表。
+
+    Args:
+        docs: Stage 1 选出的文档 ID 列表。
+        evidence: Stage 1 证据列表，用于回查命中的补充通知正文。
+        store: 已预热的语料存储，用于校验主规程是否存在。
+
+    Returns:
+        去重并补入关联主规程后的文档 ID 列表（保持原有相对顺序）。
+    """
     meta = store.metadata()
     available = {row["doc_id"] for row in meta.values()}
     referenced: dict[str, list[str]] = {}
@@ -63,10 +72,17 @@ def _with_referenced_primaries(
 def downweight(
     items: list[FusedCandidate], lam: float = DOWNWEIGHT_LAM, *, store: CorpusStore
 ) -> list[FusedCandidate]:
-    """U05 模板/近重复降权：dup_group 非空的块 score × (1−lam)，再确定性重排。
+    """对 `dup_group` 非空的近重复候选按 `1 - lam` 降权并确定性重排。
 
-    只降权、不删除（D25：一刀切过滤/去重实测有害）。返回新列表不改入参
-    （入参可能是缓存共享的 dict）。
+    仅降权不删除，且返回新列表，不原地修改入参中的缓存字典。
+
+    Args:
+        items: 待降权的融合或重排候选列表。
+        lam: 降权系数；`<= 0` 时跳过降权，仅执行确定性排序。
+        store: 提供块元数据（`dup_group`）的已预热语料存储。
+
+    Returns:
+        降权并按 `(-score, chunk_id)` 排序后的新候选列表。
     """
     if lam <= 0 or not items:
         return det_sort(items)
@@ -83,7 +99,18 @@ def downweight(
 def _select_top_k(
     ranked: list[FusedCandidate], top_k: int, max_per_doc: int | None = None
 ) -> list[FusedCandidate]:
-    """按分数取 top_k；可选每文档块数上限，限额不足时用被跳过的块补齐。"""
+    """按排序结果取前 `top_k` 条；可选单文档块数配额，不足时用被跳过的块按原序补齐。
+
+    Args:
+        ranked: 已按分数降序排列的候选列表。
+        top_k: 目标截取条数上限。
+        max_per_doc: 单文档最多入选块数；None 或 `<= 0` 表示不限制。
+
+    Returns:
+        截取后的候选列表（长度不超过 `top_k`）。
+    """
+    if top_k <= 0:
+        return []
     if max_per_doc is None or max_per_doc <= 0:
         return ranked[:top_k]
     selected: list[FusedCandidate] = []
@@ -106,11 +133,15 @@ def _select_top_k(
 def pack(
     ranked: list[FusedCandidate], *, budget: int = PACK_BUDGET_TOKENS, store: CorpusStore
 ) -> list[FusedCandidate]:
-    """按 token 预算整块装包：装得下就装整块，不切半块；首块超预算也保留。
+    """按 token 预算整块装包，不切分块；首块即使超出预算也予以保留。
 
-    入参已由调用方按 top_k 截断，所以证据条数上限是 top_k；预算不足或某块
-    超预算被跳过时，实际条数会少于 top_k（本语料单块最大 583 token，
-    top_k=5 时预算恒不生效，条数必为 5）。
+    Args:
+        ranked: 已截取并排序的候选列表。
+        budget: 证据包总 token 预算上限。
+        store: 提供块正文用于 token 估算的已预热语料存储。
+
+    Returns:
+        装入预算内的候选子列表（保持输入顺序）。
     """
     meta = store.metadata()
     out: list[FusedCandidate] = []
@@ -128,21 +159,16 @@ def pack(
 
 
 def _budget_for(limit: int) -> int:
-    """分组证据包的 token 预算，随文档份数线性缩放。
+    """按文档份数线性缩放分组证据包的 token 预算。
 
-    M=2 → 3000（锚点，与 `PACK_BUDGET_TOKENS` 一致）；M=4 → 6000。
-    预算锚点不跟随 `GROUP_DOC_LIMIT`：默认份数改为 4 后，M=4 仍应拿 6000。
-
-    **为什么不固定 3000**：M=4 时单文档上限 1500，4 份满配需 6000；预算不放大
-    则保底块之后无空间填相邻块，答案若在文档中部仍被挡掉，扩覆盖会**自我抵消**
-    （判据判「不足」、图也扩了，证据却无实质变化）。预算与份数绑定后干预才名副其实；
-    代价只落在被判不足的那部分查询上。
+    以 `PACK_BUDGET_BASE_DOCS` 为缩放基准（下限不低于基准值），保证文档数增加时
+    每份文档仍有空间装入命中块及其相邻上下文块。
 
     Args:
         limit: 证据展开的文档份数。
 
     Returns:
-        该份数对应的 token 预算。
+        该份数对应的总 token 预算。
     """
     return int(
         round(PACK_BUDGET_TOKENS * max(limit, PACK_BUDGET_BASE_DOCS) / PACK_BUDGET_BASE_DOCS)
@@ -150,17 +176,16 @@ def _budget_for(limit: int) -> int:
 
 
 def _ordered_cids_for_doc(all_cids: list[str], hit_cids: set[str]) -> list[str]:
-    """同一文档内的块排序：命中块 → 相邻块 → 其他块，每类内部按文档位置升序。
+    """计算单份文档内块的装包优先级：命中块 -> 相邻块（±1） -> 其余块。
 
-    命中块（Stage 1 score > 0）优先，其次是与命中块物理相邻（±1）的块（提供上下文），
-    最后是文档内其余块。若文档无命中块则退化为原始位置顺序（与改动前行为一致）。
+    各类内部按文档原始顺序升序排列；若该文档无命中块，则保持原始位置顺序。
 
     Args:
-        all_cids: 该文档所有 chunk_id，按 chunk_id 升序（即文档顺序）。
-        hit_cids: 本次召回中 score > 0 且属于该文档的 chunk_id 集合。
+        all_cids: 该文档全部 `chunk_id`（已按文档位置升序排列）。
+        hit_cids: Stage 1 中 `score > 0` 且属于该文档的 `chunk_id` 集合。
 
     Returns:
-        重排后的 chunk_id 列表，长度与 all_cids 相同。
+        按优先级重排后的 `chunk_id` 列表，长度与 `all_cids` 相同。
     """
     if not hit_cids:
         return list(all_cids)
@@ -195,30 +220,21 @@ def _group_by_docs(
     per_doc_cap: int | None = None,
     store: CorpusStore,
 ) -> EvidencePack:
-    """把 Stage 1 的 top-k 证据展开成「文档分组证据包」。
+    """将 Stage 1 证据按文档分组展开，生成受总预算与单文档上限约束的证据包。
 
-    **块内排序**：命中块（score > 0）→ 相邻块（±1 位置）→ 其他块；
-    每类内部按文档位置升序。若文档无命中块则退化为位置顺序。
-
-    **装包策略**：先给每份文档保底一个最早候选块，再在单文档上限内填块。
-    保底块防止硬预算把后续文档整份挤掉；单文档上限防止高分文档吃光预算。
-    任何块都不得让 `used + cost > budget`，`stats.pack_tokens` 不会超过 budget。
-
-    **`hit_by` 必须区分两种来源**：Stage 1 命中的块保留原召回路由（`semantic` /
-    `keyword`），只有为补齐文档而展开的块才标 `grouped`。早期实现把全部块统一标成
-    `grouped`，导致 `assess._signals` 的 `semantic_hit` 恒为 0——产品链路上
-    「零参数判据」从「永不触发」翻转成「每题都触发」，改写被无条件执行。
-    「命中路由」与「块从哪来」是两个维度，不能合并成一个字段。
+    装包分为两轮：先为每份文档保底装入首个高优先级块，再在 `per_doc_cap` 与
+    总 `budget` 硬上限内填充其余块。Stage 1 命中块保留原召回路由（`semantic` /
+    `keyword`），仅展开补齐的块标记为 `grouped`，以保证下游路由信号准确。
 
     Args:
-        pack: Stage 1 的 EvidencePack。
-        limit: 直接召回文档份数；补充通知声明的主规程作为额外溯源文档补齐。
-        budget: 证据包 token 预算；None 时按 `_budget_for(limit)` 随份数缩放。
-        per_doc_cap: 单文档 token 上限；None 时取 `PER_DOC_CAP_TOKENS`。保底块优先于上限。
-        store: 提供文档元数据与证据投影的语料存储。
+        pack: Stage 1 产出的 `EvidencePack`。
+        limit: 直接展开的文档份数上限（`<= 0` 时原样返回）；补充通知关联的主规程会额外补齐。
+        budget: 总 token 预算硬上限；None 时按 `_budget_for(limit)` 计算。
+        per_doc_cap: 单文档 token 上限；None 时取 `PER_DOC_CAP_TOKENS`（保底块不受此限）。
+        store: 提供文档元数据与证据投影的已预热语料存储。
 
     Returns:
-        字段契约与原 pack 一致，额外带 `query.group_docs` 与 `stats.grouped_docs`。
+        结构与原证据包兼容的新 `EvidencePack`，附带 `query.group_docs` 及分组统计字段。
     """
     if limit <= 0 or pack.get("query_status") != "ok" or not pack.get("evidence"):
         return pack
@@ -227,6 +243,7 @@ def _group_by_docs(
     if per_doc_cap is None:
         per_doc_cap = PER_DOC_CAP_TOKENS
 
+    # 1. 选取待展开文档（含补充通知关联主规程），并按文档聚合块序
     candidate_docs = list(dict.fromkeys(e["doc_id"] for e in pack["evidence"]))
     docs = _with_referenced_primaries(candidate_docs[:limit], pack["evidence"], store=store)
     meta = store.metadata()
@@ -249,6 +266,7 @@ def _group_by_docs(
         items_by_doc[d] = []
         doc_used[d] = 0
 
+    # 2. 第一轮（保底）：每份文档先尝试装入优先级最高的 1 块，防止后续文档被整份挤掉
     used = 0
     floor_docs = 0
     for d in docs:
@@ -270,6 +288,7 @@ def _group_by_docs(
         doc_used[d] = cost
         floor_docs += 1
 
+    # 3. 第二轮（补齐）：在单文档上限与总预算内依次装入文档其余块
     for d in docs:
         for cid in ordered_by_doc[d][1:]:
             cost = est_tokens(meta[cid]["text"])
@@ -285,6 +304,7 @@ def _group_by_docs(
             used += cost
             doc_used[d] += cost
 
+    # 4. 投影为对外证据行并回填分组统计字段
     items = [it for d in docs for it in items_by_doc[d]]
     evidence: list[EvidenceItem] = [
         store.evidence_row(it, i) for i, it in enumerate(items, start=1)

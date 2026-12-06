@@ -1,8 +1,4 @@
-"""双路召回：语义路（await Qdrant）与关键词路（同步 BM25）。
-
-语义路只有向量检索是 I/O；关键词路是纯内存计算，保持同步函数——包一层
-`async` 只是让调用方多写一个 `await`，没有并发收益。
-"""
+"""双路召回（在线检索链第 ② 步）：语义路异步检索向量库，关键词路同步检索内存 BM25。"""
 
 from __future__ import annotations
 
@@ -15,7 +11,8 @@ from src.retrieval.contracts import Candidate, NormalizedQuery, RoutedCandidate
 from src.retrieval.corpus import CorpusStore
 from src.retrieval.ports import VectorStore
 
-RECALL_K = 20  # 每路召回条数；放宽实测为负，见 recall_pool_scan.md
+# 单路默认召回候选条数上限。
+RECALL_K = 20
 
 
 def _semantic_rows(raw: Sequence[Candidate]) -> list[RoutedCandidate]:
@@ -40,7 +37,18 @@ async def arecall_semantic(
     query_filter: models.Filter | None = None,
     vectorstore: VectorStore,
 ) -> list[RoutedCandidate]:
-    """异步语义路召回。投影与排序口径复用 `_semantic_rows` 与向量库适配器。"""
+    """异步语义路召回，经由向量库适配器按确定性顺序返回带路由标记的候选。
+
+    Args:
+        query_vec: 编码后的查询向量。
+        top_k: 语义召回条数上限。
+        exact: True 使用全扫描精确检索，False 使用 HNSW 近似检索。
+        query_filter: 可选元数据等值过滤器。
+        vectorstore: 向量检索端口实现。
+
+    Returns:
+        标注 `route="semantic"` 的候选列表。
+    """
     raw = await vectorstore.search(query_vec, exact=exact, top_k=top_k, query_filter=query_filter)
     return _semantic_rows(raw)
 
@@ -52,7 +60,19 @@ def recall_keyword(
     filters: dict[str, str] | None = None,
     store: CorpusStore,
 ) -> list[RoutedCandidate]:
-    """关键词路召回：BM25 检索归一文本（含扩展词），可按元数据等值过滤。"""
+    """关键词路召回：用 BM25 检索归一文本（拼入别名扩展词），并按元数据等值后置过滤。
+
+    注意：过滤在 BM25 `top_k` 截断之后执行，启用 `filters` 时返回条数可能少于 `top_k`。
+
+    Args:
+        norm: 归一化后的查询对象。
+        top_k: BM25 初筛条数上限。
+        filters: 可选元数据字段等值过滤表（如 `{"status": "现行有效"}`）。
+        store: 已预热的语料与 BM25 索引存储。
+
+    Returns:
+        标注 `route="keyword"` 且按过滤后顺序重编 `rank` 的候选列表。
+    """
     q = norm["normalized"]
     if norm["expanded_terms"]:
         q = q + " " + " ".join(norm["expanded_terms"])

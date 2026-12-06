@@ -1,6 +1,16 @@
-"""检索链的静态数据契约；运行时仍是普通字典。"""
+"""检索层的静态数据契约（`TypedDict` / `Literal`，运行时仍是普通字典）。
 
-# NotRequired 的运行时键集依赖真实注解，不能延迟求值。
+按检索链路流转顺序定义五类数据结构：
+- 查询与线索：`QueryClues` / `NormalizedQuery`
+- 语料与候选：`ChunkRow` / `BM25Hit` / `Candidate` / `RoutedCandidate` /
+  `FusedCandidate` / `EvidenceSeed`
+- 阶段快照：`TraceItem` / `RetrievalTrace`
+- 对外证据包：`EvidenceItem` / `EvidenceQuery` / `EvidenceStats` / `EvidencePack`
+- 生命周期：`WarmupResult`
+"""
+
+# 刻意不启用 from __future__ import annotations：
+# TypedDict.__required_keys__ 依赖运行时求值注解以正确区分 NotRequired 字段。
 from typing import Literal, NotRequired, TypedDict
 
 RetrievalRoute = Literal["semantic", "keyword", "grouped"]
@@ -62,7 +72,7 @@ class Candidate(DocCandidate):
 
 
 class RoutedCandidate(Candidate):
-    """单路召回候选。"""
+    """带召回路由标记的单路召回候选。"""
 
     route: RecallRoute
 
@@ -119,7 +129,10 @@ class EvidenceItem(TypedDict):
 
 
 class EvidenceQuery(TypedDict):
-    """证据包中随答案返回的查询与过滤痕迹。"""
+    """证据包中随答案返回的查询与过滤痕迹。
+
+    `sub_queries` 仅在多意图拆分路径出现，`group_docs` 仅在文档分组路径出现。
+    """
 
     raw: str
     normalized: str

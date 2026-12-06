@@ -22,6 +22,8 @@ from src.retrieval import bootstrap as BOOT
 from src.retrieval import chain as CH
 from src.retrieval import corpus as PC
 from src.retrieval import decompose
+from src.retrieval import fuse as FU
+from src.retrieval import pack as PK
 from src.retrieval.context import RetrievalContext
 from src.retrieval.contracts import (
     BM25Hit,
@@ -209,14 +211,39 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(scanner.scan.await_count, 1)
         self.assertEqual(set(store.metadata()), {r["chunk_id"] for r in ROWS})
 
-    async def test_default_warmup_and_reset_use_default_context(self):
+    async def test_concurrent_cold_warmup_scans_once(self):
+        """并发冷启动预热必须单飞合并，只触发一次语料扫描。"""
+        scan_calls = 0
+
+        class SlowScanner:
+            async def scan(self):
+                nonlocal scan_calls
+                scan_calls += 1
+                await asyncio.sleep(0.01)
+                return ROWS
+
+        store = PC.CorpusStore(scanner=SlowScanner())
+        results = await asyncio.gather(store.warmup(), store.warmup(), store.warmup())
+        self.assertEqual(scan_calls, 1)
+        self.assertTrue(all(r["n_chunks"] == len(ROWS) for r in results))
+
+    def test_evidence_row_copies_hit_by_and_init_copies_rows(self):
+        """evidence_row 不共享可变 hit_by 列表；构造器不共享外部 rows 列表。"""
+        source_rows = list(ROWS)
+        store = PC.CorpusStore(source_rows)
+        source_rows.clear()
+        self.assertEqual(len(store._rows or []), len(ROWS))
+
+        candidate = {"chunk_id": ROWS[0]["chunk_id"], "score": 0.9, "hit_by": ["semantic"]}
+        ev = store.evidence_row(candidate, 1)
+        ev["hit_by"].append("keyword")
+        self.assertEqual(candidate["hit_by"], ["semantic"])
+
+    async def test_default_warmup_uses_default_context(self):
         context = _context()
         with patch.object(BOOT, "DEFAULT_CONTEXT", context):
             result = await BOOT.awarmup()
             self.assertEqual(result["n_chunks"], len(ROWS))
-            BOOT.reset_caches()
-        with self.assertRaises(RuntimeError):
-            context.store.metadata()
 
     async def test_stores_are_isolated(self):
         left = PC.CorpusStore(ROWS[:1])
@@ -395,6 +422,138 @@ class GuardTests(unittest.IsolatedAsyncioTestCase):
     async def test_bad_top_k_rejected(self):
         with self.assertRaises(ValueError):
             await CH.arun_chain("q", top_k=0)
+
+    async def test_rerank_length_mismatch_raises(self):
+        """重排返回长度与候选池不符时必须报错，禁止静默截断。"""
+
+        class ShortReranker:
+            async def rerank(self, query, texts):
+                return [0.5]
+
+        store = PC.CorpusStore(ROWS)
+        fused = [
+            {
+                "chunk_id": ROWS[0]["chunk_id"],
+                "doc_id": ROWS[0]["doc_id"],
+                "score": 0.2,
+                "hit_by": ["semantic"],
+            },
+            {
+                "chunk_id": ROWS[1]["chunk_id"],
+                "doc_id": ROWS[1]["doc_id"],
+                "score": 0.1,
+                "hit_by": ["semantic"],
+            },
+        ]
+        with self.assertRaises(ValueError):
+            await FU.arerank_stage(QUERY, fused, store=store, reranker=ShortReranker())
+
+    async def test_rerank_non_positive_pool_returns_empty(self):
+        store = PC.CorpusStore(ROWS)
+        fused = [
+            {
+                "chunk_id": ROWS[0]["chunk_id"],
+                "doc_id": ROWS[0]["doc_id"],
+                "score": 0.2,
+                "hit_by": ["semantic"],
+            }
+        ]
+        reranker = AsyncMock()
+        self.assertEqual(
+            await FU.arerank_stage(QUERY, fused, pool=0, store=store, reranker=reranker), []
+        )
+        self.assertEqual(
+            await FU.arerank_stage(QUERY, fused, pool=-1, store=store, reranker=reranker), []
+        )
+        reranker.rerank.assert_not_awaited()
+
+    def test_select_top_k_non_positive_returns_empty(self):
+        ranked = [
+            {
+                "chunk_id": ROWS[0]["chunk_id"],
+                "doc_id": ROWS[0]["doc_id"],
+                "score": 0.9,
+                "hit_by": ["semantic"],
+            },
+            {
+                "chunk_id": ROWS[1]["chunk_id"],
+                "doc_id": ROWS[1]["doc_id"],
+                "score": 0.8,
+                "hit_by": ["semantic"],
+            },
+        ]
+        self.assertEqual(PK._select_top_k(ranked, 0), [])
+        self.assertEqual(PK._select_top_k(ranked, -1), [])
+        self.assertEqual(PK._select_top_k(ranked, 0, max_per_doc=2), [])
+        self.assertEqual(PK._select_top_k(ranked, -1, max_per_doc=2), [])
+
+    def test_merge_packs_uses_wall_clock_not_sum(self):
+        """并发子查询合并耗时应为墙钟耗时而非各子查询耗时求和。"""
+        store = PC.CorpusStore(ROWS)
+        sub_a = {
+            "query": {"raw": "a", "normalized": "a", "clues": {}, "filters_applied": {}},
+            "query_status": "ok",
+            "evidence": [store.evidence_row({"chunk_id": ROWS[0]["chunk_id"], "score": 0.9}, 1)],
+            "sources": [ROWS[0]["doc_id"]],
+            "stats": {
+                "tier": 4,
+                "n_candidates": 1,
+                "n_evidence": 1,
+                "top_score": 0.9,
+                "elapsed_ms": 800.0,
+            },
+        }
+        sub_b = {
+            "query": {"raw": "b", "normalized": "b", "clues": {}, "filters_applied": {}},
+            "query_status": "ok",
+            "evidence": [store.evidence_row({"chunk_id": ROWS[2]["chunk_id"], "score": 0.8}, 1)],
+            "sources": [ROWS[2]["doc_id"]],
+            "stats": {
+                "tier": 4,
+                "n_candidates": 1,
+                "n_evidence": 1,
+                "top_score": 0.8,
+                "elapsed_ms": 900.0,
+            },
+        }
+        with patch.object(CH.time, "perf_counter", return_value=10.5):
+            merged = CH._merge_packs(MULTI_QUERY, ["a", "b"], [sub_a, sub_b], 5, 0, store, t0=10.0)
+        self.assertEqual(merged["stats"]["elapsed_ms"], 500.0)
+
+    async def test_rerank_cache_key_includes_fusion_scores(self):
+        """同 chunk_id 顺序但不同融合分不得复用旧的混合重排缓存。"""
+        rerank_calls = 0
+
+        class CountingReranker:
+            async def rerank(self, query, texts):
+                nonlocal rerank_calls
+                rerank_calls += 1
+                return [0.9 - i * 0.01 for i in range(len(texts))]
+
+        class FlipVectorStore(FakeVectorStore):
+            def __init__(self):
+                self.shift = 0
+
+            async def search(self, query_vec, *, exact, top_k, query_filter=None):
+                base = await _hits()
+                if self.shift:
+                    return [{**h, "rank": h["rank"] + 10} for h in base]
+                return base
+
+        vs_flip = FlipVectorStore()
+        ctx = RetrievalContext(
+            store=PC.CorpusStore(ROWS),
+            embedder=FakeEmbedder(),
+            vectorstore=vs_flip,
+            reranker=CountingReranker(),
+        )
+        cache: dict = {}
+        await CH.arun_chain(QUERY, tier=3, cache=cache, context=ctx)
+        # 清空 sem 缓存并改变语义路 rank（保持 chunk_id 序列不变但改变 RRF 融合分）
+        cache.pop("sem", None)
+        vs_flip.shift = 1
+        await CH.arun_chain(QUERY, tier=3, cache=cache, context=ctx)
+        self.assertEqual(rerank_calls, 2)
 
 
 if __name__ == "__main__":

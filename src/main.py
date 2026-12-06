@@ -117,9 +117,9 @@ def create_app() -> FastAPI:
             allow_headers=["*"],
             expose_headers=[REQUEST_ID_HEADER],
         )
-    static = C.ROOT / "static"
-    if static.is_dir():
-        app.mount("/", StaticFiles(directory=str(static), html=True), name="static")
+    frontend_dist = C.ROOT / "frontend" / "dist"
+    if frontend_dist.is_dir():
+        app.mount("/", StaticFiles(directory=str(frontend_dist), html=True), name="static")
     return app
 
 

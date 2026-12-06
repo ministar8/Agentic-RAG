@@ -1,0 +1,25 @@
+<!doctype html>
+<!-- 与 frontend/index.html 保持一致；FastAPI StaticFiles 直接访问 /advisor 时需要这个入口。 -->
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>账户通 · 制度问答</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <script>
+      // 兼容 StaticFiles 的尾斜杠跳转，还原成前端路由需要的路径。
+      (function () {
+        var path = window.location.pathname;
+        if (path === '/advisor/') {
+          window.history.replaceState({}, '', '/advisor' + window.location.search);
+        }
+      })();
+    </script>
+    <!-- 自动探测后端：/api/models 可用时走真实接口，否则回退本地演示数据。 -->
+    <script src="/mock-api.js"></script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

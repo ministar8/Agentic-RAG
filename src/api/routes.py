@@ -353,7 +353,7 @@ async def delete_session(
 async def _unknown_api(rest: str) -> Response:
     """未命中的 `/api/*`：明确回 404 信封，而不是让静态目录去回答。
 
-    `main.create_app` 把 `static/` 挂在 `/` 上，未命中的路径会继续落到它：
+    `main.create_app` 把 `frontend/dist/` 挂在 `/` 上，未命中的路径会继续落到它：
     GET 拿到的是静态资源的 "Not Found"，POST 更糟——StaticFiles 只接受 GET/HEAD，
     于是回 405「方法不允许」，把「没有这个接口」说成「方法写错了」。
     """

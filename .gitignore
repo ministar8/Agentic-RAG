@@ -2,7 +2,7 @@
 /docs/*
 !/docs/PROJECT_MAP.md
 !/docs/ARCHITECTURE-AGENT.md
-!/docs/agentic-rag-architecture-current.svg
+!/docs/architecture.svg
 
 # 环境与密钥
 .env

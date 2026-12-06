@@ -14,7 +14,7 @@
 | `retrieval/` | 零框架检索策略与 `EvidencePack` | 模型决策、会话状态 |
 | `api/` | 路由、请求体模型、SSE 帧、状态码映射、信封 | 写 SQL、跑图 |
 | `services/` | 会话用例、事务边界、运行取消、领域异常 | 任何 HTTP 概念（状态码、Header、帧） |
-| `stores/` | SQL 与表结构（sessions / runs） | import 上层 |
+| `stores/` | SQL 与表结构（sessions / runs / users / refresh_tokens） | import 上层 |
 | `src/main.py` | 组合根：选实现、装中间件、生命周期 | 业务逻辑 |
 
    2. 拓扑
@@ -106,11 +106,11 @@ history
 - 路由模型调用带 `tags=["nostream"]`；路由 JSON 不进入答案流。
 - policy 模型副本带 `nostream`；最终答案通过 AnswerDraft 结构化生成，rank 校验前不产 token，校验后从 done 返回完整文本。子图未返回 AnswerDraft 或 rank 校验失败时，仅用已有消息做一次无检索结构化修复，不重新检索。
 - `graph.astream(..., stream_mode=["messages", "values"], subgraphs=True)`。
-- SSE 协议（`PROTOCOL_VERSION = 1`，载荷契约见 `api/contracts.py`）：
+- SSE 协议（`PROTOCOL_VERSION = 2`，载荷契约见 `api/contracts.py`）：
 
   | 事件 | 次数 | data |
   |---|---|---|
-  | `start` | 1，认证与占用成功后 | `protocol_version` / `request_id` / `session_id` / `run_id` / `message_id` / `model` |
+  | `start` | 1，认证与占用成功后 | `protocol_version` / `request_id` / `session_id` / `run_id` / `user_message_id` / `assistant_message_id` / `model` |
   | `delta` | 0～N | `{text}` |
   | `done` | 1 | `ChatResponse` + `session_id` + `run_id` |
   | `error` | 1 | `{code, message, request_id, run_id, retryable}`；用户主动停止时为 `code=CANCELLED` |
@@ -170,11 +170,11 @@ checkpointer 无删除能力时整次删除失败。
    10. 验证
 
 ```bash
-python -m unittest discover -s tests -t tests     # 589 项
+python -m unittest discover -s tests -t tests     # 723 项
 ruff check .
 ruff format --check .
 python scripts/check_deps.py
-mypy src                                         零错误
+mypy src scripts                                 # 81 文件零错误
 ```
 
 stub 编排验证：
@@ -190,7 +190,7 @@ LLM_PROVIDER=stub python -m src.agents.run "企业开立基本存款账户需要
    11. 已知边界
 
 - 会话占用锁只在单进程有效；多 worker 需分布式锁或数据库约束。
-- checkpointer 生产服务固定使用 `sqlite`；`memory` 仅测试显式使用，PostgreSQL 迁移见 `DESIGN-PG-CHECKPOINTER.md`。
+- checkpointer 生产服务固定使用 `sqlite`（WAL 模式）；`memory` 仅测试显式使用。
 - 模型上下文按 3 轮裁剪，但 checkpoint 仍保存完整消息，存储仍会随轮次增长。
 - 最近类型整理、消息裁剪与回调修复后，尚未重跑付费真模型端到端评测。
-- 前端浏览器验收尚未完成。
+- 前端源码与构建产物统一收口在 `frontend/`（React + Ant Design + Vite MPA，输出到 `frontend/dist/`），由 FastAPI 同源托管在 `/`；`mock-api.js` 自动探测 `GET /api/models`，后端在线时直连 `/api/*`，离线时回退本地 `localStorage` Mock。已接入双 Token JWT 登录拦截与自动刷新、停止生成与刷新后历史条款原文抽屉。

@@ -8,15 +8,15 @@
 >
 > 领域：对公账户运营制度问答。数据：**bank-rag-benchmark**（100 份制度 PDF / 450 条标注案例，CC BY 4.0）。
 
-**当前状态（2026-11-28）**：离线链、六步检索链、基础设施层、模型驱动编排层、工具封装、
-提示词体系、会话记忆、FastAPI 服务与前端、单元测试**均已实现**；两套评测题库已生成。
+**当前状态（2026-12-06）**：离线链、六步检索链、基础设施层、模型驱动编排层、工具封装、
+提示词体系、会话记忆、双 Token JWT 鉴权、FastAPI 服务与 React 前端、单元测试**均已实现**；两套评测题库已生成。
 **编排已收敛为 `src/agents/`**：意图路由 + `create_agent`，模型自主决定是否检索、检索几次；
 历史五节点判据编排已删除，相关实验报告保留为历史证据，复现脚本不再保留。
 **默认仍为 stub**，但**真模型路径已实测打通**：端到端 40 题（经服务与 SSE）零错误、
 引用越界 1/40、平均 32.0s（TTFT 13.6s，p90 46.9s）、覆盖率 0.622，
 生成侧 100 题引用合法率 100%、引用覆盖率留出集 0.600。
 上述真模型结果早于最近的类型契约整理、messages 上下文裁剪、路由 Structured Output 与异步回调修复，尚未重跑。
-当前工程闸门：**589 项离线测试、`mypy src` 零错误、Ruff、check_deps 均通过**。
+当前工程闸门：**723 项离线测试、`mypy src scripts` 零错误、Ruff、check_deps 均通过**。
 
 > ✅ **Batch B 已回退（2026-11-27）**：表格渲染在 450 题上 tier1 −3.56pp，生成侧 12 题 A/B
 > 数值正确率无差异（见 `data/eval/reports/table_render_ab.md`），因此撤掉接线、重建回扁平行语料。
@@ -34,14 +34,14 @@
 | 切分 | 491 块 + 近重复标注（78 组 / 310 块） | ✅ 12 项断言全过 |
 | 索引 | 491×1024 向量 + Qdrant 集合 | ✅ 13 项断言全过 |
 | 检索链 | 六步 + 证据包 + 分档评测 + 多意图分解（`src/retrieval/`，13 文件） | ✅ 最新报告 tier4 0.8204；难集另 +1.60pp |
-| 基础设施 | `src/infra/`（9 文件：配置 / 日志 / adapters / embeddings / reranker / vectorstore / llm / checkpointer） | ✅ 完成；类型零错误 |
+| 基础设施 | `src/infra/`（10 文件：配置 / 日志 / 安全鉴权 / adapters / embeddings / reranker / vectorstore / llm / checkpointer） | ✅ 完成；类型零错误 |
 | 编排与工具 | `src/agents/`（15 文件）+ `src/tools/`：意图路由、Structured Output、`create_agent` 工具循环、流式、出口投影 | ✅ stub 闸门通过 |
-| 提示词 | `src/prompts/`：answer / rewrite + 3 个共享片段 + `prompt_sha` 溯源 | ✅ 完成 |
+| 提示词 | `src/prompts/`：answer + 2 个共享片段（domain / history）+ `prompt_sha` 溯源；assess / rewrite 为归档 | ✅ 完成 |
 | 会话记忆 | `src/memory/sessions.py`：checkpoint 读投影 + 3 轮侧栏窗口；模型上下文最近 3 轮 | ✅ 短期完成 |
 | 评测数据 | `benches/bench_450.jsonl`（450）+ `benches/bench_hard.jsonl`（100，规则扰动） | ✅ 已生成，可复现 |
-| 服务 / 前端 | 三层：`src/api/`（routes / deps / sse / contracts / errors）、`src/services/`（chat / sessions / access / run_control / health / models / errors / dto）、`src/stores/`（sessions / runs）+ `src/main.py` 组合根；10 个路由、SSE、运行取消、会话 CRUD、统一异常、健康自检、模型选择 | ✅ stub 下验通 |
-| 单元测试 | `tests/`：41 个 Python 文件 | ✅ **589 项全过**（约 9 秒，不联网） |
-| 类型检查 | `mypy src` | ✅ **70 个源文件零错误** |
+| 服务 / 前端 | 三层：`src/api/`（routes / deps / sse / contracts / errors）、`src/services/`（chat / sessions / auth / access / run_control / health / models / errors / dto / threads）、`src/stores/`（sessions / runs / users）+ `src/main.py` 组合根；15 个路由、JWT 双 Token 鉴权、SSE、运行取消、会话 CRUD、统一异常、健康自检 | ✅ stub 下验通 |
+| 单元测试 | `tests/`：45 个 Python 文件 | ✅ **723 项全过**（约 15 秒，不联网） |
+| 类型检查 | `mypy src scripts` | ✅ **81 个源文件零错误** |
 | 生成（真模型） | 请求带 `channel_id` + `model`，或 `LLM_PROVIDER=openai` + `.env.local` | ✅ 三渠道可用（aliyun / deepseek / xiaomi）；默认 provider 仍 stub |
 | 生成侧评测 | `evals/graph_eval.py`：引用合法率 / 无引用断言 / hedging / 答案长度 | ✅ 100 题实测（10 试点 + 20 开发 + 80 留出），引用合法率 100%、覆盖率 0.553/0.617/0.600 |
 | 端到端真模型 | `evals/e2e_probe.py`：FastAPI + LangGraph + SSE 全链路；完整保存 evidence/trace/meta/query/verdict 与 SSE error，默认单请求超时 600 秒 | ✅ 40 题零错误、越界 1/40、32.0s / TTFT 13.6s（`graph_eval_end_to_end.md`） |
@@ -86,20 +86,18 @@ httpx>=0.28,<1
 | 检索 | 零框架 | 六步链、`retrieval/` 零框架依赖，封装成一个 `StructuredTool` |
 | 模型 | 自实现 OpenAI 兼容 `BaseChatModel` | 原生 `_agenerate` / `_astream`；429/5xx/网络重试，4xx 不重试 |
 | 会话状态 | LangGraph checkpointer | `sqlite`（服务默认，重启不丢）；`memory` 仅测试显式使用；模型只读最近 3 轮，checkpoint 全量保存 |
-| 服务 | FastAPI + uvicorn | 9 个路由；SSE + 静态页；`ChatService` / `SessionService` 分层 |
-| 前端 | 纯 HTML / CSS / JS | 无构建、无 CDN，图标内联 |
+| 服务 | FastAPI + uvicorn | 15 个路由；HS256 双 Token JWT 鉴权 + SSE + 静态页；`AuthService` / `ChatService` / `SessionService` 分层 |
+| 前端 | React + Ant Design（`frontend/`）+ 自动 Mock 回退 | Vite 构建到 `frontend/dist/`；有后端走 `/api`，无后端用本地 Mock；登录后使用制度问答，支持停止生成与历史条款引用；无 CDN |
 
 ## 目录
 
 ```
 Agentic-RAG/
-├── CLAUDE.md                编码 agent 操作手册（设计规范以此为准）
 ├── pyproject.toml           ruff + mypy 配置
 ├── .pre-commit-config.yaml  提交闸门：ruff check --fix / ruff format / check_deps
 ├── .env.example             配置模板（复制为 .env 生效；.env / .env.local 不进仓库）
-├── docs/                    设计文档 6 份（本地保留，不进仓库）
 ├── src/
-│   ├── infra/               9 文件：配置 / 日志 / adapters / embeddings / reranker / vectorstore / llm / checkpointer
+│   ├── infra/               10 文件：配置 / 日志 / security / adapters / embeddings / reranker / vectorstore / llm / checkpointer
 │   ├── ingestion/           6 文件：加载 → 切分 → 校验 → 索引
 │   ├── retrieval/           13 文件：contracts / ports / context / corpus / bootstrap / 六步策略
 │   ├── tools/               agent_tools.py + contracts.py（唯一 `rag_search`）
@@ -108,20 +106,34 @@ Agentic-RAG/
 │   │                         response / run / metrics
 │   ├── prompts/             answer.md / rewrite.md / assess.md + _partials/
 │   ├── api/                 6 文件：routes / deps / sse / contracts / errors（HTTP 层）
-│   ├── services/            9 文件：chat / sessions / access / run_control /
-│   │                         health / models / errors / dto（用例与事务）
-│   ├── stores/              3 文件：sessions / runs（只管 SQL）
-│   └── memory/              sessions.py（checkpoint 读投影）
-├── evals/                   25 个评测与数据生成脚本（不进服务进程）
+│   ├── services/            11 文件：auth / chat / sessions / access / run_control /
+│   │                         health / models / errors / dto / threads（用例与事务）
+│   ├── stores/              4 文件：sessions / runs / users（只管 SQL）
+│   └── memory/              sessions.py（checkpoint 读投影）+ long_term/（占位）
+├── evals/                   11 个 Python 文件（评测/数据生成，不进服务进程）
 ├── data/eval/               benches/（题库）+ reports/（32 份报告）
-├── scripts/                 check_deps.py + 数据运维脚本
-├── static/                  index.html · app.js · style.css（纯 HTML 前端）
-└── tests/                   41 个 Python 文件，589 个测试方法
+├── scripts/                 check_deps.py + audit_md.py
+├── frontend/                React + Ant Design 源码（Vite MPA）
+│   ├── advisor/             `/advisor` 入口
+│   ├── dist/                Vite 构建产物（gitignored，由 FastAPI 托管）
+│   ├── public/              mock-api.js · favicon.svg
+│   └── src/                 pages / features / api / shared
+└── tests/                   45 个 Python 文件，723 个测试方法
 ```
 
 `src/main.py` 是组合根（唯一同时 import 三层的地方）；入口 `python -m src.main`。
 
-**依赖方向**（由 `scripts/check_deps.py` 静态检查，61 个在线链文件、13 个 retrieval 文件）：
+当前 `frontend/` 是“账户通”对公账户制度问答前端（构建产物输出到 `frontend/dist/`）：首页展示 6 个账户产品与办理详情及登录/注册入口，
+`/advisor` 需登录后使用，提供制度问答、快捷提问、流式输出、停止生成和条款引用抽屉（刷新后历史消息同样支持条款原文抽屉）；只保留 `/`、`/advisor` 两个页面入口。
+默认按同源方式部署：FastAPI 在 `/` 托管 `frontend/dist/`，前端请求同一来源的 `/api/*`，不需要 CORS 或代理。
+`mock-api.js` 会探测 `GET /api/models`：后端可用时走真实接口；后端未启动、或页面由纯静态服务器托管时，
+自动回退为浏览器内 Mock（会话与登录演示状态存 `localStorage`）。
+可用 `?api=real` / `?api=mock` 强制切换，`?api=` 优先于自动探测。
+产品目录没有后端接口，6 个产品的数据在 `frontend/src/data/products.ts`，两种模式共用。
+前端源码在 `frontend/`，`npm run build` 输出到 `frontend/dist/`；`mock-api.js`、`favicon.svg` 位于 `frontend/public/`，
+由 Vite 随构建复制，不要直接改 `frontend/dist/assets/` 下的哈希产物。
+
+**依赖方向**（由 `scripts/check_deps.py` 静态检查，70 个在线链文件、13 个 retrieval 文件）：
 
 ```
 ingestion/ ──写入──→ infra.vectorstore
@@ -141,7 +153,7 @@ evals/     ──→ infra + retrieval + ingestion（仅开发期）
 ## 文档
 
 > `docs/` 是本地历史草稿，已 gitignore，内容滞后于代码，**不可作为事实依据**。
-> 当前设计真源是代码、`CLAUDE.md` 与 `ARCHITECTURE-AGENT.md`；本文不再维护 `docs/` 文件清单。
+> 当前设计真源是代码、`PROJECT_MAP.md` 与 `ARCHITECTURE-AGENT.md`；本文不再维护历史草稿清单。
 
 ## 核心设计要点
 
@@ -284,7 +296,7 @@ policy 未返回 `AnswerDraft` 或 rank 校验失败时，仅用已有消息做�
 `messages` 全量进入外层 checkpoint，policy 子图不重复持久化，模型只读最近 3 个完整轮次。
 旧 workflow 与复现脚本已删除，相关实验报告保留为历史证据。
 
-**服务与会话**（已实现）：10 个路由——`POST /api/sessions/{session_id}/messages`（SSE；会话须先登记，归属不符在开流前返回 404）、`GET /api/sessions/{session_id}/messages`（历史分页）、`POST /api/runs/{run_id}/cancel`（200，幂等，见下）、`GET /api/models`、`/api/health`，以及会话 CRUD：`POST /api/sessions`（建，可带标题/已有 UUID）、`GET /api/sessions`（列表，带 `title`/`last_question`/时间）、`GET|PATCH|DELETE /api/sessions/{session_id}`（元数据/重命名/删除）。SSE 走 FastAPI 的 `EventSourceResponse`：端点是异步生成器，逐帧 yield `ServerSentEvent`；帧序为 `start`（认证与占用成功后，带 `run_id`）→ `delta*` → 恰好一个 `done` 或 `error`，`error` 载荷是 `{code, message, request_id, run_id, retryable}`；保活是框架内置的 `: ping` 注释行（整行以 `:` 开头，前端解析器天然忽略），慢 await 不会被取消。同一 `session_id` 用「占用集合 + 短锁」非阻塞串行化，占用在路由依赖里完成，抢不到直接 409（JSON 信封、不开流）；客户端断连 = 取消图运行 + 立刻释放占用，没有孤儿任务。
+**服务与会话**（已实现）：15 个路由——认证 5 个（`POST /api/auth/register`、`POST /api/auth/login`、`POST /api/auth/refresh`、`POST /api/auth/logout`、`GET /api/auth/me`，采用纯标准库 HS256 双 Token JWT + `scrypt` 密码哈希 + HttpOnly Refresh Cookie 轮换与重放吊销，`AUTH_ENABLED=true` 默认强制校验，`false` 可退回本地 `X-User-Id` 调试），业务 10 个——`POST /api/sessions/{session_id}/messages`（SSE；会话须先登记，归属不符在开流前返回 404）、`GET /api/sessions/{session_id}/messages`（历史分页）、`POST /api/runs/{run_id}/cancel`（200，幂等，见下）、`GET /api/models`、`/api/health`，以及会话 CRUD：`POST /api/sessions`（建，可带标题/已有 UUID）、`GET /api/sessions`（列表，带 `title`/`last_question`/时间）、`GET|PATCH|DELETE /api/sessions/{session_id}`（元数据/重命名/删除）。SSE 走 FastAPI 的 `EventSourceResponse`：端点是异步生成器，逐帧 yield `ServerSentEvent`；帧序为 `start`（认证与占用成功后，带 `run_id`）→ `delta*` → 恰好一个 `done` 或 `error`，`error` 载荷是 `{code, message, request_id, run_id, retryable}`；保活是框架内置的 `: ping` 注释行（整行以 `:` 开头，前端解析器天然忽略），慢 await 不会被取消。同一 `session_id` 用「占用集合 + 短锁」非阻塞串行化，占用在路由依赖里完成，抢不到直接 409（JSON 信封、不开流）；客户端断连 = 取消图运行 + 立刻释放占用，没有孤儿任务。
 
 用户主动「停止生成」走 `POST /api/runs/{run_id}/cancel`，全幂等：掐到了回
 `{"run_id":..., "cancelled": true}`，已经结束、从没开始或属于别人回 `{"cancelled": false}`，
@@ -368,11 +380,20 @@ LLM_PROVIDER=stub python -m src.agents.run "企业开立基本存款账户需要
 python -m src.main --host 127.0.0.1 --port 8000
 # 浏览器打开 http://127.0.0.1:8000
 
+# 前端（构建产物位于 frontend/dist/）
+cd frontend
+npm ci
+npm run build          # 输出到 frontend/dist/
+npm run dev            # 本地开发服务器，默认 5173；/api 代理到 127.0.0.1:8000
+
+# 纯静态预览（无后端，自动走 Mock）
+# 用任意静态服务器托管 frontend/dist/ 即可；已知预览端口 3000/4173/8770 会直接启用 Mock
+
 # 测试与静态检查（不联网、不需外部服务）
-python -m unittest discover -s tests -t tests          # 589 项，约 9 秒
+python -m unittest discover -s tests -t tests          # 723 项，约 15 秒
 ruff check . && ruff format --check .                  # 当前全过
 python scripts/check_deps.py                           # 架构边界，exit 0 通过
-mypy src                                               # 当前零错误
+mypy src scripts                                       # 当前零错误（81 文件）
 
 # 评测：450 题分档，约 8 分钟；会覆写 data/eval/reports/retrieval_eval.{json,md}
 python -m evals.retrieval_eval

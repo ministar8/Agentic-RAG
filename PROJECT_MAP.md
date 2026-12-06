@@ -5,11 +5,10 @@
 > 以 `ARCHITECTURE-AGENT.md` 与 `src/agents/` 为准；§5 检索链、§9 实验体系不受影响
 > （检索链与评测口径均未改动）。
 
-> 用途：给答辩、论文写作、以及半年后的自己看。**不是进展日志**（那是 `README.md`），
-> **不是编码手册**（那是 `CLAUDE.md`），**不是交接快照**（那是 `HANDOFF.md`）。
+> 用途：给答辩、论文写作、以及半年后的自己看。**不是进展日志**（那是 `README.md`）。
 >
 > 这份文件回答四个问题：这个项目是什么、凭什么成立、边界在哪、证据在哪。
-> 生成于 2026-11-28，基于代码实测而非文档转述；2026-11-28 契约整理后再次核对。
+> 生成于 2026-11-28，基于代码实测而非文档转述；2026-12-06 复核测试、源文件、JWT 鉴权、前端收口与 `check_deps` 计数。
 
 ---
 
@@ -78,18 +77,18 @@
 
 ## 3. 三条链与两道闸门
 
-| 链 | 入口 | 依赖 | 元次耗时 | 闸门 |
+| 链 | 入口 | 依赖 | 单次耗时 | 闸门 |
 |---|---|---|---|---|
 | 离线 | `python -m src.ingestion.*` | Qdrant + TEI | 一次性 | — |
 | 在线检索 | `retrieval.pipeline.aretrieve()` | Qdrant + TEI | ~100 ms | **闸门 1**：不经图、不经模型 |
 | 编排 | `agents.run.arun()` / `astream()` | + LLM | ~32 s | **闸门 2**：不经服务、不经前端 |
 
-分闸门的意义：检索链出问题时可不经图、不经模型元独复现。**这是能做归因实验的前提**——
+分闸门的意义：检索链出问题时可不经图、不经模型单独复现。**这是能做归因实验的前提**——
 否则你分不清是检索错了还是生成错了。
 
 ---
 
-## 4. 代码分层（src 70 文件 / 9230 行）
+## 4. 代码分层（src 71 文件 / 9807 行）
 
 | 层 | 文件数 | 关键模块 | 边界 |
 |---|---|---|---|
@@ -99,13 +98,13 @@
 | `tools/` | 3 | agent_tools / contracts | 模型唯一能力面 |
 | `agents/` | 15 | contracts / schemas / messages / answer / router / route_node / policy_node / finalize_node / nodes / graph / response / run / prompt / metrics | 模型自主调工具；路由与最终答案 Structured Output |
 | `api/` | 6 | `__init__` / routes / deps / sse / contracts / errors | 只管 HTTP：端点、依赖、帧映射、状态码、信封 |
-| `services/` | 9 | `__init__` / chat / sessions / access / run_control / health / models / errors / dto | 用例与事务；不 import `api`、不知道状态码 |
-| `stores/` | 3 | `__init__` / sessions / runs | 只管 SQL；不 import 上层 |
+| `services/` | 11 | `__init__` / auth / chat / sessions / access / run_control / health / models / errors / dto / threads | 用例与事务；不 import `api`、不知道状态码 |
+| `stores/` | 4 | `__init__` / sessions / runs / users | 只管 SQL；不 import 上层 |
 | `memory/` | 3 | sessions checkpoint 投影 | 不另建消息索引表 |
 | `main.py` | 1 | 组合根：选实现、装中间件、生命周期 | 唯一可同时 import 三层的位置 |
 
-测试：41 个 Python 文件 / 589 项 / 约 9 秒；评测脚本 11 个 / 2663 行；报告 32 份。
-`check_deps.py` 检查 61 个在线链文件、13 个 retrieval 文件。
+测试：45 个 Python 文件 / 723 项 / 约 15 秒；评测脚本 11 个；报告 32 份。
+`check_deps.py` 检查 70 个在线链文件、13 个 retrieval 文件。
 
 **分层铁律**：`api → services → stores` 单向。服务异常只带 `code` 与默认文案；
 HTTP 状态码只在 `api/errors.py` 的 `_STATUS_BY_ERROR` 出现一次（按 MRO 查，未登记者 500）。
@@ -130,7 +129,7 @@ HTTP 状态码只在 `api/errors.py` 的 `_STATUS_BY_ERROR` 出现一次（按 M
 | ③ RRF 融合 | `1/(60+rank)` 跨路合并 | `RRF_K=60` | — |
 | ④ 混合重排 | `0.6·重排分 + 0.4·融合分`（池内 min-max） | `RERANK_POOL=20`、`ALPHA=0.6` | +0.91pp |
 | ⑤ 条件化版本过滤 | **仅** `time_mode=current` 时施加 | — | +1.94pp |
-| ⑥ 模板降权 + 分组打包 | `dup_group` 非空 ×0.7；按文档分组取 M 份，每文档保底 1 块、元文档 1500 token 上限；补充通知显式引用的主规程额外补齐 | `LAM=0.7`、`GROUP_DOC_LIMIT=4`、`PER_DOC_CAP_TOKENS=1500` | +1.39pp |
+| ⑥ 模板降权 + 分组打包 | `dup_group` 非空 ×0.7；按文档分组取 M 份，每文档保底 1 块、单文档 1500 token 上限；补充通知显式引用的主规程额外补齐 | `LAM=0.7`、`GROUP_DOC_LIMIT=4`、`PER_DOC_CAP_TOKENS=1500` | +1.39pp |
 
 **分档消融（每档只改一处，R02）**：
 
@@ -204,7 +203,7 @@ START → route ─┬─ policy ──(create_agent: 模型 ⇄ rag_search 循�
 
 ## 7. 服务与前端
 
-10 个路由：`POST /api/sessions/{session_id}/messages`（SSE，会话须先登记、归属不符开流前 404）· `GET /api/sessions/{session_id}/messages`（历史分页，游标用 turn）· `POST /api/runs/{run_id}/cancel`（200，幂等）· `GET /api/models` · `/api/health` ·
+15 个路由：认证 5 个（`POST /api/auth/register` · `POST /api/auth/login` · `POST /api/auth/refresh` · `POST /api/auth/logout` · `GET /api/auth/me`，纯标准库 HS256 双 Token JWT + `scrypt` 密码哈希 + HttpOnly Refresh Cookie 轮换）+ 业务 10 个：`POST /api/sessions/{session_id}/messages`（SSE，会话须先登记、归属不符开流前 404）· `GET /api/sessions/{session_id}/messages`（历史分页，游标用 turn）· `POST /api/runs/{run_id}/cancel`（200，幂等）· `GET /api/models` · `/api/health` ·
 `POST /api/sessions`（首次 201 / 幂等命中 200）· `GET /api/sessions` · `GET|PATCH|DELETE /api/sessions/{session_id}`（GET 只回元数据）
 
 关键实现取舍：
@@ -231,16 +230,19 @@ START → route ─┬─ policy ──(create_agent: 模型 ⇄ rag_search 循�
   输出 `content_and_artifact`；模型 `OpenAICompatibleChat` 使用原生 `_astream` / `_agenerate`，
   异步 token 回调 `await on_llm_new_token`；SSE 行解析统一在 `_parse_sse_line`
 - 校验做成依赖（`_checked`），否则开流之后写不出 400
-- 会话状态从 checkpoint **元一真源**投影，不另建索引表
+- 会话状态从 checkpoint **单一真源**投影，不另建索引表；历史消息接口按需从 `messages` 的 `rag_search` artifact 投影条款原文
 - `preflight(strict=True)`：Qdrant / TEI 不可达就拒绝启动，不静默降级
 
-前端：纯 HTML/CSS/JS，无构建、无 CDN、图标内联。⚠️ 渲染从未实测。
+前端：`frontend/` 是 React + Ant Design 源码（Vite MPA），构建产物位于 `frontend/dist/`，由 FastAPI 同源托管在 `/`。
+保留 `/`（对公账户首页，含登录/注册入口与 6 项账户产品卡片）和 `/advisor`（登录后使用的制度问答）两个入口；`mock-api.js` 自动探测 `GET /api/models`：
+后端可用时直连真实 `/api/*` 接口，不可用时回退浏览器内 `localStorage` Mock（支持 `?api=real` / `?api=mock` 强制切换）。
+已接入双 Token JWT 登录拦截与自动刷新、停止生成（`POST /api/runs/{run_id}/cancel`）与刷新后历史条款引用抽屉。
 
 ---
 
 ## 8. 提示词体系
 
-在线只用 `answer.md`（`agents/prompt.py` 取 system 段再拼工具使用规则）+ 3 个共享片段
+在线只用 `answer.md`（`agents/prompt.py` 取 system 段再拼工具使用规则）+ 2 个共享片段
 （`domain` / `history`）。`answer.md` 只有 system 段，问题与证据由 agent 消息与 ToolMessage 承担；`assess.md` / `rewrite.md` 不在在线路径，仅作历史设计资料。
 `prompt_sha` 进 `meta` 做溯源。
 
@@ -267,7 +269,7 @@ START → route ─┬─ policy ──(create_agent: 模型 ⇄ rag_search 循�
 |---|---|
 | **预注册判读标准** | LLM 判据先定「cov 精确率与召回率均 ≥0.5」再跑实验 |
 | **噪声口径 R10** | <1pp 不作结论。H1 修复仅 +0.111pp，自称「价值是确定性而非提升」 |
-| **oracle 上界分离变量** | 用配对母题排除「判据不灵」，元独回答「干预上限」 |
+| **oracle 上界分离变量** | 用配对母题排除「判据不灵」，单独回答「干预上限」 |
 | **留出集防过拟合** | B15 在开发集 83.3% → 留出集 47.1%，主动记录并否证自己 |
 
 ### 9.2 全部可信指标
@@ -293,7 +295,7 @@ START → route ─┬─ policy ──(create_agent: 模型 ⇄ rag_search 循�
 
 | 编号 | 方案 | 结果 | 机理 |
 |---|---|---|---|
-| B1 | 纯重排接管排序 | −0.4pp | 元独排序不如与融合分混合 |
+| B1 | 纯重排接管排序 | −0.4pp | 单独排序不如与融合分混合 |
 | B2 | 重排相对阈值 | −3.9pp | 正确块被阈值砍掉 |
 | B3 | 一刀切版本过滤 | −3.53pp | 含废止题 −19.37pp |
 | B4 | 关键词路加宽召回 | −0.21pp | 名次靠后，进不了重排池 |
@@ -301,7 +303,7 @@ START → route ─┬─ policy ──(create_agent: 模型 ⇄ rag_search 循�
 | B6 | 组内硬去重 | −0.93pp | 模板段跨文档，误删正确块 |
 | B7 | 短前缀「检索：」 | −0.28pp | 起作用的是完整指令语义 |
 | B8 | 向量维度截断 | −3.66 / −3.02pp | 信息损失非平滑 |
-| B9 | 按通用节降权 | 元调变差 | 首块 88/100 属通用节 |
+| B9 | 按通用节降权 | 单调变差 | 首块 88/100 属通用节 |
 | B10 | MMR 冗余惩罚 | 全 μ 变差 | 压掉的是正确答案 |
 | B11 | 删近重复频次上限 | −0.30pp | 语义正确的判据 ≠ 最优降权判据 |
 | B12 | 提高 HNSW ef | −0.19~0.22pp | 近重复并列 tie-break |
@@ -325,7 +327,7 @@ START → route ─┬─ policy ──(create_agent: 模型 ⇄ rag_search 循�
 | 项 | 状态 |
 |---|---|
 | 离线链 / 六步检索 / **模型驱动编排（agents）** / FastAPI+SSE / 前端 / 会话记忆 | 完成 |
-| 单元测试 589 项、`check_deps` exit 0、Ruff / format / mypy 全过 | 实测通过 |
+| 单元测试 723 项、`check_deps` exit 0、Ruff / format / mypy（81 文件）全过 | 实测通过 |
 | 真模型三渠道（aliyun / deepseek / xiaomi） | 已打通；HM003/HC006 最终验收通过 |
 | 多意图/多地域分解 | 已接线，合并题 +6.40pp、难集 +1.60pp、450 题零回归；显式多地域按地域并发拆分 |
 | **LLM 判据（ISSUP）** | 已随 workflow 删除；报告结论保留，复现脚本已清理 |
@@ -333,8 +335,9 @@ START → route ─┬─ policy ──(create_agent: 模型 ⇄ rag_search 循�
 | 长期记忆 | 未实现 |
 | **块级可答性指标（C3）** | 缺失：76 题金块可定位，进 top-5 仅 36 |
 | 真实改写挽回率（C7） | 未测（现有是 oracle 上界） |
-| 前端渲染 | 尚未浏览器验收 |
+| 前端渲染 | 已完成桌面 Chrome 验收（账户首页 / 制度问答 / 引用 / 会话 CRUD / `/advisor` 直达刷新） |
 | mypy | **零错误** |
+| 产品化缺口 | 细粒度 RBAC、分布式限流、异步任务队列、OTel 可观测、计费配额、管理后台均未实现；基础 HS256 双 Token JWT 登录鉴权已落地 |
 | `docs/` 设计稿 | 已 gitignore、内容滞后、**不可作为事实依据** |
 
 ---
@@ -350,8 +353,8 @@ START → route ─┬─ policy ──(create_agent: 模型 ⇄ rag_search 循�
 ### P1（堵漏洞）
 
 3. **C3 块级可答性指标**：当前 `doc_recall@5 = 0.8339` 是文档级，块级支撑不足。
-4. **前端渲染实测**：答辩演示最易翻车点。
-5. **多 worker 会话与 PostgreSQL checkpointer**：当前锁与元进程 SQLite checkpointer 仅适合元进程。
+4. **移动端 / 跨浏览器适配**：桌面 Chrome 已验收，答辩前仍需过一遍小屏和刷新路径。
+5. **多 worker 会话与 PostgreSQL checkpointer**：当前锁与单进程 SQLite checkpointer 仅适合单进程。
 
 ### P2（提升）
 
@@ -363,7 +366,7 @@ START → route ─┬─ policy ──(create_agent: 模型 ⇄ rag_search 循�
 | 事项 | 原因 |
 |---|---|
 | 换 CrewAI / AutoGen / OpenAI Agents SDK | 范式不符（模型自主驱动），会拆掉可归因性这一唯一资产 |
-| 加多智能体分工 | 元语料、元工具，多 agent 是角色扮演，无真实分工 |
+| 加多智能体分工 | 单语料、单工具，多 agent 是角色扮演，无真实分工 |
 | 加 Plan-and-Execute 节点 | 问题不是「不会规划」，是「判据看不出失败在哪」 |
 | 把多意图分解挪成图节点 | 它是确定性检索策略，不是模型决策；放检索层才能独立评测 |
 | 重跑基线以适配新结构 | 无收益，确定损失 |
@@ -374,12 +377,11 @@ START → route ─┬─ policy ──(create_agent: 模型 ⇄ rag_search 循�
 
 | 文件 | 可信度 | 用途 |
 |---|---|---|
-| 源码 + `CLAUDE.md` | **高** | 设计规范以此为准 |
+| 源码 | **最高** | 唯一事实真源 |
 | `data/eval/reports/*.md` | **高** | 实测报告；引用时注明跑次、口径与重跑命令 |
-| `HANDOFF.md` | 高 | 交接快照，与 `CLAUDE.md` 冲突时以后者为准 |
-| `README.md` | 高 | 进展与背景 |
-| 本文件 | 高 | 全景地图与判断（2026-11-28 核对） |
-| `docs/` | **不可信** | 早期设计草稿，内容滞后，勿引用 |
+| `ARCHITECTURE-AGENT.md` | **高** | 在线编排与服务层架构说明 |
+| `README.md` | 高 | 进展、目录与启动方式 |
+| 本文件 | 高 | 全景地图与答辩档案（2026-12-06 核对） |
 
 ---
 

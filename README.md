@@ -96,7 +96,7 @@ Agentic-RAG/
 ├── pyproject.toml           ruff + mypy 配置
 ├── .pre-commit-config.yaml  提交闸门：ruff check --fix / ruff format / check_deps
 ├── .env.example             配置模板（复制为 .env 生效；.env / .env.local 不进仓库）
-├── docs/                    架构与项目说明（PROJECT_MAP.md · ARCHITECTURE-AGENT.md）
+├── docs/                    架构与项目说明（PROJECT_MAP.md · ARCHITECTURE-AGENT.md · 架构图）
 ├── src/
 │   ├── infra/               10 文件：配置 / 日志 / security / adapters / embeddings / reranker / vectorstore / llm / checkpointer
 │   ├── ingestion/           6 文件：加载 → 切分 → 校验 → 索引

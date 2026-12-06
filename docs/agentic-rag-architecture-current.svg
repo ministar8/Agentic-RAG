@@ -1,0 +1,247 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1580" viewBox="0 0 1920 1580">
+  <style>text { font-family: "Helvetica Neue", Helvetica, Arial, "PingFang SC", "Microsoft YaHei", sans-serif; }</style>
+  <defs>
+    <marker id="arrow-blue" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0,10 3.5,0 7" fill="#2563eb"/></marker>
+    <marker id="arrow-orange" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0,10 3.5,0 7" fill="#ea580c"/></marker>
+    <marker id="arrow-green" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0,10 3.5,0 7" fill="#059669"/></marker>
+    <marker id="arrow-purple" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0,10 3.5,0 7" fill="#7c3aed"/></marker>
+    <marker id="arrow-gray" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0,10 3.5,0 7" fill="#94a3b8"/></marker>
+  </defs>
+  <rect width="1920" height="1580" fill="#ffffff"/>
+<text x="48" y="48" font-size="28" fill="#111827" font-weight="700" text-anchor="start" opacity="1.0">Agentic-RAG 当前架构</text>
+<text x="48" y="76" font-size="14" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">离线入库 · 在线问答 · LangGraph 双层编排 · 可评测证据链</text>
+<text x="1872" y="48" font-size="13" fill="#94a3b8" font-weight="400" text-anchor="end" opacity="1.0">2026-12-06</text>
+<text x="1872" y="76" font-size="12" fill="#94a3b8" font-weight="400" text-anchor="end" opacity="1.0">唯一在线编排 src/agents · HS256 双 Token JWT 鉴权</text>
+<rect x="48" y="100" width="1824" height="180" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2" stroke-dasharray="7,4" opacity="1.0"/>
+<text x="64" y="124" font-size="13" fill="#475569" font-weight="600" text-anchor="start" opacity="1.0">01  接入层  /  Client → FastAPI → Agent</text>
+<rect x="80" y="150" width="250" height="100" rx="9" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1.6" opacity="1.0"/>
+<circle cx="106" cy="176" r="14" fill="#2563eb"/>
+<text x="106" y="180" font-size="9" fill="#ffffff" font-weight="700" text-anchor="middle" opacity="1.0">UI</text>
+<text x="128" y="180" font-size="16" fill="#111827" font-weight="600" text-anchor="start" opacity="1.0">浏览器前端</text>
+<text x="96" y="204" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">frontend/ (React + AntD)</text>
+<text x="96" y="222" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">JWT 登录 / SSE / 条款抽屉</text>
+<rect x="410" y="140" width="300" height="120" rx="9" fill="#f0fdfa" stroke="#99f6e4" stroke-width="1.6" opacity="1.0"/>
+<circle cx="436" cy="166" r="14" fill="#0d9488"/>
+<text x="436" y="170" font-size="9" fill="#ffffff" font-weight="700" text-anchor="middle" opacity="1.0">API</text>
+<text x="458" y="170" font-size="16" fill="#111827" font-weight="600" text-anchor="start" opacity="1.0">FastAPI 服务</text>
+<text x="426" y="194" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">应用工厂 + lifespan</text>
+<text x="426" y="212" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">严格启动自检</text>
+<text x="426" y="230" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">JWT 鉴权 / 统一异常 / request_id</text>
+<rect x="790" y="140" width="500" height="120" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.6" opacity="1.0"/>
+<text x="806" y="170" font-size="16" fill="#111827" font-weight="600" text-anchor="start" opacity="1.0">HTTP 路由（15 个端点）</text>
+<text x="806" y="194" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">POST /api/sessions/{id}/messages → SSE 流</text>
+<text x="806" y="212" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">POST /api/auth/{register,login,refresh,logout} · /me</text>
+<text x="806" y="230" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">GET/POST/PATCH/DELETE /api/sessions · runs/cancel</text>
+<text x="806" y="248" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">JWT 归属隔离 / 同会话非阻塞占用 / /health · /models</text>
+<rect x="1370" y="150" width="470" height="100" rx="9" fill="#faf5ff" stroke="#ddd6fe" stroke-width="1.6" opacity="1.0"/>
+<circle cx="1396" cy="176" r="14" fill="#7c3aed"/>
+<text x="1396" y="180" font-size="9" fill="#ffffff" font-weight="700" text-anchor="middle" opacity="1.0">EV</text>
+<text x="1418" y="180" font-size="16" fill="#111827" font-weight="600" text-anchor="start" opacity="1.0">CLI / 评测入口</text>
+<text x="1386" y="204" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">agents.run · retrieval.chain</text>
+<text x="1386" y="222" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">450 题 / 难集 / A-B 实验</text>
+<path d="M 330,200 L 410,200" fill="none" stroke="#2563eb" stroke-width="2.0" marker-end="url(#arrow-blue)"/>
+<rect x="325.5" y="177" width="89.0" height="20" rx="3" fill="#ffffff" stroke="none" stroke-width="0" opacity="0.96"/>
+<text x="370" y="191" font-size="12" fill="#2563eb" font-weight="600" text-anchor="middle" opacity="1.0">HTTP / SSE</text>
+<path d="M 710,200 L 790,200" fill="none" stroke="#2563eb" stroke-width="2.0" marker-end="url(#arrow-blue)"/>
+<rect x="726.0" y="177" width="48" height="20" rx="3" fill="#ffffff" stroke="none" stroke-width="0" opacity="0.96"/>
+<text x="750" y="191" font-size="12" fill="#2563eb" font-weight="600" text-anchor="middle" opacity="1.0">路由</text>
+<path d="M 1040,260 L 1040,316 L 60,316 L 60,540 L 110,540" fill="none" stroke="#2563eb" stroke-width="2.0" marker-end="url(#arrow-blue)"/>
+<rect x="498.0" y="294" width="224.0" height="20" rx="3" fill="#ffffff" stroke="none" stroke-width="0" opacity="0.96"/>
+<text x="610" y="308" font-size="12" fill="#2563eb" font-weight="600" text-anchor="middle" opacity="1.0">astream(question, session_id)</text>
+<rect x="48" y="340" width="1824" height="430" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2" stroke-dasharray="7,4" opacity="1.0"/>
+<text x="64" y="364" font-size="13" fill="#475569" font-weight="600" text-anchor="start" opacity="1.0">02  LangGraph 编排层  /  一张外图 + 一张内图</text>
+<rect x="80" y="380" width="1260" height="350" rx="10" fill="#f8fbff" stroke="#93c5fd" stroke-width="1.2" stroke-dasharray="7,4" opacity="1.0"/>
+<text x="96" y="404" font-size="13" fill="#475569" font-weight="600" text-anchor="start" opacity="1.0">外图 · AgentState</text>
+<rect x="110" y="500" width="160" height="80" rx="9" fill="#fff7ed" stroke="#fed7aa" stroke-width="1.6" opacity="1.0"/>
+<text x="126" y="530" font-size="16" fill="#111827" font-weight="600" text-anchor="start" opacity="1.0">route</text>
+<text x="126" y="554" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">规则寒暄</text>
+<text x="126" y="572" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">模型 JSON 意图</text>
+<rect x="330" y="400" width="540" height="150" rx="10" fill="#faf5ff" stroke="#c4b5fd" stroke-width="1.2" stroke-dasharray="7,4" opacity="1.0"/>
+<text x="346" y="424" font-size="13" fill="#475569" font-weight="600" text-anchor="start" opacity="1.0">内图 · policy / create_agent</text>
+<rect x="350" y="450" width="190" height="70" rx="9" fill="#ede9fe" stroke="#a78bfa" stroke-width="1.6" opacity="1.0"/>
+<text x="366" y="480" font-size="16" fill="#111827" font-weight="600" text-anchor="start" opacity="1.0">LLM</text>
+<text x="366" y="504" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">自主决定调工具</text>
+<rect x="590" y="450" width="240" height="70" rx="9" fill="#fff7ed" stroke="#fdba74" stroke-width="1.6" opacity="1.0"/>
+<text x="606" y="480" font-size="16" fill="#111827" font-weight="600" text-anchor="start" opacity="1.0">rag_search</text>
+<text x="606" y="504" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">query only</text>
+<path d="M 540,485 L 590,485" fill="none" stroke="#ea580c" stroke-width="1.8" marker-end="url(#arrow-orange)"/>
+<rect x="524.25" y="461" width="81.5" height="20" rx="3" fill="#ffffff" stroke="none" stroke-width="0" opacity="0.96"/>
+<text x="565" y="475" font-size="12" fill="#ea580c" font-weight="600" text-anchor="middle" opacity="1.0">tool_call</text>
+<path d="M 710,520 L 710,538 L 445,538 L 445,520" fill="none" stroke="#7c3aed" stroke-width="1.8" marker-end="url(#arrow-purple)"/>
+<rect x="501.5" y="519" width="147.0" height="20" rx="3" fill="#ffffff" stroke="none" stroke-width="0" opacity="0.96"/>
+<text x="575" y="533" font-size="12" fill="#7c3aed" font-weight="600" text-anchor="middle" opacity="1.0">ToolMessage / 证据</text>
+<rect x="330" y="580" width="220" height="70" rx="9" fill="#ffffff" stroke="#d1d5db" stroke-width="1.6" opacity="1.0"/>
+<text x="346" y="610" font-size="15" fill="#111827" font-weight="600" text-anchor="start" opacity="1.0">smalltalk</text>
+<text x="346" y="634" font-size="11" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">固定回复，不检索</text>
+<rect x="580" y="580" width="240" height="70" rx="9" fill="#ffffff" stroke="#d1d5db" stroke-width="1.6" opacity="1.0"/>
+<text x="596" y="610" font-size="15" fill="#111827" font-weight="600" text-anchor="start" opacity="1.0">offtopic</text>
+<text x="596" y="634" font-size="11" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">固定拒答，不检索</text>
+<rect x="960" y="490" width="190" height="110" rx="9" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.6" opacity="1.0"/>
+<text x="976" y="520" font-size="16" fill="#111827" font-weight="600" text-anchor="start" opacity="1.0">finalize</text>
+<text x="976" y="544" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">status / trace</text>
+<text x="976" y="562" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">turns（全量分页）</text>
+<text x="976" y="580" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">history（最近 3 轮）</text>
+<rect x="1190" y="525" width="100" height="50" rx="9" fill="#111827" stroke="#111827" stroke-width="1.6" opacity="1.0"/>
+<text x="1206" y="555" font-size="15" fill="#ffffff" font-weight="600" text-anchor="start" opacity="1.0">END</text>
+<path d="M 270,540 L 300,540 L 300,475 L 330,475" fill="none" stroke="#2563eb" stroke-width="2.0" marker-end="url(#arrow-blue)"/>
+<rect x="259.25" y="451" width="81.5" height="20" rx="3" fill="#ffffff" stroke="none" stroke-width="0" opacity="0.96"/>
+<text x="300" y="465" font-size="12" fill="#2563eb" font-weight="600" text-anchor="middle" opacity="1.0">policy</text>
+<path d="M 270,540 L 300,540 L 300,615 L 330,615" fill="none" stroke="#2563eb" stroke-width="2.0" marker-end="url(#arrow-blue)"/>
+<rect x="263.0" y="591" width="74.0" height="20" rx="3" fill="#ffffff" stroke="none" stroke-width="0" opacity="0.96"/>
+<text x="300" y="605" font-size="12" fill="#2563eb" font-weight="600" text-anchor="middle" opacity="1.0">smalltalk</text>
+<path d="M 190,580 L 190,676 L 700,676 L 700,650" fill="none" stroke="#2563eb" stroke-width="2.0" marker-end="url(#arrow-blue)"/>
+<rect x="393.0" y="655" width="104.0" height="20" rx="3" fill="#ffffff" stroke="none" stroke-width="0" opacity="0.96"/>
+<text x="445" y="669" font-size="12" fill="#2563eb" font-weight="600" text-anchor="middle" opacity="1.0">offtopic</text>
+<path d="M 870,475 L 920,475 L 920,545 L 960,545" fill="none" stroke="#2563eb" stroke-width="2.0" marker-end="url(#arrow-blue)"/>
+<path d="M 550,615 L 930,615 L 930,570 L 960,570" fill="none" stroke="#2563eb" stroke-width="2.0" marker-end="url(#arrow-blue)"/>
+<path d="M 820,615 L 900,615 L 900,595 L 960,595" fill="none" stroke="#2563eb" stroke-width="2.0" marker-end="url(#arrow-blue)"/>
+<path d="M 1150,545 L 1190,550" fill="none" stroke="#2563eb" stroke-width="2.0" marker-end="url(#arrow-blue)"/>
+<rect x="1370" y="380" width="470" height="350" rx="10" fill="#f0fdf4" stroke="#bbf7d0" stroke-width="1.2" stroke-dasharray="7,4" opacity="1.0"/>
+<text x="1386" y="404" font-size="13" fill="#475569" font-weight="600" text-anchor="start" opacity="1.0">状态与运行控制</text>
+<rect x="1395" y="420" width="420" height="150" rx="9" fill="#ffffff" stroke="#86efac" stroke-width="1.6" opacity="1.0"/>
+<text x="1411" y="450" font-size="16" fill="#111827" font-weight="600" text-anchor="start" opacity="1.0">AgentState</text>
+<text x="1411" y="474" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">messages：跨轮累积，模型上下文</text>
+<text x="1411" y="492" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">history：最近 3 轮，仅服务侧栏</text>
+<text x="1411" y="510" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">turns / trace / status：全量追加与终态</text>
+<ellipse cx="1495.0" cy="595" rx="100.0" ry="12" fill="#f0fdf4" stroke="#86efac" stroke-width="1.5"/>
+<rect x="1395" y="595" width="200" height="88" fill="#f0fdf4" stroke="none"/>
+<line x1="1395" y1="595" x2="1395" y2="683" stroke="#86efac" stroke-width="1.5"/>
+<line x1="1595" y1="595" x2="1595" y2="683" stroke="#86efac" stroke-width="1.5"/>
+<ellipse cx="1495.0" cy="683" rx="100.0" ry="12" fill="#f0fdf4" stroke="#86efac" stroke-width="1.5"/>
+<text x="1495.0" y="625" font-size="15" fill="#111827" font-weight="600" text-anchor="middle" opacity="1.0">Checkpointer</text>
+<text x="1495.0" y="647" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle" opacity="1.0">仅外层挂载</text>
+<text x="1495.0" y="663" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle" opacity="1.0">SQLite (WAL) / memory</text>
+<rect x="1615" y="595" width="200" height="100" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.6" opacity="1.0"/>
+<text x="1631" y="625" font-size="15" fill="#111827" font-weight="600" text-anchor="start" opacity="1.0">RunConfig</text>
+<text x="1631" y="649" font-size="11" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">recursion_limit = 25</text>
+<text x="1631" y="667" font-size="11" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">trace_recorder</text>
+<path d="M 1340,545 L 1395,495" fill="none" stroke="#2563eb" stroke-width="2.0" marker-end="url(#arrow-blue)"/>
+<rect x="1342.25" y="507" width="51.5" height="20" rx="3" fill="#ffffff" stroke="none" stroke-width="0" opacity="0.96"/>
+<text x="1368" y="521" font-size="12" fill="#2563eb" font-weight="600" text-anchor="middle" opacity="1.0">state</text>
+<path d="M 1495,570 L 1495,595" fill="none" stroke="#059669" stroke-width="1.6" stroke-dasharray="5,3" marker-end="url(#arrow-green)"/>
+<rect x="1471.0" y="573" width="48" height="20" rx="3" fill="#ffffff" stroke="none" stroke-width="0" opacity="0.96"/>
+<text x="1495" y="587" font-size="12" fill="#059669" font-weight="600" text-anchor="middle" opacity="1.0">读写</text>
+<rect x="48" y="800" width="1824" height="430" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2" stroke-dasharray="7,4" opacity="1.0"/>
+<text x="64" y="824" font-size="13" fill="#475569" font-weight="600" text-anchor="start" opacity="1.0">03  模型与检索层  /  工具边界固定，检索参数不交给模型</text>
+<rect x="80" y="840" width="360" height="340" rx="9" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.6" opacity="1.0"/>
+<text x="96" y="870" font-size="17" fill="#111827" font-weight="600" text-anchor="start" opacity="1.0">OpenAICompatibleChat</text>
+<text x="96" y="894" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">自研 BaseChatModel 适配器</text>
+<text x="96" y="912" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">tools / tool_calls / ToolMessage</text>
+<text x="96" y="930" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">同步 + 异步 SSE</text>
+<text x="96" y="948" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">请求级 channel_id + model 白名单</text>
+<text x="96" y="966" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">answer.md / 证据约束</text>
+<text x="96" y="984" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">阿里云 · DeepSeek · 小米 · stub</text>
+<rect x="480" y="840" width="300" height="340" rx="9" fill="#fff7ed" stroke="#fdba74" stroke-width="1.6" opacity="1.0"/>
+<text x="496" y="870" font-size="17" fill="#111827" font-weight="600" text-anchor="start" opacity="1.0">rag_search 工具</text>
+<text x="496" y="894" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">模型可见参数只有 query</text>
+<text x="496" y="912" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">StructuredTool 异步入口</text>
+<text x="496" y="930" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">apolicy_search（最多 2 次/轮）</text>
+<text x="496" y="948" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">trace_recorder 记录调用</text>
+<text x="496" y="966" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">失败与耗时进入 trace</text>
+<rect x="820" y="840" width="720" height="340" rx="10" fill="#faf5ff" stroke="#c4b5fd" stroke-width="1.2" stroke-dasharray="7,4" opacity="1.0"/>
+<text x="836" y="864" font-size="13" fill="#475569" font-weight="600" text-anchor="start" opacity="1.0">retrieval.chain · 零框架 / 零 LLM 依赖</text>
+<circle cx="856" cy="882" r="12" fill="#7c3aed"/>
+<text x="856" y="886" font-size="11" fill="#ffffff" font-weight="700" text-anchor="middle" opacity="1.0">1</text>
+<text x="880" y="886" font-size="13" fill="#374151" font-weight="400" text-anchor="start" opacity="1.0">查询归一 + 空查询护栏</text>
+<circle cx="856" cy="920" r="12" fill="#7c3aed"/>
+<text x="856" y="924" font-size="11" fill="#ffffff" font-weight="700" text-anchor="middle" opacity="1.0">2</text>
+<text x="880" y="924" font-size="13" fill="#374151" font-weight="400" text-anchor="start" opacity="1.0">多意图拆分，子查询并发</text>
+<circle cx="856" cy="958" r="12" fill="#7c3aed"/>
+<text x="856" y="962" font-size="11" fill="#ffffff" font-weight="700" text-anchor="middle" opacity="1.0">3</text>
+<text x="880" y="962" font-size="13" fill="#374151" font-weight="400" text-anchor="start" opacity="1.0">Qdrant 语义召回 + 自建 BM25</text>
+<circle cx="856" cy="996" r="12" fill="#7c3aed"/>
+<text x="856" y="1000" font-size="11" fill="#ffffff" font-weight="700" text-anchor="middle" opacity="1.0">4</text>
+<text x="880" y="1000" font-size="13" fill="#374151" font-weight="400" text-anchor="start" opacity="1.0">RRF 融合</text>
+<circle cx="856" cy="1034" r="12" fill="#7c3aed"/>
+<text x="856" y="1038" font-size="11" fill="#ffffff" font-weight="700" text-anchor="middle" opacity="1.0">5</text>
+<text x="880" y="1038" font-size="13" fill="#374151" font-weight="400" text-anchor="start" opacity="1.0">TEI Rerank + 条件化版本过滤</text>
+<circle cx="856" cy="1072" r="12" fill="#7c3aed"/>
+<text x="856" y="1076" font-size="11" fill="#ffffff" font-weight="700" text-anchor="middle" opacity="1.0">6</text>
+<text x="880" y="1076" font-size="13" fill="#374151" font-weight="400" text-anchor="start" opacity="1.0">模板降权 + 文档分组 + token 预算</text>
+<rect x="848" y="1122" width="664" height="42" rx="7" fill="#ede9fe" stroke="#c4b5fd" stroke-width="1.2" opacity="1.0"/>
+<text x="860" y="1149" font-size="12" fill="#5b21b6" font-weight="600" text-anchor="start" opacity="1.0">输出 EvidencePack：evidence · sources · query_status · stats</text>
+<rect x="1580" y="840" width="260" height="340" rx="9" fill="#ffffff" stroke="#fca5a5" stroke-width="1.6" opacity="1.0"/>
+<text x="1596" y="870" font-size="16" fill="#111827" font-weight="600" text-anchor="start" opacity="1.0">外部检索服务</text>
+<text x="1596" y="894" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">Qdrant</text>
+<text x="1596" y="912" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">向量索引 / 过滤</text>
+<text x="1596" y="930" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">TEI Embedding</text>
+<text x="1596" y="948" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">查询向量化</text>
+<text x="1596" y="966" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">TEI Rerank</text>
+<text x="1596" y="984" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">混合重排</text>
+<path d="M 380,520 L 380,560 L 310,560 L 310,780 L 260,780 L 260,840" fill="none" stroke="#2563eb" stroke-width="2.0" marker-end="url(#arrow-blue)"/>
+<rect x="315.0" y="757" width="70" height="20" rx="3" fill="#ffffff" stroke="none" stroke-width="0" opacity="0.96"/>
+<text x="350" y="771" font-size="12" fill="#2563eb" font-weight="600" text-anchor="middle" opacity="1.0">模型调用</text>
+<path d="M 770,520 L 770,560 L 850,560 L 850,780 L 630,780 L 630,840" fill="none" stroke="#ea580c" stroke-width="1.8" marker-end="url(#arrow-orange)"/>
+<rect x="815.0" y="687" width="70" height="20" rx="3" fill="#ffffff" stroke="none" stroke-width="0" opacity="0.96"/>
+<text x="850" y="701" font-size="12" fill="#ea580c" font-weight="600" text-anchor="middle" opacity="1.0">执行工具</text>
+<path d="M 780,1010 L 820,1010" fill="none" stroke="#ea580c" stroke-width="1.8" marker-end="url(#arrow-orange)"/>
+<rect x="763.0" y="984" width="74.0" height="20" rx="3" fill="#ffffff" stroke="none" stroke-width="0" opacity="0.96"/>
+<text x="800" y="998" font-size="12" fill="#ea580c" font-weight="600" text-anchor="middle" opacity="1.0">aretrieve</text>
+<path d="M 1540,1010 L 1580,1010" fill="none" stroke="#7c3aed" stroke-width="1.6" marker-end="url(#arrow-purple)"/>
+<rect x="1466.75" y="1017" width="186.5" height="20" rx="3" fill="#ffffff" stroke="none" stroke-width="0" opacity="0.96"/>
+<text x="1560" y="1031" font-size="12" fill="#7c3aed" font-weight="600" text-anchor="middle" opacity="1.0">embed / search / rerank</text>
+<path d="M 1180,840 L 1180,780 L 1055,780 L 1055,600" fill="none" stroke="#2563eb" stroke-width="2.0" marker-end="url(#arrow-blue)"/>
+<rect x="1017.75" y="757" width="200.5" height="20" rx="3" fill="#ffffff" stroke="none" stroke-width="0" opacity="0.96"/>
+<text x="1118" y="771" font-size="12" fill="#2563eb" font-weight="600" text-anchor="middle" opacity="1.0">ToolMessage artifact → finalize</text>
+<rect x="48" y="1260" width="1824" height="220" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2" stroke-dasharray="7,4" opacity="1.0"/>
+<text x="64" y="1284" font-size="13" fill="#475569" font-weight="600" text-anchor="start" opacity="1.0">04  数据、存储与工程保障</text>
+<rect x="80" y="1300" width="700" height="150" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2" stroke-dasharray="7,4" opacity="1.0"/>
+<text x="96" y="1324" font-size="13" fill="#475569" font-weight="600" text-anchor="start" opacity="1.0">离线入库链</text>
+<rect x="100" y="1340" width="110" height="70" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.6" opacity="1.0"/>
+<text x="116" y="1370" font-size="12" fill="#111827" font-weight="600" text-anchor="start" opacity="1.0">语料</text>
+<text x="116" y="1394" font-size="10" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">100 PDF/MD</text>
+<path d="M 210,1375 L 235,1375" fill="none" stroke="#7c3aed" stroke-width="1.4" marker-end="url(#arrow-purple)"/>
+<rect x="235" y="1340" width="110" height="70" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.6" opacity="1.0"/>
+<text x="251" y="1370" font-size="12" fill="#111827" font-weight="600" text-anchor="start" opacity="1.0">loaders</text>
+<text x="251" y="1394" font-size="10" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">清洗 / 版本</text>
+<path d="M 345,1375 L 370,1375" fill="none" stroke="#7c3aed" stroke-width="1.4" marker-end="url(#arrow-purple)"/>
+<rect x="370" y="1340" width="110" height="70" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.6" opacity="1.0"/>
+<text x="386" y="1370" font-size="12" fill="#111827" font-weight="600" text-anchor="start" opacity="1.0">chunking</text>
+<text x="386" y="1394" font-size="10" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">491 块</text>
+<path d="M 480,1375 L 505,1375" fill="none" stroke="#7c3aed" stroke-width="1.4" marker-end="url(#arrow-purple)"/>
+<rect x="505" y="1340" width="110" height="70" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.6" opacity="1.0"/>
+<text x="521" y="1370" font-size="12" fill="#111827" font-weight="600" text-anchor="start" opacity="1.0">indexer</text>
+<text x="521" y="1394" font-size="10" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">向量化</text>
+<path d="M 615,1375 L 640,1375" fill="none" stroke="#7c3aed" stroke-width="1.4" marker-end="url(#arrow-purple)"/>
+<rect x="640" y="1340" width="110" height="70" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.6" opacity="1.0"/>
+<text x="656" y="1370" font-size="12" fill="#111827" font-weight="600" text-anchor="start" opacity="1.0">Qdrant</text>
+<text x="656" y="1394" font-size="10" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">1024 维</text>
+<text x="100" y="1435" font-size="11" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">产物：chunks.jsonl · source_manifest.jsonl · load/chunk reports</text>
+<rect x="820" y="1300" width="450" height="150" rx="10" fill="#f0fdf4" stroke="#bbf7d0" stroke-width="1.2" stroke-dasharray="7,4" opacity="1.0"/>
+<text x="836" y="1324" font-size="13" fill="#475569" font-weight="600" text-anchor="start" opacity="1.0">运行时存储</text>
+<ellipse cx="937.5" cy="1340" rx="92.5" ry="12" fill="#ffffff" stroke="#86efac" stroke-width="1.5"/>
+<rect x="845" y="1340" width="185" height="73" fill="#ffffff" stroke="none"/>
+<line x1="845" y1="1340" x2="845" y2="1413" stroke="#86efac" stroke-width="1.5"/>
+<line x1="1030" y1="1340" x2="1030" y2="1413" stroke="#86efac" stroke-width="1.5"/>
+<ellipse cx="937.5" cy="1413" rx="92.5" ry="12" fill="#ffffff" stroke="#86efac" stroke-width="1.5"/>
+<text x="937.5" y="1370" font-size="15" fill="#111827" font-weight="600" text-anchor="middle" opacity="1.0">Checkpoint</text>
+<text x="937.5" y="1392" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle" opacity="1.0">消息 / 证据 / trace</text>
+<ellipse cx="1152.5" cy="1340" rx="92.5" ry="12" fill="#ffffff" stroke="#86efac" stroke-width="1.5"/>
+<rect x="1060" y="1340" width="185" height="73" fill="#ffffff" stroke="none"/>
+<line x1="1060" y1="1340" x2="1060" y2="1413" stroke="#86efac" stroke-width="1.5"/>
+<line x1="1245" y1="1340" x2="1245" y2="1413" stroke="#86efac" stroke-width="1.5"/>
+<ellipse cx="1152.5" cy="1413" rx="92.5" ry="12" fill="#ffffff" stroke="#86efac" stroke-width="1.5"/>
+<text x="1152.5" y="1370" font-size="15" fill="#111827" font-weight="600" text-anchor="middle" opacity="1.0">sessions.db</text>
+<text x="1152.5" y="1392" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle" opacity="1.0">sessions / runs / users</text>
+<path d="M 1495,695 L 1495,760 L 1880,760 L 1880,1240 L 935,1240 L 935,1340" fill="none" stroke="#059669" stroke-width="1.6" stroke-dasharray="5,3" marker-end="url(#arrow-green)"/>
+<rect x="1187.0" y="1218" width="56" height="20" rx="3" fill="#ffffff" stroke="none" stroke-width="0" opacity="0.96"/>
+<text x="1215" y="1232" font-size="12" fill="#059669" font-weight="600" text-anchor="middle" opacity="1.0">持久化</text>
+<rect x="1310" y="1300" width="530" height="150" rx="10" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.2" stroke-dasharray="7,4" opacity="1.0"/>
+<text x="1326" y="1324" font-size="13" fill="#475569" font-weight="600" text-anchor="start" opacity="1.0">质量闸门与工程保障</text>
+<text x="1330" y="1340" font-size="12" fill="#475569" font-weight="400" text-anchor="start" opacity="1.0">依赖守卫：scripts/check_deps.py（70 在线链文件）</text>
+<text x="1330" y="1365" font-size="12" fill="#475569" font-weight="400" text-anchor="start" opacity="1.0">evals/：450 题、难集、消融与 32 份评测报告</text>
+<text x="1330" y="1390" font-size="12" fill="#475569" font-weight="400" text-anchor="start" opacity="1.0">tests/：723 项全过 · mypy 81 文件零错 · Ruff 全过</text>
+<text x="48" y="1522" font-size="13" fill="#475569" font-weight="600" text-anchor="start" opacity="1.0">图例</text>
+<path d="M 110,1518 L 144,1518" fill="none" stroke="#2563eb" stroke-width="1.6" marker-end="url(#arrow-blue)"/>
+<text x="154" y="1522" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">主请求 / 响应</text>
+<path d="M 350,1518 L 384,1518" fill="none" stroke="#ea580c" stroke-width="1.6" marker-end="url(#arrow-orange)"/>
+<text x="394" y="1522" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">工具调用 / 控制</text>
+<path d="M 590,1518 L 624,1518" fill="none" stroke="#7c3aed" stroke-width="1.6" marker-end="url(#arrow-purple)"/>
+<text x="634" y="1522" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">转换 / 检索</text>
+<path d="M 830,1518 L 864,1518" fill="none" stroke="#059669" stroke-width="1.6" marker-end="url(#arrow-green)"/>
+<text x="874" y="1522" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">状态读写</text>
+<path d="M 1070,1518 L 1104,1518" fill="none" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#arrow-gray)"/>
+<text x="1114" y="1522" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">历史 / 未接线</text>
+<text x="1872" y="1522" font-size="12" fill="#94a3b8" font-weight="400" text-anchor="end" opacity="1.0">边界原则：retrieval/ 不依赖 LLM；观测不写入 AgentState</text>
+<text x="48" y="1552" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start" opacity="1.0">说明：内图只在 policy 分支执行；smalltalk 与 offtopic 是普通节点；FastAPI 与 LangGraph 互补而非二选一。</text>
+</svg>

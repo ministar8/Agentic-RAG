@@ -1,7 +1,8 @@
-# 设计草稿：本地保留，自 2026-11-11 起不进仓库；仅放行两份正式架构/项目说明文档
+# 设计草稿：本地保留，不进仓库；仅放行正式架构与项目说明文档
 /docs/*
 !/docs/PROJECT_MAP.md
 !/docs/ARCHITECTURE-AGENT.md
+!/docs/agentic-rag-architecture-current.svg
 
 # 环境与密钥
 .env

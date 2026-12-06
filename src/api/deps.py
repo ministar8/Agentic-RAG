@@ -1,10 +1,7 @@
-"""路由依赖：调用方归属、会话 id 校验、请求体校验、会话占用。
+"""路由依赖：调用方归属、UUID 校验、请求体校验与响应前会话占用。
 
-依赖在**响应对象创建之前**执行，所以这里的异常还能变成真 HTTP 状态码（400/404/409）；
-一旦进了流式生成器，同样的异常就只能写成 `error` 帧了。这是本模块存在的全部理由。
-
-顺序纪律：`claimed_session` 先占位再授权。反过来会在「授权通过」与「占用」之间留下
-一个删会话能插进来的窗口，导致这一轮往已删除的会话里写 checkpoint。
+所有依赖均在响应头发出前执行，使参数非法、越权与会话忙可直接返回 400/404/409。
+`claimed_session` 按“先占位再授权”执行，避免授权通过后在占用前被并发删除。
 """
 
 from __future__ import annotations
@@ -28,12 +25,7 @@ _OWNER_PATTERN = re.compile(rf"[A-Za-z0-9._:@+-]{{1,{_MAX_OWNER}}}")
 
 
 def owner_of(x_user_id: Annotated[str | None, Header(alias="X-User-Id")] = None) -> str:
-    """调用方归属：带了 `X-User-Id` 就用它，否则落到单机演示的 `local`。
-
-    本服务没有登录体系，头是**可选**的：不传就是本机唯一用户。加多用户时不改表结构，
-    只改这里（以及一个真正校验身份的依赖）。头里的值会写进 `sessions.owner` 并参与
-    列表筛选，所以限长度与字符集——不让任意长串进库。
-    """
+    """解析调用方归属：缺省回退 `DEFAULT_OWNER`，传入时按白名单正则校验。"""
     raw = (x_user_id or "").strip()
     if not raw:
         return DEFAULT_OWNER
@@ -55,14 +47,7 @@ def checked_uuid(value: str, field: str = "session_id") -> str:
 
 
 def _validate_message(body: MessageCreate, request: Request) -> None:
-    """边界校验：超长 → 400；模型选择能否构造由 `services.chat` 判定。
-
-    **空问题不在这里拦**：`agents.run.astream` 首行 `strip()` 后短路成
-    `status="empty_query"` 的固定话术（见 `agents/response.empty_response`），
-    边界上加「不能为空」等于把产品行为改成 400。
-
-    `user_message_id` 带了就必须是 UUID（它要认领前端气泡）；这里顺手规范化后原样回显。
-    """
+    """校验消息长度、`user_message_id` 格式与模型可用性（空问题交由编排层返回 `empty_query`）。"""
     if len(body.question) > MAX_QUESTION:
         raise BadRequest(f"question 超长（上限 {MAX_QUESTION} 字符）")
     if body.user_message_id is not None:
@@ -85,14 +70,7 @@ async def claimed_session(
     request: Request,
     owner: Annotated[str, Depends(owner_of)],
 ) -> AsyncIterator[str]:
-    """路径上的会话：UUID → 占用 → 归属，三步都在响应构建**之前**跑完。
-
-    这是本模块唯一能把「会话忙」变成 409 的位置：路由是异步生成器，FastAPI 先发 200
-    与 `text/event-stream` 头再迭代，同样的异常放进生成器就只能写成 error 帧。
-
-    清理也收敛在这里（`yield` 之后执行）；服务层收到 `claim=False` 就不再自己释放，
-    「谁占用谁释放」只有一条路径。
-    """
+    """响应前完成 UUID 校验、抢占会话与归属授权，流结束后在 `finally` 统一释放占用。"""
     sid = checked_uuid(session_id)
     if not try_claim(sid):
         raise SessionBusy("会话正在回答，请等这轮结束再发")

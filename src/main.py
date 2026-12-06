@@ -94,13 +94,12 @@ def create_app() -> FastAPI:
     install_errors(app)  # 必须在注册路由之前：handler 是应用级配置，顺序无所谓，但先装更直观
     register(app)
     if C.CORS_ORIGINS:
-        # 只有分域部署（前端在另一个域名）才挂：同源部署留空即可，不引入额外分支。
-        # 预检 OPTIONS 没有对应路由，必须由中间件答掉；后添加的中间件在更外层，
-        # 所以要放在 install_errors / register 之后。
+        # 仅分域部署时挂载；通配符 "*" 按 CORS 规范不能与 allow_credentials=True 共存。
+        origins = list(C.CORS_ORIGINS)
         app.add_middleware(
             CORSMiddleware,
-            allow_origins=list(C.CORS_ORIGINS),
-            allow_credentials=True,
+            allow_origins=origins,
+            allow_credentials="*" not in origins,
             allow_methods=["*"],
             allow_headers=["*"],
             expose_headers=[REQUEST_ID_HEADER],

@@ -232,6 +232,35 @@ class ChatServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(seen["retrieval_context"], context)
         self.assertIs(seen["model_factory"], factory)
 
+    async def test_cancel_while_yielding_done_never_emits_double_terminal_or_overwrites_ok(self):
+        """在 done 帧挂起瞬间触发取消：既不能补发 error，也不能把已落库的 ok 改写成 cancelled。"""
+        tid = "t-done-race"
+        runs = RunStore(":memory:")
+        service = ChatService(
+            checkpointer=None,
+            sessions=self.store,
+            retrieval_context=build_retrieval_context(),
+            model_factory=build_chat_model,
+            runs=runs,
+        )
+
+        async def ok(question: str, **kwargs):
+            yield "done", {"status": "ok", "messages": [], "trace": [], "meta": {}}
+
+        events: list[tuple[str, object]] = []
+        run_id = ""
+        with patch("src.services.chat.astream", new=ok):
+            async for event in service.stream(ChatCommand("q", tid)):
+                events.append(event)
+                if event[0] == "start":
+                    run_id = cast(ChatStart, event[1]).run_id
+                elif event[0] == "done":
+                    # done 发出时句柄已注销，并发点停止应返回 False 且不污染终态
+                    self.assertFalse(run_control.cancel(run_id))
+
+        self.assertEqual([kind for kind, _ in events], ["start", "done"])
+        self.assertEqual(runs.list_by_session(tid)[0].status, "ok")
+
 
 if __name__ == "__main__":
     unittest.main()

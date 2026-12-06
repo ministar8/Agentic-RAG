@@ -1,14 +1,6 @@
-"""把同步 SQLite 调用挪出事件循环。
+"""同步数据库调用卸载：通过 `anyio.to_thread` 将同步 SQLite 读写移出事件循环。
 
-`stores` 的每次操作都是「新开短连接 → 用完即关」（内存模式则是
-`check_same_thread=False` + 互斥锁），连接不跨线程共享，所以丢进线程池是安全的。
-
-**为什么需要这一层**：`async def` 只有在 `await` 处才让出控制权。事件循环里直接调
-`sqlite3` 是占着线程干活，同一进程的所有请求（包括正在推送的 SSE 流）都要等它——
-`_conn()` 里的 `timeout=5.0` 意味着一次写锁等待就能把整个 worker 冻住 5 秒。
-
-**只用 anyio**：与 `services/chat.py` 的 `CancelScope`、`get_cancelled_exc_class` 同一套
-取消语义。混用 `asyncio.to_thread` 会在取消传播上产生两套规则。
+统一使用 `anyio`，与 `src.services.chat` 的 `CancelScope` 保持一致的取消语义。
 """
 
 from __future__ import annotations

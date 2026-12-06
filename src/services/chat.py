@@ -52,18 +52,10 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class ChatStart:
-    """流开始的运行身份；`request_id` 与 `protocol_version` 由传输层补齐。
+    """流开始事件载荷；`request_id` 与 `protocol_version` 由传输层补齐。
 
-    三个 id 分工不同，不要互相替代：
-
-    - `run_id`：runs 表主键，可反查、可取消，贯穿 `start` → `error`/`done`，日志也用它；
-    - `user_message_id`：提问那条消息的 id。客户端带了就原样回显（乐观更新的锚点），
-      没带则在这里生成；
-    - `assistant_message_id`：本轮回答的 id，在这里生成，供前端绑定流式卡片。
-
-    两条消息 id 都是**传输层标识**：不写 checkpoint（同 id 会被 `add_messages` 当成
-    同一条消息覆盖，重复提交就会静默改写历史）、不落 runs 表，只保证一次流内稳定。
-    想定位「这是哪一轮」，用 `run_id`。
+    `run_id` 为 `runs` 表主键并贯穿全流；`user_message_id` 与 `assistant_message_id`
+    仅作为流内传输标识供前端绑定气泡，不写 checkpoint 也不落 `runs` 表。
     """
 
     session_id: str
@@ -101,12 +93,8 @@ def validate_model_choice(
 
 
 def _client_label(model: BaseChatModel) -> str:
-    """`start` 帧里的模型标识：真实客户端取 `model` 字段，stub 没有这个字段就报 stub。
-
-    模块级函数只管「从客户端实例读标签」；要不要构造客户端、构造失败怎么办，是
-    `ChatService._model_label` 的事。两者同名过一段时间，读代码容易误认为递归。
-    """
-    label = getattr(model, "model", None)
+    """读取模型客户端展示标签；未暴露模型名字段时回退为 `stub`。"""
+    label = getattr(model, "model", None) or getattr(model, "model_name", None)
     return str(label) if label else "stub"
 
 
@@ -148,15 +136,11 @@ class ChatService:
         owner: str = DEFAULT_OWNER,
         claim: bool = True,
     ) -> AsyncIterator[ChatEvent]:
-        """先占用再裁决归属与登记会话，执行 Agent，占用由发起方释放。
+        """先占用再裁决归属并登记会话，执行 Agent 并按序输出事件流。
 
-        事件序：占用与归属都通过后先发 `start`（恰好一帧），随后 `token*`，
-        最后恰好一帧 `done` 或 `error`。
-
-        `claim=False` 表示调用方（HTTP 层的路由依赖）已经在响应构建前占住了会话：
-        HTTP 端点要靠这一点把 `SESSION_BUSY` 变成真正的 409，而不是流内 error 帧。
-        此时本方法**既不占用也不释放**——谁占用谁释放，避免「服务提前放开、依赖又放一次」
-        造成占用提前失效。
+        事件序固定为 `start`（恰好一帧）→ `token*` → `done` 或 `error`（互斥且恰好一帧）。
+        `claim=False` 表示调用方（如 HTTP 路由依赖）已提前占住会话，此时本方法不重复占用
+        也不释放，由占用方统一释放。
         """
         if claim and not try_claim(command.session_id):
             yield ("error", SessionBusy())
@@ -199,16 +183,15 @@ class ChatService:
                 )
             )
             run_started = True
-            # 取消句柄必须在 start 之前登记：客户端拿到 run_id 的第一时间就可能来点停止
-            run_control.register(
-                RunHandle(
-                    run_id=run_id,
-                    session_id=command.session_id,
-                    owner=owner,
-                    scope=anyio.CancelScope(),
-                )
+            # 取消句柄必须在 start 之前登记：客户端拿到 run_id 的第一时间就可能请求停止
+            handle = RunHandle(
+                run_id=run_id,
+                session_id=command.session_id,
+                owner=owner,
+                scope=anyio.CancelScope(),
             )
-            handle = cast(RunHandle, run_control.lookup(run_id))
+            run_control.register(handle)
+            terminal_response: ChatResponse | None = None
             with handle.scope:
                 yield (
                     "start",
@@ -236,23 +219,23 @@ class ChatService:
                     response = to_response(state)
                     response["session_id"] = command.session_id
                     response["run_id"] = run_id
-                    # 先落记录再发 done：客户端收到 done 时，这轮已经可以被统计到
-                    await self._save_run(
-                        record_from_state(
-                            state,
-                            run_id=run_id,
-                            session_id=command.session_id,
-                            latency_ms=self._elapsed_ms(started),
-                        )
-                    )
-                    yield ("done", response)
+                    # 终态已产出：立刻标记完成并注销取消入口，防止并发取消覆写终态或产生双终态帧
                     completed = True
-            # 正常跑完与被取消都会走到这里；被取消时 CancelScope 已在退出时吞掉了 CancelledError，
-            # 所以还能补一帧终止事件，让前端把气泡收尾成「已停止」而不是「连接断了」。
-            # 判据用 `cancelled_caught`（取消确实被本作用域吞下）而不是 `cancel_called`
-            # （有人请求过取消）：用户点了停止、但图恰好先跑完时，前者是 False，
-            # 不会把一个 ok 的结果改写成 cancelled。
-            if handle.scope.cancelled_caught and not completed:
+                    run_control.unregister(run_id)
+                    with anyio.CancelScope(shield=True):
+                        await self._save_run(
+                            record_from_state(
+                                state,
+                                run_id=run_id,
+                                session_id=command.session_id,
+                                latency_ms=self._elapsed_ms(started),
+                            )
+                        )
+                    terminal_response = response
+                    break
+            if terminal_response is not None:
+                yield ("done", terminal_response)
+            elif handle.scope.cancelled_caught and not completed:
                 await self._save_run(
                     record_cancelled(
                         run_id=run_id,
@@ -264,13 +247,8 @@ class ChatService:
                 )
                 yield ("error", RunCancelled())
         except anyio.get_cancelled_exc_class():
-            # 连接层取消（客户端断连）：没有机会再发帧，只能把记录收尾成 `interrupted`——
-            # 与「用户点停止」分开记，那条走上面的 `cancelled_caught` 分支。
-            # 只有开跑之后才写：准入阶段断连没有占位行，补一条 interrupted 只是噪音。
-            if run_started:
-                # `shield=True` 是防御性的：实测 asyncio 后端下去掉它，`run_sync` 也会先等
-                # 线程写完再抛取消，记录并不会丢；但取消已在进行中时，后续每个 await 检查点
-                # 都可能被再次投递，shield 让「等这次写入结束」这段等待不被二次打断。
+            # 连接层断连取消：仅在已开跑且未落终态时记录 interrupted，避免覆盖已完成的 ok
+            if run_started and not completed:
                 with anyio.CancelScope(shield=True):
                     await self._save_run(
                         record_interrupted(
@@ -283,8 +261,7 @@ class ChatService:
                     )
             raise
         except Exception as exc:
-            # 同样的阶段判断：准入失败没开跑，不写；开跑后的失败才留记录
-            if run_started:
+            if run_started and not completed:
                 await self._save_run(
                     record_from_failure(
                         session_id=command.session_id,

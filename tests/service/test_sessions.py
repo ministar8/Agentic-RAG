@@ -116,6 +116,13 @@ class SessionApiTests(unittest.TestCase):
         self.assertEqual(r.status_code, 400)
         self.assertEqual(r.json()["code"], "INVALID_REQUEST")
 
+        r = self.client.post("/api/sessions", json={"session_id": ""})
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.json()["code"], "INVALID_REQUEST")
+
+        r = self.client.head("/api/nonexistent")
+        self.assertEqual(r.status_code, 404)
+
     def test_list_is_empty_then_contains_created_session(self):
         self.assertEqual(self.client.get("/api/sessions").json()["sessions"], [])
         s = self._create(title="第一个会话")
@@ -502,6 +509,11 @@ class SessionApiTests(unittest.TestCase):
         page = self.client.get(f"/api/sessions/{body['session_id']}/messages").json()
         self.assertEqual(len(page["messages"]), 1)
         self.assertEqual(page["messages"][0]["question"], body["question"])
+        self.assertEqual(
+            page["messages"][0].get("evidence"),
+            PACK["evidence"],
+            "历史消息接口应从 checkpoint 投影条款原文，供刷新后展示引用抽屉",
+        )
         self.assertFalse(page["has_more"])
 
     def test_messages_page_order_and_empty_cursor(self):

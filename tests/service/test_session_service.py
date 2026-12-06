@@ -289,15 +289,60 @@ class SessionServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(second["has_more"])
 
     async def test_list_rejects_non_positive_limit(self):
-        for limit in (0, -1):
+        for limit in (0, -1, True, False):
             with self.subTest(limit=limit), self.assertRaises(ValueError):
-                await self.service.list("local", limit)
+                await self.service.list("local", limit)  # type: ignore[arg-type]
 
     async def test_messages_reject_non_positive_limit(self):
         """limit=0 会让 `older[-0:]` 退化成整段历史：分页静默失效比报错难查。"""
-        for limit in (0, -1):
+        for limit in (0, -1, True, False):
             with self.subTest(limit=limit), self.assertRaises(ValueError):
-                await self.service.messages("local", "t1", limit=limit, before=None)
+                await self.service.messages("local", "t1", limit=limit, before=None)  # type: ignore[arg-type]
+
+    async def test_list_keeps_owner_projection_even_when_other_users_are_more_active(self):
+        """多用户场景下他人更新的会话不应挤掉当前用户的 last_question 投影。"""
+        await self.service.create("alice", "Alice 会话", "alice-1")
+        projections = [
+            {
+                "session_id": "bob-1",
+                "last_question": "Bob 问题1",
+                "updated_at": "2026-04-02T00:00:00+00:00",
+            },
+            {
+                "session_id": "bob-2",
+                "last_question": "Bob 问题2",
+                "updated_at": "2026-04-01T00:00:00+00:00",
+            },
+            {
+                "session_id": "alice-1",
+                "last_question": "Alice 最近问题",
+                "updated_at": "2026-03-01T00:00:00+00:00",
+            },
+        ]
+
+        async def fake_list_sessions(cp, limit=None, **kwargs):
+            return projections if limit is None else projections[:limit]
+
+        with patch("src.services.sessions.list_sessions", side_effect=fake_list_sessions):
+            rows = await self.service.list("alice", limit=1)
+
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["last_question"], "Alice 最近问题")
+
+    async def test_messages_ignores_bool_turn_for_cursor(self):
+        turns = [
+            {"turn": True, "question": "脏1", "answer": "a"},
+            {"turn": True, "question": "脏2", "answer": "b"},
+        ]
+        service = SessionService(checkpointer=_FakeCheckpointer(turns), sessions=self.store)
+        page = await service.messages("local", "t1", limit=1, before=None)
+        self.assertIs(type(page["next_cursor"]), int)
+        self.assertEqual(page["next_cursor"], 2)
+
+    async def test_create_conflict_with_whitespace_padded_session_id(self):
+        await self.service.create("u1", "u1 会话", "t1")
+        with self.assertRaises(Conflict):
+            await self.service.create("local", "抢会话", "  t1  ")
 
 
 if __name__ == "__main__":

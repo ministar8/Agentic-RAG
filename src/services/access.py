@@ -52,16 +52,10 @@ async def authorize_session(
     owner: str,
     session_id: str,
 ) -> tuple[SessionMeta | None, CheckpointTuple | None]:
-    """放行返回 `(元数据, 读到的 checkpoint)`；不存在或不属于调用方则抛 SessionNotFound。
+    """裁决会话归属并返回 `(meta, checkpoint_tuple)`；不存在或越权时抛 `SessionNotFound`。
 
-    **顺序**：先查归属（两次 store 查询都走 `run_db`），确认不是别人的会话之后才读
-    checkpoint。越权请求不会碰到对方的数据，也不会把读文件的成本花在一个 404 上。
-
-    **为什么把 tuple 交出去**：判断老会话是否存在只能读 checkpoint；读都读了，调用方
-    （详情、历史）正好要用它的 `turns` 与 `ts`——返回它就不用再读一次。元数据命中时
-    不读 checkpoint，第二个元素为 `None`。
-
-    只关心元数据的调用方（重命名、删除）忽略第二个元素即可。
+    先查元数据表确认归属，避免越权请求触碰他人 checkpoint；命中元数据时不读
+    checkpoint（返回 `(meta, None)`），旧会话无元数据时将已读取的 tuple 交给调用方复用。
     """
     meta = await run_db(store.get, owner, session_id)
     if meta is not None:

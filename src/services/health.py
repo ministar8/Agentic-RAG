@@ -1,16 +1,8 @@
-"""启动自检：把「服务起来了但检索不可用」挡在第一个用户请求之前。
+"""启动自检：在接流量前校验 Qdrant、TEI、模型配置、语料预热与僵尸运行清理。
 
-**为什么不在 `infra/`**：`infra/` 是底座，`retrieval/` 会 import 它；自检要同时
-摸 Qdrant、TEI、检索链与模型，放回 infra 就成了 `infra → retrieval` 的反向依赖。
-自检只能放在最上层 `services/`。
-
-失败分两类，只有一类阻断启动：
-- 阻断（blocking）：缺配置、连不上、集合为空 —— 抛 `StartupError`，进程不该接流量；
-- 提示（advisory）：不影响可用性，只进报告——例如清理上次进程被杀留下的 `running` 行。
-  清理失败说明不了服务不可用，没理由把进程挡在门外。
-
-自检不做「尽量修好」：连不上就是连不上，报清楚比自动降级更有用——降级会让
-后面的失败看起来像检索质量问题。
+检查项分为两类：
+- 阻断项（`blocking=True`）：依赖缺失或不可达时抛出 `StartupError` 阻止启动；
+- 提示项（`blocking=False`）：如清理残留 `running` 行，失败只记入报告不阻断启动。
 """
 
 from __future__ import annotations
@@ -91,7 +83,10 @@ async def _check_qdrant() -> str:
 def _index_meta_count() -> int | None:
     if not C.INDEX_META.exists():
         return None
-    count = json.loads(C.INDEX_META.read_text(encoding="utf-8")).get("count")
+    data = json.loads(C.INDEX_META.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise RuntimeError("index_meta.json 根节点必须为 JSON 对象")
+    count = data.get("count")
     if count is None:
         return None
     if isinstance(count, bool) or not isinstance(count, int) or count < 0:
@@ -141,12 +136,7 @@ async def _check_rerank() -> str:
 
 
 async def _check_llm(*, probe: bool = False, model_factory: ChatModelFactory | None = None) -> str:
-    """检查模型配置；`probe=True` 才发真实请求（可能产生费用）。
-
-    **不用 `_llm_type` 这类私有字段分派，也不强转成具体客户端**：新增一种 provider 时，
-    这里不该因为缺一个 `.model` 属性而抛 `AttributeError`，更不该把它误判成 stub。
-    认识的实现才读具体字段，其余只报类型——自检宁可说得少，也不能说错。
-    """
+    """校验模型构造与配置；仅在 `probe=True` 时发送真实探针请求。"""
     factory = model_factory if model_factory is not None else build_chat_model
     model = factory(None, None)
     if isinstance(model, StubChat):
@@ -157,7 +147,10 @@ async def _check_llm(*, probe: bool = False, model_factory: ChatModelFactory | N
     detail = f"模型 {label} 配置有效"
     if not probe:
         return f"{detail}（仅配置校验；--probe-llm 才发真实请求）"
-    answer = (await model.ainvoke("只回复 OK。")).content
+    reply = await model.ainvoke("只回复 OK。")
+    answer = reply.text if hasattr(reply, "text") else str(getattr(reply, "content", "") or "")
+    if not answer.strip():
+        raise RuntimeError("模型探针返回空响应")
     return f"{detail}（真实请求成功，响应 {len(answer)} 字）"
 
 
@@ -182,15 +175,15 @@ async def preflight(
     model_factory: ChatModelFactory | None = None,
     cleanup_stale: Callable[[], int] | None = None,
 ) -> list[Check]:
-    """跑一遍自检。strict=True 时有阻断项失败就抛 `StartupError`。
+    """执行启动自检；`strict=True` 且存在阻断项失败时抛出 `StartupError`。
 
-    `cleanup_stale` 给启动路径用：传一个「把残留 running 行标成终态、返回处理条数」的
-    回调（通常是 `RunStore.mark_stale_running`），清理结果作为**非阻断**项进报告。
-    放在自检里而不是单独一步，是因为它和自检回答的是同一个问题——「现在能不能接流量」；
-    多一条日志步骤反而容易被漏看。
-
-    顺序有意为之：先做本地、最快失败的检查（僵尸清理、连接、集合），最后才预热语料
-    ——预热会把 491 块全扫进内存，前面已经失败时没必要付这个成本。
+    Args:
+        warmup: 是否在末尾预热全量语料与 BM25 索引。
+        strict: 阻断项失败时是否抛出 `StartupError`。
+        probe_llm: 是否向真实模型发一次探针请求（可能产生费用）。
+        retrieval_context: 可选的外部检索上下文，缺省走默认预热路径。
+        model_factory: 可选的模型工厂，缺省使用 `build_chat_model`。
+        cleanup_stale: 可选的僵尸 `running` 行清理回调，作为非阻断项并入报告。
     """
     checks: list[Check] = []
     if cleanup_stale is not None:

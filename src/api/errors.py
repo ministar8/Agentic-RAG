@@ -1,29 +1,8 @@
-"""HTTP 异常层：领域异常 → 状态码 + 固定错误信封 + 全局 handler。
+"""HTTP 异常层：领域异常状态码映射、四键错误信封、`request_id` 中间件与全局 handler。
 
-**分层**：领域异常（`src.services.errors.ServiceError`）只说「发生了什么」，不说「回哪个码」；
-本文件是唯一的翻译处——用 `_STATUS_BY_ERROR` 把异常类型映成 HTTP 状态，再把两者编成信封。
-换传输协议（CLI、队列消费者）时，服务层一行都不用改。
-
-**为什么要自己一层异常**：`HTTPException` 把「业务语义」和「传输协议」写在同一处，
-路由里就会出现 `raise HTTPException(404, "会话不存在")` 这种把中文塞进 `detail` 的写法，
-前端拿到的还是 FastAPI 默认的 `{"detail": ...}`；端点各写各的，错误契约迟早分裂。
-
-本文件做三件事：
-
-1. 状态码映射：`status_for(exc)`，未登记的类型按 500 处理（新增领域异常必须来登记）。
-2. 全局 handler 把它们翻成固定信封 `{"code", "message", "data", "request_id"}`；`data` 是
-   唯一的结构化载荷槽（默认 `null`，校验失败放 `{"errors": [...]}`），不再往顶层加自定义键。
-   pydantic 的 `RequestValidationError` 也归一成同一份，前端只处理一种形状。
-3. 兜底 handler：未预期异常一律 500 + `INTERNAL_ERROR`，只回通用文案，细节连同同一个
-   `request_id` 进日志。把堆栈或 SQL 文案回给客户端是信息泄漏。
-
-**5xx 一律不回业务文案**：handler 若原样返回 `exc.message`，任何 `raise ServiceError(str(e))`
-都会把内部细节泄给客户端——≥500 固定回通用文案，真实文案只进日志；4xx 才是「用户能改对」的提示。
-
-`request_id` 由中间件在入口生成（客户端带了合法的 `X-Request-ID` 就沿用，否则按白名单
-校验失败就重生成），既进错误信封、也回写响应头——用户报「出错了」时能直接对到日志行。
-**500 是一个例外路径**：它由最外层的 `ServerErrorMiddleware` 生成响应，绕过了本中间件的
-send 包装，所以兜底 handler 必须自己把响应头带上。
+所有错误（领域异常、Pydantic 422、框架 HTTPException、未预期 500）统一输出四键信封
+`{"code", "message", "data", "request_id"}`；5xx 响应一律只回通用文案，真实明细与
+`request_id` 仅写入服务日志。
 """
 
 from __future__ import annotations
@@ -56,9 +35,8 @@ _REQUEST_ID_PATTERN = re.compile(r"[A-Za-z0-9._:-]{1,64}")
 _HEADER_BYTES = REQUEST_ID_HEADER.lower().encode("ascii")
 GENERIC_500_MESSAGE = "服务器内部错误"
 
-# 领域异常 → HTTP 状态码。**新增 ServiceError 子类必须在这里登记**，否则按 500 处理。
-# 499 是「客户端关闭请求」的惯例值，只参与 retryable 推导（要 <500 才不会被当成 5xx）；
-# `_handle_service_error` 发响应前会把它归一到 500，HTTP 通道不会真的出现 499。
+# 领域异常 → HTTP 状态码。新增 ServiceError 子类必须在此登记，否则按 500 处理。
+# 499 仅用于流内 retryable 推导（<500）；HTTP 通道在 `_handle_service_error` 中归一为 500。
 _STATUS_BY_ERROR: dict[type[ServiceError], int] = {
     BadRequest: 400,
     SessionNotFound: 404,
@@ -149,7 +127,8 @@ class RequestIdMiddleware:
                 break
         if not _REQUEST_ID_PATTERN.fullmatch(rid):
             rid = uuid.uuid4().hex[:12]
-        scope["state"] = {**(scope.get("state") or {}), "request_id": rid}
+        state = scope.setdefault("state", {})
+        state["request_id"] = rid
 
         async def send_with_id(message: Message) -> None:
             if message["type"] == "http.response.start":

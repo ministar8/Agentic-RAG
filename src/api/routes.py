@@ -1,12 +1,8 @@
 """HTTP 端点：聊天（SSE）、会话 CRUD、模型列表、健康检查。
 
-本文件只做三件事：声明路由与状态码、把 `app.state` 上的服务接进依赖、把服务结果
-原样交给响应模型。业务判断在 `services/`，SQL 在 `stores/`，异常到状态码的翻译在
-`errors.py`，帧映射在 `sse.py`，依赖在 `deps.py`。
-
-**成功响应不套信封**：创建/改名回 `{"session": …}`、列表回 `{"sessions": […]}`、
-分页回 `{"messages", "has_more", "next_cursor", "turn_count"}`、取消失败也是 200。
-只有错误走 `{"code","message","data","request_id"}` 四键信封——前端按 `response.ok` 分流。
+本文件仅负责声明路由、状态码、依赖注入与响应映射；业务规则在 `src.services`，
+异常翻译在 `src.api.errors`，SSE 帧映射在 `src.api.sse`。成功响应直接返回类型化
+载荷，错误统一走四键信封。
 """
 
 from __future__ import annotations
@@ -162,7 +158,7 @@ async def create_session(
     重复提交同一个 id（同一 owner）不会产生第二条，也不会改掉已有标题——这种情况下
     「没有新建资源」，按幂等语义回 200，而不是 201 让客户端以为又建了一个。
     """
-    tid = checked_uuid(body.session_id) if body.session_id else None
+    tid = checked_uuid(body.session_id) if body.session_id is not None else None
     meta, created = await request.app.state.session_service.create(owner, body.title, tid)
     if not created:
         # 装饰器上的 201 是「默认路径」；幂等命中在这里改写。FastAPI 会把注入的
@@ -201,15 +197,9 @@ async def session_messages(
     limit: int = Query(MESSAGE_PAGE_LIMIT, ge=1, le=MESSAGE_PAGE_MAX),
     before: int | None = Query(None, ge=1),
 ) -> SessionMessagesResponse:
-    """历史消息分页：默认返回最新一页，`before=<上一页 next_cursor>` 往前翻。
+    """历史消息分页：默认返回最新一页，传 `before=<next_cursor>` 按轮次严格往前翻页。
 
-    `before` 是**轮次编号（turn，从 1 开始）**，不是偏移量：服务端取 `turn < before`
-    的部分，所以相邻页不重不漏。前端应当把它当不透明游标——原样回传 `next_cursor`，
-    不要自己 ±1，也不要按「已加载条数」计算。
-
-    与模型上下文无关——模型只读 `history` 那 3 轮窗口，这里读的是全量 `turns` 日志。
-    返回结构（`messages` / `has_more` / `next_cursor` / `turn_count`）的约定见
-    `services.dto.SessionMessagesResponse`。
+    读取全量 `turns` 日志并按需回填条款证据，与模型输入的 3 轮 `messages` 滑窗无关。
     """
     service: SessionService = request.app.state.session_service
     tid = checked_uuid(session_id)
@@ -266,6 +256,6 @@ def register(app: FastAPI) -> None:
     app.add_api_route(
         "/api/{rest:path}",
         _unknown_api,
-        methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+        methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"],
         include_in_schema=False,
     )

@@ -7,8 +7,10 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
 
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 
@@ -17,6 +19,9 @@ from src.api.errors import (
     install,
     status_for,
 )
+from src.api.sse import error_frame
+from src.infra.llm import LLMError
+from src.main import create_app
 from src.services.errors import (
     BadRequest,
     Conflict,
@@ -239,6 +244,26 @@ class StatusForTests(unittest.TestCase):
             code = "WEIRD"
 
         self.assertEqual(status_for(Weird("x")), 500)
+
+
+class SseAndCorsTests(unittest.TestCase):
+    def test_lowercase_timeout_messages_map_to_model_timeout(self):
+        for msg in ("Request timed out", "read timeout", "gateway timeout"):
+            with self.subTest(msg=msg):
+                frame = error_frame(LLMError(msg, retryable=True), "rid-1")
+                self.assertEqual(frame.data["code"], "MODEL_TIMEOUT")
+                self.assertTrue(frame.data["retryable"])
+
+    def test_wildcard_cors_disables_credentials(self):
+        with patch("src.main.C.CORS_ORIGINS", ("*",)):
+            app = create_app()
+        cors = next(m for m in app.user_middleware if m.cls is CORSMiddleware)
+        self.assertFalse(cors.kwargs["allow_credentials"])
+
+        with patch("src.main.C.CORS_ORIGINS", ("http://localhost:5173",)):
+            app2 = create_app()
+        cors2 = next(m for m in app2.user_middleware if m.cls is CORSMiddleware)
+        self.assertTrue(cors2.kwargs["allow_credentials"])
 
 
 if __name__ == "__main__":

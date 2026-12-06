@@ -35,15 +35,16 @@ PROTOCOL_VERSION = 2
 
 
 def _is_timeout(exc: BaseException) -> bool:
-    """沿 `__cause__` 链找 `TimeoutError`，再退化成消息里出现 `Timeout`。"""
+    """沿异常链检查超时类型，并在消息中不区分大小写匹配 `timeout` / `timed out`。"""
     seen: set[int] = set()
     current: BaseException | None = exc
     while current is not None and id(current) not in seen:
         seen.add(id(current))
-        if isinstance(current, TimeoutError) or "Timeout" in type(current).__name__:
+        if isinstance(current, TimeoutError) or "timeout" in type(current).__name__.lower():
             return True
         current = current.__cause__ or current.__context__
-    return "Timeout" in str(exc)
+    text = str(exc).lower()
+    return "timeout" in text or "timed out" in text
 
 
 def _llm_frame(exc: LLMError, request_id: str, run_id: str | None) -> ServerSentEvent:
@@ -98,7 +99,7 @@ def error_frame(exc: Exception, request_id: str, run_id: str | None = None) -> S
             message = exc.message[:300]
     else:
         logger.error("流内未处理异常（request_id=%s）", request_id, exc_info=exc)
-        code, message, retryable = "INTERNAL_ERROR", "服务器内部错误", True
+        code, message, retryable = "INTERNAL_ERROR", GENERIC_500_MESSAGE, True
     payload: SseError = {
         "code": code,
         "message": message,

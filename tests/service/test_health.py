@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
+from langchain_core.messages import AIMessage
+from pydantic import SecretStr
 
-from src.services.health import _check_llm, preflight
+from src.infra.llm import OpenAICompatibleChat
+from src.services.health import _check_llm, _index_meta_count, preflight
 
 
 def _patch_checks():
@@ -70,6 +75,32 @@ class StaleRunsCleanupTests(unittest.IsolatedAsyncioTestCase):
             [c.name for c in checks],
             ["qdrant", "collection", "embedding", "rerank", "llm"],
         )
+
+    async def test_check_llm_probe_rejects_empty_response(self):
+        client = OpenAICompatibleChat(
+            model="test-model",
+            base_url="http://localhost:1/v1",
+            api_key=SecretStr("k"),
+        )
+        with (
+            patch.object(
+                OpenAICompatibleChat,
+                "ainvoke",
+                new=AsyncMock(return_value=AIMessage(content="   ")),
+            ),
+            self.assertRaisesRegex(RuntimeError, "空响应"),
+        ):
+            await _check_llm(probe=True, model_factory=lambda *_: client)
+
+    def test_index_meta_non_dict_json_raises_runtime_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            meta = Path(tmp) / "index_meta.json"
+            meta.write_text("[]", encoding="utf-8")
+            with (
+                patch("src.services.health.C.INDEX_META", meta),
+                self.assertRaisesRegex(RuntimeError, "JSON 对象"),
+            ):
+                _index_meta_count()
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
 
 > ⚠️ **2026-11-28 编排层已收敛为模型驱动**（意图路由 + `create_agent`）；历史五节点
 > `workflow/` **已删除**。本文 §1.1、§1.2、§3、§4、§6、§10 中涉及旧编排的行**已按代码更新**，
-> 以 `ARCHITECTURE-AGENT.md` 与 `src/agents/` 为准；§5 检索链、§9 实验体系不受影响
+> 以 `docs/ARCHITECTURE-AGENT.md` 与 `src/agents/` 为准；§5 检索链、§9 实验体系不受影响
 > （检索链与评测口径均未改动）。
 
 > 用途：给答辩、论文写作、以及半年后的自己看。**不是进展日志**（那是 `README.md`）。
@@ -379,7 +379,7 @@ START → route ─┬─ policy ──(create_agent: 模型 ⇄ rag_search 循�
 |---|---|---|
 | 源码 | **最高** | 唯一事实真源 |
 | `data/eval/reports/*.md` | **高** | 实测报告；引用时注明跑次、口径与重跑命令 |
-| `ARCHITECTURE-AGENT.md` | **高** | 在线编排与服务层架构说明 |
+| `docs/ARCHITECTURE-AGENT.md` | **高** | 在线编排与服务层架构说明 |
 | `README.md` | 高 | 进展、目录与启动方式 |
 | 本文件 | 高 | 全景地图与答辩档案（2026-12-06 核对） |
 

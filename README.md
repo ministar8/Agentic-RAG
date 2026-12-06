@@ -1,7 +1,7 @@
 # Agentic RAG · 制度类知识问答系统
 
 > ⚠️ **2026-11-28 编排层已收敛**：服务走 **模型驱动**（意图路由 + `create_agent`，
-> 见 `ARCHITECTURE-AGENT.md`）；历史五节点判据编排 `src/workflow/` **已删除**，
+> 见 `docs/ARCHITECTURE-AGENT.md`）；历史五节点判据编排 `src/workflow/` **已删除**，
 > 不再保留为对照实现。本文第 2 章「编排」与状态表中相关行已按此更新。
 
 > 本科毕业设计。目标是用 **LangChain 组件 + LangGraph 编排 + RAG 工具**实现一个**自纠正**的检索增强生成系统。
@@ -96,6 +96,7 @@ Agentic-RAG/
 ├── pyproject.toml           ruff + mypy 配置
 ├── .pre-commit-config.yaml  提交闸门：ruff check --fix / ruff format / check_deps
 ├── .env.example             配置模板（复制为 .env 生效；.env / .env.local 不进仓库）
+├── docs/                    架构与项目说明（PROJECT_MAP.md · ARCHITECTURE-AGENT.md）
 ├── src/
 │   ├── infra/               10 文件：配置 / 日志 / security / adapters / embeddings / reranker / vectorstore / llm / checkpointer
 │   ├── ingestion/           6 文件：加载 → 切分 → 校验 → 索引
@@ -153,7 +154,7 @@ evals/     ──→ infra + retrieval + ingestion（仅开发期）
 ## 文档
 
 > `docs/` 是本地历史草稿，已 gitignore，内容滞后于代码，**不可作为事实依据**。
-> 当前设计真源是代码、`PROJECT_MAP.md` 与 `ARCHITECTURE-AGENT.md`；本文不再维护历史草稿清单。
+> 当前设计真源是代码、`docs/PROJECT_MAP.md` 与 `docs/ARCHITECTURE-AGENT.md`；本文不再维护历史草稿清单。
 
 ## 核心设计要点
 

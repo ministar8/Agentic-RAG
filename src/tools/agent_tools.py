@@ -1,21 +1,11 @@
-"""检索工具：Agent 可见的唯一能力面。
+"""制度检索工具（`rag_search`）：Agent 可见的唯一检索能力面。
 
-**签名里只有 `query`**。`top_k` / `group_docs` / 分档 / 降权系数全部封在
-`retrieval.chain.aretrieve()` 的默认值里——它们是**实验条件**，一旦暴露给
-模型，模型就会用它调参，450 题的指标立刻不可比。参照项目把 `k` 作为工具参数
-让模型传，正是这一类失败（召回量随模型心情变化，且无法复现）。
-
-**只有一个异步入口**：`StructuredTool` 只挂 `coroutine`，检索内部是「HTTP
-向量化 + Qdrant 检索 + HTTP 重排」，三段都是网络等待；同步工具在异步图里会被
-`ToolNode` 丢进 `run_in_executor`，一个请求白占一个线程。整条链已经是异步的，
-同步入口没有调用方，留着只会诱使后来者走回线程池。
-
-观测点在工具内部而不是外部：调用了几次、每次返回什么形态，只有工具自己知道。
-记录写进 `config.configurable["trace_recorder"]`（由 `agents.run` 注入），
-不进 state——观测对象不该被 checkpointer 固化。
-
-同一轮的多次检索共享 `evidence_recorder`：按 chunk_id 去重后，新证据接续分配 rank；
-ToolMessage artifact 保存累计证据包，`tool_call_budget` 将调用次数硬限制为 `MAX_TOOL_CALLS`。
+设计要点：
+- 参数面仅暴露 `query`，检索档位、降权与分组参数全部收口在 `retrieval.chain.aretrieve()`；
+- 仅提供异步入口（`StructuredTool.coroutine`），避免在异步编排图中退回线程池执行；
+- 观测记录、累计证据与调用预算经 `RunnableConfig.configurable` 注入，不写入 checkpointer state；
+- 同一轮多次检索按 `chunk_id` 去重并接续分配 `rank`，`artifact` 始终持有累计 `EvidencePack`，
+  调用次数受 `MAX_TOOL_CALLS` 硬限制。
 """
 
 from __future__ import annotations
@@ -67,44 +57,39 @@ Returns:
 """
 
 
+def _configurable(config: RunnableConfig | None) -> ToolConfigurable:
+    """提取运行配置中的 `configurable` 字段；未注入时返回空字典。"""
+    if not config:
+        return {}
+    return cast(ToolConfigurable, config.get("configurable") or {})
+
+
 def _recorder(config: RunnableConfig | None) -> TraceRecorder | None:
     """取出本次调用的观测列表；未注入时返回 None（CLI 单跑也合法）。"""
-    if not config:
-        return None
-    configurable = cast(ToolConfigurable, config.get("configurable") or {})
-    rec = configurable.get("trace_recorder")
+    rec = _configurable(config).get("trace_recorder")
     return rec if isinstance(rec, list) else None
 
 
 def _retrieval_context(config: RunnableConfig | None) -> RetrievalContext | None:
     """取出本次调用注入的检索上下文。"""
-    if not config:
-        return None
-    configurable = cast(ToolConfigurable, config.get("configurable") or {})
-    context = configurable.get("retrieval_context")
+    context = _configurable(config).get("retrieval_context")
     return context if isinstance(context, RetrievalContext) else None
 
 
 def _evidence_recorder(config: RunnableConfig | None) -> EvidenceRecorder | None:
     """取出本轮累计证据列表；未注入时退回单次调用语义。"""
-    if not config:
-        return None
-    configurable = cast(ToolConfigurable, config.get("configurable") or {})
-    recorder = configurable.get("evidence_recorder")
+    recorder = _configurable(config).get("evidence_recorder")
     return recorder if isinstance(recorder, list) else None
 
 
 def _tool_call_budget(config: RunnableConfig | None) -> ToolCallBudget | None:
     """取出本轮检索预算。"""
-    if not config:
-        return None
-    configurable = cast(ToolConfigurable, config.get("configurable") or {})
-    budget = configurable.get("tool_call_budget")
+    budget = _configurable(config).get("tool_call_budget")
     return budget if isinstance(budget, dict) else None
 
 
 def _record_fail(rec: TraceRecorder | None, query: str, err: Exception, started: float) -> None:
-    """失败也留痕：工具静默失败是「模型答不出」类 bug 最常见的伪装。"""
+    """将工具调用失败写入观测记录，避免异常被静默吞掉。"""
     if rec is None:
         return
     rec.append(
@@ -119,7 +104,7 @@ def _record_fail(rec: TraceRecorder | None, query: str, err: Exception, started:
 
 
 def _record_ok(rec: TraceRecorder | None, query: str, pack: EvidencePack, started: float) -> None:
-    """成功留痕：条数、来源、top 分、耗时，够复盘「这次调用够不够用」。"""
+    """将成功检索的条数、来源、最高分与耗时写入观测记录。"""
     if rec is None:
         return
     stats = pack.get("stats") or {}
@@ -138,7 +123,14 @@ def _record_ok(rec: TraceRecorder | None, query: str, pack: EvidencePack, starte
 
 
 def render_evidence_items(evidence: list[EvidenceItem]) -> str:
-    """按证据自身 rank 渲染编号条目，供生产工具与评测共用。"""
+    """按证据条目的 `rank` 渲染编号文本，供工具输出与评测共用。
+
+    Args:
+        evidence: 待渲染的证据条目列表。
+
+    Returns:
+        拼接后的多行编号文本；列表为空时返回 `"（无）"`。
+    """
     if not evidence:
         return "（无）"
     lines: list[str] = []
@@ -159,7 +151,14 @@ def render_evidence_items(evidence: list[EvidenceItem]) -> str:
 
 
 def render_evidence(pack: EvidencePack) -> str:
-    """渲染模型可见证据；检索统计与阶段 trace 只留在 artifact。"""
+    """将证据包渲染为模型可读文本（检索统计与快照仅保留在 artifact 中）。
+
+    Args:
+        pack: 检索产出的证据包。
+
+    Returns:
+        以 `query_status=...` 开头、附带编号证据或未命中提示的文本。
+    """
     status = pack.get("query_status") or "empty_query"
     evidence = pack.get("evidence") or []
     if status != "ok" or not evidence:
@@ -181,6 +180,15 @@ def _unique_evidence(packs: EvidenceRecorder) -> list[EvidenceItem]:
     return out
 
 
+def _copy_with_rank(item: EvidenceItem, rank: int) -> EvidenceItem:
+    """复制证据并重编 `rank`，同时隔离可变 `hit_by` 列表引用。"""
+    copied = dict(item)
+    copied["rank"] = rank
+    if "hit_by" in item:
+        copied["hit_by"] = list(item["hit_by"])
+    return cast(EvidenceItem, copied)
+
+
 def _new_unique_pack(pack: EvidencePack, existing: list[EvidenceItem]) -> EvidencePack:
     """只保留尚未出现过的块，并接在已有证据之后分配 rank。"""
     seen = {item["chunk_id"] for item in existing}
@@ -190,20 +198,41 @@ def _new_unique_pack(pack: EvidencePack, existing: list[EvidenceItem]) -> Eviden
         if cid in seen:
             continue
         seen.add(cid)
-        new.append(cast(EvidenceItem, {**item, "rank": len(existing) + len(new) + 1}))
+        new.append(_copy_with_rank(item, len(existing) + len(new) + 1))
     return cast(EvidencePack, {**pack, "evidence": new})
 
 
 def merge_evidence_packs(packs: EvidenceRecorder) -> EvidencePack:
-    """合并本轮证据；按 chunk_id 去重并重新生成稳定连续 rank。"""
+    """合并本轮多次检索的证据包，按 `chunk_id` 去重并重编连续 `rank`。
+
+    Args:
+        packs: 本轮已记录的非空证据包列表（按调用顺序排列）。
+
+    Returns:
+        以最新证据包元信息为基底、汇总全部去重证据与来源的累计 `EvidencePack`。
+
+    Raises:
+        ValueError: `packs` 为空列表。
+    """
+    if not packs:
+        raise ValueError("packs 不能为空")
     latest = packs[-1]
     unique = _unique_evidence(packs)
-    evidence = [
-        cast(EvidenceItem, {**item, "rank": index}) for index, item in enumerate(unique, start=1)
-    ]
-    sources = list(dict.fromkeys(source for pack in packs for source in pack.get("sources") or []))
+    evidence = [_copy_with_rank(item, index) for index, item in enumerate(unique, start=1)]
+    sources = list(
+        dict.fromkeys(
+            source
+            for pack in packs
+            if pack.get("evidence")
+            for source in (
+                pack.get("sources") or [item["doc_id"] for item in pack.get("evidence") or []]
+            )
+        )
+    )
     status = "ok" if evidence else latest["query_status"]
-    stats = {**(latest.get("stats") or {}), "n_evidence": len(evidence)}
+    scores = [item["score"] for item in evidence if "score" in item]
+    top_score = max(scores) if scores else None
+    stats = {**(latest.get("stats") or {}), "n_evidence": len(evidence), "top_score": top_score}
     return cast(
         EvidencePack,
         {
@@ -217,20 +246,24 @@ def merge_evidence_packs(packs: EvidenceRecorder) -> EvidencePack:
 
 
 async def apolicy_search(query: str, config: RunnableConfig) -> tuple[str, EvidencePack]:
-    """唯一入口：`agents.run.arun()` / `astream()`（CLI 与 SSE 服务）都用它。
+    """异步执行制度检索工具，返回模型可读文本与累计 `EvidencePack` artifact。
 
     Args:
-        query: 检索查询。
-        config: 框架注入的运行配置，携带本次调用的观测记录器；调用方不要自己传。
+        query: 制度检索查询。
+        config: 框架注入的运行配置，通过 `configurable` 传递观测器、上下文与调用预算。
 
     Returns:
-        模型可见证据文本与累计 EvidencePack artifact；编号在本次问答的多轮检索间连续。
+        `(rendered_text, cumulative_pack)` 二元组；多轮检索间证据 `rank` 连续递增。
+
+    Raises:
+        ToolCallLimitError: 调用次数达到上限且本轮尚无可用历史证据。
     """
     started = time.perf_counter()
     rec = _recorder(config)
     evidence_recorder = _evidence_recorder(config)
     budget = _tool_call_budget(config)
-    if budget is not None and budget["used"] >= MAX_TOOL_CALLS:
+    used = budget.get("used", 0) if budget is not None else 0
+    if budget is not None and used >= MAX_TOOL_CALLS:
         err = ToolCallLimitError(f"同一轮最多检索 {MAX_TOOL_CALLS} 次")
         _record_fail(rec, query, err, started)
         if evidence_recorder:
@@ -242,7 +275,7 @@ async def apolicy_search(query: str, config: RunnableConfig) -> tuple[str, Evide
             )
         raise err
     if budget is not None:
-        budget["used"] += 1
+        budget["used"] = used + 1
     try:
         pack = await aretrieve(query, context=_retrieval_context(config))
     except Exception as e:

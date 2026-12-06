@@ -1,11 +1,19 @@
-"""工具观测契约；运行时仍是普通字典。"""
+"""工具层的静态数据契约（`TypedDict` / `Literal`，运行时仍是普通字典）。
 
-# TypedDict 的运行时键集依赖真实注解，不能延迟求值。
+定义三类结构：
+- 路由与工具观测记录：`RouteTrace` / `ToolSuccessRecord` / `ToolErrorRecord` / `ToolTrace`
+- 调用预算与记录器别名：`ToolCallBudget` / `TraceRecorder` / `EvidenceRecorder`
+- 运行时注入配置：`ToolConfigurable`
+"""
+
+# 刻意不启用 from __future__ import annotations：
+# TypedDict.__required_keys__ 依赖运行时求值注解。
 from typing import Literal, TypedDict
 
 from src.retrieval.context import RetrievalContext
 from src.retrieval.contracts import EvidencePack, QueryStatus
 
+# 单轮问答允许调用检索工具的最大次数。
 MAX_TOOL_CALLS = 2
 
 RouteAction = Literal["policy", "smalltalk", "offtopic"]

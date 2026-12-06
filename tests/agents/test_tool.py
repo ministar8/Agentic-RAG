@@ -10,7 +10,12 @@ from langchain_core.messages import (
 )
 
 from src.agents.metrics import render_evidence as render_metric_evidence
-from src.tools.agent_tools import apolicy_search, rag_search, render_evidence
+from src.tools.agent_tools import (
+    apolicy_search,
+    merge_evidence_packs,
+    rag_search,
+    render_evidence,
+)
 from src.tools.contracts import (
     TraceRecorder,
 )
@@ -230,6 +235,52 @@ class ToolContractTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("query_status=empty_query", str(message.content))
         self.assertIn("未检索到相关依据", str(message.content))
         self.assertEqual(message.artifact, empty)
+
+    def test_merge_evidence_packs_rejects_empty(self):
+        with self.assertRaises(ValueError):
+            merge_evidence_packs([])
+
+    async def test_empty_second_search_preserves_top_score_and_derives_sources(self):
+        first = self._one_pack("A01")
+        first["stats"] = {"top_score": 0.92}
+        first["evidence"][0]["score"] = 0.92
+        empty = {
+            "query": {},
+            "query_status": "empty_query",
+            "sources": ["GHOST_DOC"],
+            "stats": {"top_score": None},
+            "evidence": [],
+        }
+        config = {
+            "configurable": {
+                "trace_recorder": [],
+                "evidence_recorder": [],
+                "tool_call_budget": {"used": 0},
+            }
+        }
+        with patch("src.tools.agent_tools.aretrieve", new=AsyncMock(side_effect=[first, empty])):
+            await rag_search.ainvoke(self._call("甲", "c1"), config=config)
+            message = await rag_search.ainvoke(self._call("乙", "c2"), config=config)
+
+        self.assertEqual(message.artifact["stats"]["top_score"], 0.92)
+        self.assertEqual(message.artifact["sources"], ["A01"])
+
+    async def test_budget_missing_used_key_and_isolated_hit_by(self):
+        pack = self._one_pack("A01")
+        budget: dict = {}
+        config = {
+            "configurable": {
+                "trace_recorder": [],
+                "evidence_recorder": [],
+                "tool_call_budget": budget,
+            }
+        }
+        with patch("src.tools.agent_tools.aretrieve", new=AsyncMock(return_value=pack)):
+            message = await rag_search.ainvoke(self._call("甲", "c1"), config=config)
+
+        self.assertEqual(budget["used"], 1)
+        message.artifact["evidence"][0]["hit_by"].append("keyword")
+        self.assertEqual(pack["evidence"][0]["hit_by"], ["semantic"])
 
 
 if __name__ == "__main__":

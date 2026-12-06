@@ -1,21 +1,16 @@
-"""Agent 编排的状态契约。
+"""Agent 编排状态契约与窗口 reducer。
 
-与已删除的旧编排 state 不同：旧 state 是**节点之间的判据契约**
-（attempts / decision / verdict），这个 state 只保存**编排必须跨节点持有**的事实。
-
-三条规则：
-
-1. `messages` 是对话唯一真源并全量持久化；policy 只读取最近
-   `messages.MODEL_CONTEXT_TURNS` 个完整轮次，问题、答案与证据仍从当前轮消息派生。
-2. `history` 只服务侧栏与会话接口（`memory/sessions.py` 读它），**不喂模型**：
-   喂模型的上下文已经是 `messages`，两份历史会互相矛盾。
-3. `status` / `trace` 是**本轮**的（覆盖语义）；证据不另存 `last_pack`，
-   而是保留在 ToolMessage 的 artifact 里。
+核心约定：
+1. `messages` 是对话唯一真源并全量持久化；policy 节点按需裁剪最近
+   `messages.MODEL_CONTEXT_TURNS` 轮作为模型输入，问题、答案与证据均从当前轮消息派生；
+2. `history` 仅保存最近 `HISTORY_TURNS` 轮摘要，服务侧栏与会话列表（不喂模型）；
+   `turns` 按 `turn` 去重后全量保存轮次记录，供历史分页读取；
+3. `trace` 记录本轮节点轨迹（每轮由 `route_node` 覆写），`status` 由 `finalize_node`
+   在收尾时写入终态；证据保留在 `ToolMessage.artifact` 中。
 """
 
 from __future__ import annotations
 
-import operator
 from typing import Annotated, Literal
 
 from langgraph.graph import MessagesState
@@ -23,7 +18,7 @@ from langgraph.graph import MessagesState
 from src.agents.contracts import AgentMeta, HistoryItem
 from src.tools.contracts import RouteAction, ToolTrace
 
-# `history` 窗口保留的轮数：只影响模型上下文与改写提示词，与历史分页无关。
+# `history` 摘要窗口保留的最近轮数（仅用于侧栏/会话摘要，与全量分页 `turns` 无关）。
 HISTORY_TURNS = 3
 
 Intent = RouteAction
@@ -43,18 +38,10 @@ Status = Literal[
 ]
 
 
-def keep_recent_turns(
+def _dedupe_turns(
     left: list[HistoryItem] | None, right: list[HistoryItem] | None
-) -> list[HistoryItem]:
-    """`history` 的 reducer：按 turn 去重后只保留最近 `HISTORY_TURNS` 轮。
-
-    直接用 `operator.add` 会让 checkpoint 随轮数线性增长；而多轮里真正有用的
-    只有最近几轮。没有整数 `turn` 的条目（旧数据、手工构造的 state）按原顺序
-    追加，**只在有效轮次不足窗口时补位**：它们无法按轮次排序，若参与统一的尾部
-    截断，会把真正最近的几轮挤掉。
-
-    `bool` 是 `int` 的子类，必须显式排除：`turn=True` 会被当成第 1 轮。
-    """
+) -> tuple[list[HistoryItem], list[HistoryItem]]:
+    """按整数 `turn` 去重升序（排除 `bool`，后写覆盖），无轮次条目保持原序。"""
     merged = list(left or []) + list(right or [])
     by_turn: dict[int, HistoryItem] = {}
     untagged: list[HistoryItem] = []
@@ -64,8 +51,29 @@ def keep_recent_turns(
             by_turn[turn] = item
         else:
             untagged.append(item)
+    return untagged, [by_turn[t] for t in sorted(by_turn)]
 
-    tagged = [by_turn[t] for t in sorted(by_turn)]
+
+def merge_turns(
+    left: list[HistoryItem] | None, right: list[HistoryItem] | None
+) -> list[HistoryItem]:
+    """`turns` 的 reducer：全量保留轮次并按 `turn` 去重，避免重放产生重复历史。"""
+    untagged, tagged = _dedupe_turns(left, right)
+    return untagged + tagged
+
+
+def keep_recent_turns(
+    left: list[HistoryItem] | None, right: list[HistoryItem] | None
+) -> list[HistoryItem]:
+    """`history` 的 reducer：按 turn 去重后只保留最近 `HISTORY_TURNS` 轮。
+
+    直接用 `operator.add` 会让侧栏摘要窗口随轮数增长；没有整数 `turn` 的条目
+    （旧数据、手工构造的 state）按原顺序追加，只在有效轮次不足窗口时补位：
+    它们无法按轮次排序，若参与统一的尾部截断，会把真正最近的几轮挤掉。
+
+    `bool` 是 `int` 的子类，必须显式排除：`turn=True` 会被当成第 1 轮。
+    """
+    untagged, tagged = _dedupe_turns(left, right)
     slots = HISTORY_TURNS - len(tagged)
     if slots <= 0:
         return tagged[-HISTORY_TURNS:]
@@ -77,15 +85,13 @@ class AgentState(MessagesState, total=False):
     """一次问答的编排状态；`messages` 由 MessagesState 提供。"""
 
     # ── 当前轮控制 ───────────────────────────────────────────
-    turn: int  # 第几轮，route 节点自增；side bar 与 trace 靠它分轮
+    turn: int  # 第几轮，route 节点自增；侧栏摘要与 trace 靠它分轮
     route: Intent  # policy | smalltalk | offtopic
-    status: Status  # 九态见 Status；与 finalize_node._derive_status 一一对应
+    status: Status  # 九态见 Status；由 finalize_node 在收尾时写入
     trace: list[ToolTrace]  # 本轮发生了什么：route + 每次工具调用
     meta: AgentMeta  # 模型 / 渠道 / 档位 / 提示词 / 开始时间
 
-    # ── 会话（累积 + 窗口）─────────────────────────────────
-    # `history` 是**模型与改写用的窗口**（只留最近几轮，reducer 会裁）；
-    # `turns` 是**只追加的全量日志**，供历史分页读取。两者字段相同、用途不同：
-    # 把窗口塞给分页，用户永远只能翻到 3 轮；把全量塞给提示词，上下文会随轮数膨胀。
+    # 会话摘要窗口（`history` 经 reducer 保留最近几轮，服务侧栏与会话列表）
+    # 与全量轮次日志（`turns` 按 turn 去重并全量保留，供历史分页读取）。
     history: Annotated[list[HistoryItem], keep_recent_turns]
-    turns: Annotated[list[HistoryItem], operator.add]
+    turns: Annotated[list[HistoryItem], merge_turns]

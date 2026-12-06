@@ -1,10 +1,19 @@
-"""Agent 状态与响应的共享数据契约；运行时仍是普通字典。"""
+"""Agent 状态与对外响应的共享静态数据契约（运行时仍是普通字典）。
 
+涵盖四类契约：
+- 模型注入端口：`ChatModelFactory`
+- 运行配置：`AgentConfigurable`
+- 响应元数据与错误：`ResponseQueryClues` / `ResponseQuery` / `AgentMeta` / `ResponseError`
+- 历史与证据读投影：`HistoryItem` / `HistoryEvidenceItem` / `HistoryTurnItem`
+"""
+
+# 刻意不启用 from __future__ import annotations：
+# TypedDict.__required_keys__ / __optional_keys__ 依赖运行时求值注解。
 from typing import Protocol, TypedDict
 
 from langchain_core.language_models.chat_models import BaseChatModel
 
-from src.retrieval.contracts import TimeMode
+from src.retrieval.contracts import RetrievalRoute, TimeMode
 from src.tools.contracts import RouteSource, ToolConfigurable
 
 
@@ -62,6 +71,28 @@ class HistoryItem(TypedDict, total=False):
     question: str
     answer: str
     sources: list[str]
+
+
+class HistoryEvidenceItem(TypedDict, total=False):
+    """历史消息读投影中的单条证据；允许旧 checkpoint 或测试夹具缺省部分字段。"""
+
+    content: str
+    chunk_id: str
+    doc_id: str
+    doc_title: str
+    version: str
+    status: str
+    section: str
+    page_start: int | None
+    score: float
+    rank: int
+    hit_by: list[RetrievalRoute]
+
+
+class HistoryTurnItem(HistoryItem, total=False):
+    """历史消息分页读投影条目：在 `HistoryItem` 基础上按需附带该轮条款证据。"""
+
+    evidence: list[HistoryEvidenceItem]
 
 
 class ResponseError(TypedDict):

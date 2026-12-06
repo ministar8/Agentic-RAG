@@ -190,6 +190,112 @@ class PolicyStructuredAnswerTests(unittest.IsolatedAsyncioTestCase):
             await node({"messages": window}, {})
         self.assertEqual(repair.calls, 1)
 
+    async def test_mixed_tool_calls_strips_non_rag_calls_from_persisted_ai_message(self):
+        window = [HumanMessage(content="问题")]
+        new_messages = [
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {"name": "rag_search", "args": {"query": "问题"}, "id": "r1"},
+                    {"name": "AnswerDraft", "args": {}, "id": "a1"},
+                ],
+                additional_kwargs={"tool_calls": [{"id": "r1"}, {"id": "a1"}]},
+            ),
+            ToolMessage(content="证据", tool_call_id="r1", name="rag_search", artifact=PACK),
+            ToolMessage(content="structured", tool_call_id="a1", name="AnswerDraft"),
+        ]
+
+        class Policy:
+            async def ainvoke(self, state, config):
+                return {
+                    "messages": [*window, *new_messages],
+                    "structured_response": AnswerDraft(
+                        claims=[AnswerClaim(text="最终结论。", evidence_ranks=[1])]
+                    ),
+                }
+
+        node = make_policy_node(Policy(), StubChat())  # type: ignore[arg-type]
+        out = await node({"messages": window}, {})
+        self.assertEqual(len(out["messages"]), 3)
+        persisted_ai = out["messages"][0]
+        self.assertIsInstance(persisted_ai, AIMessage)
+        self.assertEqual([call["id"] for call in persisted_ai.tool_calls], ["r1"])
+        self.assertNotIn("tool_calls", persisted_ai.additional_kwargs)
+
+    async def test_interleaved_tool_artifacts_use_max_evidence_count(self):
+        window = [HumanMessage(content="问题")]
+        smaller_pack = {**PACK, "evidence": [PACK["evidence"][0]]}
+        new_messages = [
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {"name": "rag_search", "args": {"query": "甲"}, "id": "r1"},
+                    {"name": "rag_search", "args": {"query": "乙"}, "id": "r2"},
+                    {"name": "rag_search", "args": {"query": "丙"}, "id": "r3"},
+                ],
+            ),
+            ToolMessage(content="证据2条", tool_call_id="r1", name="rag_search", artifact=PACK),
+            ToolMessage(
+                content="证据1条", tool_call_id="r2", name="rag_search", artifact=smaller_pack
+            ),
+            ToolMessage(content="达上限", tool_call_id="r3", name="rag_search", artifact=None),
+        ]
+
+        class Policy:
+            async def ainvoke(self, state, config):
+                return {
+                    "messages": [*window, *new_messages],
+                    "structured_response": AnswerDraft(
+                        claims=[AnswerClaim(text="引用第二条。", evidence_ranks=[2])]
+                    ),
+                }
+
+        node = make_policy_node(Policy(), StubChat())  # type: ignore[arg-type]
+        out = await node({"messages": window}, {})
+        self.assertEqual(out["messages"][-1].content, "引用第二条。[2]")
+
+    async def test_missing_draft_repair_with_invalid_rank_gets_validation_repair(self):
+        window = [HumanMessage(content="问题")]
+        new_messages = [
+            AIMessage(
+                content="",
+                tool_calls=[{"name": "rag_search", "args": {"query": "问题"}, "id": "r1"}],
+            ),
+            ToolMessage(content="证据", tool_call_id="r1", name="rag_search", artifact=PACK),
+            AIMessage(content="纯文本回复"),
+        ]
+
+        class Policy:
+            async def ainvoke(self, state, config):
+                return {"messages": [*window, *new_messages]}
+
+        class Repair:
+            def __init__(self):
+                self.inputs = []
+
+            def with_structured_output(self, schema):
+                parent = self
+
+                class Structured:
+                    async def ainvoke(self, messages, config):
+                        parent.inputs.append(list(messages))
+                        if len(parent.inputs) == 1:
+                            return AnswerDraft(
+                                claims=[AnswerClaim(text="首次修复越界。", evidence_ranks=[9])]
+                            )
+                        return AnswerDraft(
+                            claims=[AnswerClaim(text="二次修复合法。", evidence_ranks=[2])]
+                        )
+
+                return Structured()
+
+        repair = Repair()
+        node = make_policy_node(Policy(), repair)  # type: ignore[arg-type]
+        out = await node({"messages": window}, {})
+        self.assertEqual(len(repair.inputs), 2)
+        self.assertIn("合法 rank 范围为 1..2", repair.inputs[1][-1].content)
+        self.assertEqual(out["messages"][-1].content, "二次修复合法。[2]")
+
 
 if __name__ == "__main__":
     unittest.main()

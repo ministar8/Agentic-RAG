@@ -4,7 +4,12 @@
 from typing import Any, Literal, NotRequired, TypedDict, cast
 
 from src.agents.contracts import AgentMeta, ResponseError, ResponseQuery
-from src.agents.messages import current_turn_messages, last_answer_text, latest_evidence_pack
+from src.agents.messages import (
+    current_turn_messages,
+    last_answer_text,
+    last_human_text,
+    latest_evidence_pack,
+)
 from src.agents.schemas import AgentState, Status
 from src.retrieval.contracts import EvidenceItem
 from src.tools.contracts import RouteSource, RouteTrace, ToolTrace
@@ -40,12 +45,14 @@ class ChatResponse(TypedDict):
 def _response_errors(
     state: AgentState, status: Status, trace: list[ToolTrace]
 ) -> list[ResponseError]:
-    """从终态与工具 trace 派生错误明细，不再返回永远为空的 errors。"""
+    """从终态与工具 trace 派生错误明细，按终态精确归因。"""
     if status not in ("retrieval_error", "generate_error", "citation_invalid"):
         return []
     turn = int(state.get("turn") or 0)
     if status == "citation_invalid":
         return [ResponseError(turn=turn, node="finalize", type="CitationOutOfRange")]
+    if status == "generate_error":
+        return [ResponseError(turn=turn, node="policy", type="EmptyAnswer")]
     errors = [
         ResponseError(turn=turn, node="rag_search", type=str(item.get("error") or "ToolError"))
         for item in trace
@@ -53,9 +60,7 @@ def _response_errors(
     ]
     if errors:
         return errors
-    node = "policy" if status == "generate_error" else "rag_search"
-    error_type = "EmptyAnswer" if status == "generate_error" else "RetrievalError"
-    return [ResponseError(turn=turn, node=node, type=error_type)]
+    return [ResponseError(turn=turn, node="rag_search", type="RetrievalError")]
 
 
 def to_response(state: AgentState) -> ChatResponse:
@@ -72,11 +77,14 @@ def to_response(state: AgentState) -> ChatResponse:
         meta["route"] = route
     if route_trace.get("source") is not None:
         meta["route_source"] = route_trace["source"]
+    answer = last_answer_text(current_turn_messages(messages))
     status = state.get("status") or "generate_error"
+    if last_human_text(messages) and not answer and status not in ("empty_query", "generate_error"):
+        status = "generate_error"
     source = route_trace.get("source")
     judge: RouteSource = source if source in ("rule", "model", "fallback") else "fallback"
     return {
-        "answer": last_answer_text(current_turn_messages(messages)),
+        "answer": answer,
         "status": status,
         "sources": list(pack.get("sources") or []),
         "evidence": list(pack.get("evidence") or []),

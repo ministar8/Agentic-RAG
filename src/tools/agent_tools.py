@@ -245,7 +245,7 @@ def merge_evidence_packs(packs: EvidenceRecorder) -> EvidencePack:
     )
 
 
-async def apolicy_search(query: str, config: RunnableConfig) -> tuple[str, EvidencePack]:
+async def apolicy_search(query: str, config: RunnableConfig) -> tuple[str, EvidencePack | None]:
     """异步执行制度检索工具，返回模型可读文本与累计 `EvidencePack` artifact。
 
     Args:
@@ -254,9 +254,8 @@ async def apolicy_search(query: str, config: RunnableConfig) -> tuple[str, Evide
 
     Returns:
         `(rendered_text, cumulative_pack)` 二元组；多轮检索间证据 `rank` 连续递增。
-
-    Raises:
-        ToolCallLimitError: 调用次数达到上限且本轮尚无可用历史证据。
+        超额且尚无已完成证据时（如单步并发超过预算上限），记录 `ToolCallLimitError`
+        并返回软提示与 `None` artifact，避免未捕获异常中断同批次在途检索。
     """
     started = time.perf_counter()
     rec = _recorder(config)
@@ -273,7 +272,10 @@ async def apolicy_search(query: str, config: RunnableConfig) -> tuple[str, Evide
                 "同一轮检索次数已达上限，请基于已有证据回答。",
                 cumulative,
             )
-        raise err
+        return (
+            "同一轮检索次数已达上限，请基于本轮其他检索返回的结果回答。",
+            None,
+        )
     if budget is not None:
         budget["used"] = used + 1
     try:

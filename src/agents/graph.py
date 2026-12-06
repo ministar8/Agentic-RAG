@@ -10,11 +10,11 @@ START → route ─┬─ policy（最近 3 轮 → create_agent）→ finalize 
 
 三个刻意的取舍：
 
-1. **子图不挂 checkpointer**：外层图已挂，`messages` 由外层全量持久化。policy 包装
+1. 子图不挂 checkpointer：外层图已挂，`messages` 由外层全量持久化。policy 包装
    节点只裁剪模型输入，不删除历史；给子图再挂一层会出现两份会话状态。
-2. **`finalize` 单独成节点**：三条分支都要写 history / status，散在分支里迟早不一致。
-3. **`recursion_limit` 单列**：工具循环是模型驱动的，没有业务级上限时框架级上限
-   就是唯一刹车。给一个「最多两轮检索 + 一轮收尾」都够用的值，超了直接抛错。
+2. `finalize` 单独成节点：三条分支都要写 history / status，散在分支里迟早不一致。
+3. `recursion_limit` 单列：工具循环是模型驱动的，没有业务级上限时框架级上限
+   就是唯一刹车。给一个“最多两轮检索 + 一轮收尾”都够用的值，超了直接抛错。
 """
 
 from __future__ import annotations

@@ -16,6 +16,8 @@ from src.tools.agent_tools import render_evidence_items
 
 # 引用标记：[1] [12] [1234]
 CITE_RE = re.compile(r"\[(\d+)\]")
+# 句末标点后紧跟的引用（如 `render_answer` 输出的 `……。[1][2]`），切句前归属回前一句。
+_TRAILING_CITE_RE = re.compile(r"([。！？])((?:\s*\[\d+\])+)")
 
 # 事实信号：数字+单位、义务/禁止词、阈值词。只用来挑「最可能编」的分句，
 # 宁可少报——把过渡句算进来，人工就得通读全文，抽检就退化成全检。
@@ -55,31 +57,34 @@ def bad_citations(answer: str, n_evidence: int) -> list[int]:
     Returns:
         越界编号的升序去重列表。
     """
-    return sorted({int(x) for x in CITE_RE.findall(answer) if not 1 <= int(x) <= n_evidence})
+    return sorted({int(x) for x in CITE_RE.findall(answer or "") if not 1 <= int(x) <= n_evidence})
 
 
 def uncited_claims(answer: str, max_items: int = 5) -> list[str]:
-    """挑出「像事实陈述但没有引用」的**分句**——靶向抽检的入口。
+    """挑出“像事实陈述但没有引用”的分句，供评测侧靶向抽检。
 
-    按分句切（含逗号）而不是整句：中文常用「依据 [1]，办理前还应完成身份识别」
+    按分句切（含逗号）而不是整句：中文常用“依据 [1]，办理前还应完成身份识别”
     这种结构，整句看有引用，后半句的断言其实没有依据，按整句切会漏掉。
 
-    但**引用在分句之后**时不能算无据：「A25 也明确"…"，… [2]」里前面的分句
-    属于同一处已引用陈述，只是引用挂在句末。故判据是「本句内该分句**之后**
-    还有没有引用」——有则跳过，无才是真正无据的 trailing 断言。
+    引用在分句之后时不能算无据：“A25 也明确…… [2]”以及 `render_answer` 渲染出的
+    句末标点后引用（“……。[1][2]”）均归属所在句子。判据是“本句内该分句之后还有没有
+    引用”——有则跳过，无才是真正无据的 trailing 断言。
 
-    本函数**不阻断生成**，只把高风险分句交给评测侧记录，供人工抽检；
-    让它影响 status 会把「文风问题」和「事实错误」混成一个标签，反而不可归因。
+    本函数不阻断生成，只把高风险分句交给评测侧记录，供人工抽检；
+    让它影响 status 会把文风问题和事实错误混成一个标签，反而不可归因。
 
     Args:
         answer: 模型答案。
-        max_items: 最多返回多少条，避免长答案把 trace 撑爆。
+        max_items: 最多返回多少条，避免长答案把 trace 撑爆；非正数返回空列表。
 
     Returns:
         截断到 60 字的无据分句列表。
     """
+    if max_items <= 0:
+        return []
     out: list[str] = []
-    for sent in re.split(r"[。！？\n]", answer or ""):
+    normalized = _TRAILING_CITE_RE.sub(r"\2\1", answer or "")
+    for sent in re.split(r"[。！？\n]", normalized):
         if not sent.strip():
             continue
         parts = re.split(r"[，；]", sent)

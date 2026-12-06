@@ -30,6 +30,17 @@ class MetricsTests(unittest.TestCase):
         answer = "必须提交营业执照。必须核验身份。必须提供申请表。"
         self.assertEqual(uncited_claims(answer, max_items=1), ["必须提交营业执照"])
 
+    def test_uncited_claims_accepts_post_punctuation_citations_from_render_answer(self):
+        self.assertEqual(uncited_claims("必须提交营业执照。[1][2]\n\n应核验法人身份。[3]"), [])
+        self.assertEqual(
+            uncited_claims("必须提交营业执照。另外应当提供公章。[2]"),
+            ["必须提交营业执照"],
+        )
+
+    def test_uncited_claims_non_positive_max_items_returns_empty(self):
+        self.assertEqual(uncited_claims("必须提交营业执照。", max_items=0), [])
+        self.assertEqual(uncited_claims("必须提交营业执照。", max_items=-1), [])
+
     def test_render_evidence_empty_and_numbered(self):
         self.assertEqual(render_metric_evidence([]), "（无）")
         rendered = render_metric_evidence(PACK["evidence"])

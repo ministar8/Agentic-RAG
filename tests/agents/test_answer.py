@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import unittest
 
+from pydantic import ValidationError
+
 from src.agents.answer import AnswerClaim, AnswerDraft, AnswerValidationError, render_answer
 
 
@@ -22,6 +24,11 @@ class RenderAnswerTests(unittest.TestCase):
         with self.assertRaisesRegex(AnswerValidationError, "引用越界"):
             render_answer(draft, 2)
 
+    def test_zero_evidence_rejects_rank_with_clear_message(self):
+        draft = AnswerDraft(claims=[AnswerClaim(text="结论。", evidence_ranks=[1])])
+        with self.assertRaisesRegex(AnswerValidationError, "当前无可用证据"):
+            render_answer(draft, 0)
+
     def test_model_written_citation_rejected(self):
         draft = AnswerDraft(claims=[AnswerClaim(text="结论 [1]。", evidence_ranks=[1])])
         with self.assertRaisesRegex(AnswerValidationError, "不得自行书写引用编号"):
@@ -31,6 +38,35 @@ class RenderAnswerTests(unittest.TestCase):
         draft = AnswerDraft(claims=[AnswerClaim(text="结论 [1000]。", evidence_ranks=[])])
         with self.assertRaisesRegex(AnswerValidationError, "不得自行书写引用编号"):
             render_answer(draft, 1)
+
+    def test_multi_range_and_fullwidth_model_written_citations_rejected(self):
+        for bad_text in (
+            "根据规定 [1, 2] 办理。",
+            "根据规定 [1, 9] 办理。",
+            "根据规定 [1-3] 办理。",
+            "根据规定 [1、2] 办理。",
+            "根据规定【1】办理。",
+        ):
+            with self.subTest(bad_text=bad_text):
+                draft = AnswerDraft(claims=[AnswerClaim(text=bad_text, evidence_ranks=[1])])
+                with self.assertRaisesRegex(AnswerValidationError, "不得自行书写引用编号"):
+                    render_answer(draft, 2)
+
+    def test_bool_evidence_ranks_and_n_evidence_rejected(self):
+        with self.assertRaises(ValidationError):
+            AnswerClaim.model_validate({"text": "结论。", "evidence_ranks": [True]})
+        # 仍兼容弱模型偶发输出数字字符串
+        coerced = AnswerClaim.model_validate({"text": "结论。", "evidence_ranks": ["1"]})
+        self.assertEqual(coerced.evidence_ranks, [1])
+
+        bypassed = AnswerDraft.model_construct(
+            claims=[AnswerClaim.model_construct(text="结论。", evidence_ranks=[True])]
+        )
+        with self.assertRaisesRegex(AnswerValidationError, "布尔值"):
+            render_answer(bypassed, 1)
+        valid = AnswerDraft(claims=[AnswerClaim(text="结论。", evidence_ranks=[1])])
+        with self.assertRaisesRegex(AnswerValidationError, "布尔值"):
+            render_answer(valid, True)  # type: ignore[arg-type]
 
     def test_blank_claim_rejected(self):
         draft = AnswerDraft(claims=[AnswerClaim(text="   ", evidence_ranks=[])])

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import unittest
 from unittest.mock import AsyncMock, patch
 
@@ -281,6 +282,41 @@ class ToolContractTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(budget["used"], 1)
         message.artifact["evidence"][0]["hit_by"].append("keyword")
         self.assertEqual(pack["evidence"][0]["hit_by"], ["semantic"])
+
+    async def test_three_parallel_searches_do_not_crash_on_empty_evidence_recorder(self):
+        packs = {"甲": self._one_pack("A01"), "乙": self._one_pack("A02")}
+        release = asyncio.Event()
+        started_queries: list[str] = []
+
+        async def slow_retrieve(query: str, *, context=None):
+            started_queries.append(query)
+            await release.wait()
+            return packs[query]
+
+        trace_recorder: TraceRecorder = []
+        config = {
+            "configurable": {
+                "trace_recorder": trace_recorder,
+                "evidence_recorder": [],
+                "tool_call_budget": {"used": 0},
+            }
+        }
+        with patch("src.tools.agent_tools.aretrieve", new=slow_retrieve):
+            t1 = asyncio.create_task(rag_search.ainvoke(self._call("甲", "c1"), config=config))
+            t2 = asyncio.create_task(rag_search.ainvoke(self._call("乙", "c2"), config=config))
+            await asyncio.sleep(0)
+            m3 = await rag_search.ainvoke(self._call("丙", "c3"), config=config)
+            release.set()
+            m1, m2 = await asyncio.gather(t1, t2)
+
+        self.assertEqual(started_queries, ["甲", "乙"])
+        self.assertIn("检索次数已达上限", str(m3.content))
+        self.assertIsNone(m3.artifact)
+        self.assertEqual(len(m2.artifact["evidence"]), 2)
+        self.assertEqual(len(m1.artifact["evidence"]), 1)
+        failed = [item for item in trace_recorder if not item["ok"]]
+        self.assertEqual(len(failed), 1)
+        self.assertEqual(failed[0]["error"], "ToolCallLimitError")
 
 
 if __name__ == "__main__":

@@ -106,6 +106,45 @@ class ResponseQueryTests(unittest.TestCase):
         self.assertEqual(r["query"], {})
         self.assertEqual(r["evidence"], [])
 
+    def test_stale_ok_status_with_empty_current_turn_answer_becomes_generate_error(self):
+        state = {
+            "messages": [
+                HumanMessage(content="第1轮问题"),
+                AIMessage(content="第1轮答案"),
+                HumanMessage(content="第2轮中断问题"),
+            ],
+            "turn": 2,
+            "route": "policy",
+            "status": "ok",
+            "trace": [],
+            "meta": {},
+        }
+        r = to_response(state)
+        self.assertEqual(r["answer"], "")
+        self.assertEqual(r["status"], "generate_error")
+        self.assertEqual(r["errors"], [{"turn": 2, "node": "policy", "type": "EmptyAnswer"}])
+
+    def test_generate_error_attributes_empty_answer_even_with_failed_tool_trace(self):
+        state = {
+            "messages": [HumanMessage(content="问题")],
+            "turn": 1,
+            "route": "policy",
+            "status": "generate_error",
+            "trace": [
+                {
+                    "turn": 1,
+                    "node": "rag_search",
+                    "query": "丙",
+                    "ok": False,
+                    "error": "ToolCallLimitError",
+                    "elapsed_ms": 0.1,
+                }
+            ],
+            "meta": {},
+        }
+        r = to_response(state)
+        self.assertEqual(r["errors"], [{"turn": 1, "node": "policy", "type": "EmptyAnswer"}])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -7,12 +7,14 @@ import unittest
 from langchain_core.messages import (
     AIMessage,
     HumanMessage,
+    ToolMessage,
 )
+from langgraph.checkpoint.memory import InMemorySaver
 
-from src.agents.finalize_node import _derive_status
+from src.agents.finalize_node import _derive_status, finalize_node
 from src.agents.graph import RECURSION_LIMIT
 from src.agents.response import to_response
-from src.agents.run import _config
+from src.agents.run import _config, astream
 from src.retrieval.bootstrap import build_retrieval_context
 from src.tools.contracts import (
     TraceRecorder,
@@ -59,9 +61,46 @@ class StatusTests(unittest.TestCase):
         for answer in (
             "需提交营业执照 [1]。",
             "制度规定证据不足时应补充材料 [1]。",
+            "如客户无法确认受益所有人身份，银行应当拒绝开户 [1]。",
+            "对不能确定实际控制人的情形，应开展强化尽职调查 [1]。",
+            "请核验客户提交的资料。[1] 若企业风控措施不足，应中止服务。[1]",
         ):
             with self.subTest(answer=answer):
                 self.assertEqual(_derive_status("policy", records, pack, answer), "ok")
+
+    def test_finalize_node_handles_partial_pack_without_sources_or_evidence(self):
+        partial_pack = {"query_status": "empty_query"}
+        messages = [
+            HumanMessage(content="开户"),
+            ToolMessage(
+                content="空查询",
+                tool_call_id="r1",
+                name="rag_search",
+                artifact=partial_pack,
+            ),
+            AIMessage(content="请补充问题。"),
+        ]
+        out = finalize_node(
+            {"messages": messages, "turn": 1, "route": "policy", "trace": []},
+            {
+                "configurable": {
+                    "trace_recorder": [
+                        {
+                            "ok": True,
+                            "node": "rag_search",
+                            "query": "",
+                            "query_status": "empty_query",
+                            "n_evidence": 0,
+                            "sources": [],
+                            "top_score": None,
+                            "elapsed_ms": 1.0,
+                        }
+                    ]
+                }
+            },
+        )
+        self.assertEqual(out["status"], "empty_query")
+        self.assertEqual(out["history"][0]["sources"], [])
 
     def test_empty_evidence_takes_priority_over_answer_text(self):
         pack = {"query_status": "ok", "evidence": [], "sources": []}
@@ -142,6 +181,19 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(configurable["thread_id"], "thread-1")
         self.assertEqual(configurable["channel_id"], "stub")
         self.assertEqual(config["recursion_limit"], RECURSION_LIMIT)
+
+    def test_whitespace_optional_values_are_omitted(self):
+        recorder: TraceRecorder = []
+        config = _config("   ", recorder, "  ", None)
+        self.assertNotIn("thread_id", config["configurable"])
+        self.assertNotIn("channel_id", config["configurable"])
+
+
+class RunGuardTests(unittest.IsolatedAsyncioTestCase):
+    async def test_astream_rejects_checkpointer_without_session_id(self):
+        with self.assertRaisesRegex(ValueError, "session_id"):
+            async for _ in astream("开户材料", checkpointer=InMemorySaver(), session_id="   "):
+                pass
 
 
 if __name__ == "__main__":

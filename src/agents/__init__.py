@@ -1,10 +1,8 @@
-"""模型驱动的 Agent 编排层：意图路由 + `create_agent` 工具循环。
+"""模型驱动的 Agent 编排层：外层意图路由 + 内层 `create_agent` 工具循环。
 
-与已删除的旧五节点编排的根本差别：**要不要检索、检索几次，由模型决定**，不由节点判据决定。
-检索链（`retrieval/`）与提示词（`prompts/`）完全复用，被替换的只有编排。
-
-本包只依赖 `infra/llm`、`infra/settings`、`tools/agent_tools`、`prompts`、`retrieval`，
-不反向依赖 `services/`。
+是否检索及检索次数由模型在工具预算内自主决策，复用 `retrieval/` 检索链与 `prompts/`
+结构化模板。本包仅依赖 `infra`、`retrieval`、`tools` 与 `prompts`，不反向依赖
+`api / services / stores` 接入层。
 """
 
 __all__: list[str] = []

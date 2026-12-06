@@ -1,14 +1,14 @@
 """执行入口：一次问答 → 事件流（token / done）或最终响应。
 
-**流式过滤规则只有一条**：带 `nostream` 标签的调用（意图路由）不产 token。
-policy 最终答案使用 AnswerDraft 结构化输出，rank 校验前不推送 token；校验后以完整
-AIMessage 进入 done，避免用户先看到未校验的结构化 JSON 或错误引用。
+流式过滤规则只有一条：带 `nostream` 标签的模型调用（意图路由与 `policy` 结构化答案）
+不产 token。policy 最终答案使用 AnswerDraft 结构化输出，rank 校验前不推送 token；
+校验后以完整 AIMessage 进入 done，避免用户先看到未校验的结构化 JSON 或错误引用。
 
 图按调用现场装配：`channel_id` / `model` 是请求级参数，装配一次约毫秒级，
-换来的是「换模型不重建会话状态」——checkpointer 由外部持有，与图实例解耦。
+换来的是“换模型不重建会话状态”——checkpointer 由外部持有，与图实例解耦。
 
-**只有一个异步出口**（`astream` / `arun`）：整条链的 I/O 都是 `await`，
-同步版本删掉之后不会再有人把网络等待丢回线程池。
+对外统一异步出口（`astream` / `arun`）：整条链的 I/O 均为 `await`，
+避免同步包装把网络等待丢回线程池。
 """
 
 from __future__ import annotations
@@ -39,8 +39,8 @@ AgentDone = tuple[Literal["done"], dict[str, Any]]
 AgentStreamEvent = AgentToken | AgentDone
 
 
-def _is_router_noise(metadata: dict[str, Any]) -> bool:
-    """路由调用不产 token。"""
+def _is_nostream(metadata: dict[str, Any]) -> bool:
+    """带 `nostream` 标签的模型调用（路由与结构化答案）不产 token。"""
     tags = metadata.get("tags") or []
     return "nostream" in tags
 
@@ -57,12 +57,14 @@ def _config(
         "evidence_recorder": [],
         "tool_call_budget": {"used": 0},
     }
-    if session_id:
+    sid = (session_id or "").strip()
+    cid = (channel_id or "").strip()
+    if sid:
         # LangGraph 按 configurable["thread_id"] 给 checkpoint 分组，这是框架约定的键名；
         # 业务层统一叫 session_id，只在这一处做映射。
-        configurable["thread_id"] = session_id
-    if channel_id:
-        configurable["channel_id"] = channel_id
+        configurable["thread_id"] = sid
+    if cid:
+        configurable["channel_id"] = cid
     if retrieval_context is not None:
         configurable["retrieval_context"] = retrieval_context
     return {
@@ -75,10 +77,10 @@ def _answer_piece(payload: tuple[BaseMessage, dict[str, Any]]) -> str:
     """从 `messages` 模式的载荷里取答案增量；不是答案的帧一律返回空串。
 
     过滤规则只有这一份：`astream` 与 `arun` 都走它，避免两条出口在
-    「什么算 token」上分叉——分叉的后果是流式有 token、非流式没有。
+    “什么算 token”上分叉——分叉的后果是流式有 token、非流式没有。
     """
     chunk, metadata = payload
-    if _is_router_noise(metadata or {}):
+    if _is_nostream(metadata or {}):
         return ""
     # 只放行模型增量：ToolMessage 的证据文本与完整 AIMessage 都不是答案 token。
     if not isinstance(chunk, AIMessageChunk):
@@ -108,11 +110,15 @@ async def astream(
         yield ("done", {"status": "empty_query"})
         return
 
+    sid = (session_id or "").strip()
+    if checkpointer is not None and not sid:
+        raise ValueError("使用 checkpointer 时必须提供非空 session_id")
+
     factory = model_factory if model_factory is not None else build_chat_model
     chat = factory(channel_id, model)
     recorder: TraceRecorder = []
     graph = build_graph(chat, checkpointer)
-    config = _config(session_id, recorder, channel_id, retrieval_context)
+    config = _config(sid, recorder, channel_id, retrieval_context)
     initial: AgentState = {"messages": [HumanMessage(content=text)]}
     stream_modes: list[Literal["messages", "values"]] = ["messages", "values"]
     final: AgentState | None = None
@@ -121,8 +127,8 @@ async def astream(
         initial,
         config,
         stream_mode=stream_modes,
-        # 内层 create_agent 是**子图**：不开 subgraphs 时它的 LLM 增量到不了外层，
-        # 表现为「SSE 一帧 token 都没有、最后整段答案一次性出现」。
+        # 内层 create_agent 是子图：不开 subgraphs 时它的 LLM 增量到不了外层，
+        # 表现为 SSE 无 token 增量、末尾整段答案一次性到达。
         subgraphs=True,
     ):
         if mode == "values":
@@ -176,7 +182,9 @@ async def _main() -> int:
     parser.add_argument("query", help="用户问题")
     parser.add_argument("--channel-id", default=None, help="渠道；缺省走 settings")
     parser.add_argument("--model", default=None, help="模型；缺省走 settings")
-    parser.add_argument("--session-id", default=None, help="会话 id，多轮时传")
+    parser.add_argument(
+        "--session-id", default=None, help="可选 thread_id（CLI 单次调试不落盘，仅透传配置）"
+    )
     parser.add_argument("--stream", action="store_true", help="逐 token 打印，而不是整段 JSON")
     args = parser.parse_args()
 
@@ -188,7 +196,8 @@ async def _main() -> int:
                 print(payload, end="", flush=True)
             else:
                 print("\n---")
-                print(json.dumps(payload, ensure_ascii=False, indent=2, default=str))
+                response = to_response(cast(AgentState, payload))
+                print(json.dumps(response, ensure_ascii=False, indent=2, default=str))
         return 0
     out = await arun(args.query, **kwargs)
     print(json.dumps(out, ensure_ascii=False, indent=2, default=str))

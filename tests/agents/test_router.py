@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import unittest
+from unittest.mock import patch
 
 from langchain_core.messages import (
     AIMessage,
@@ -172,6 +174,49 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.intent, "policy")
         self.assertLessEqual(len(result.reason), 120)
         self.assertNotIn("\n", result.reason)
+
+    def test_standalone_acknowledgement_is_not_matched_as_greeting(self):
+        for text in ("好", "好！", "好呀", "好啊", "好哦"):
+            with self.subTest(text=text):
+                self.assertIsNone(match_social(text))
+        for text in ("你好", "您好", "你好呀", "早上好", "下午好"):
+            with self.subTest(text=text):
+                self.assertEqual(match_social(text), "greeting")
+
+    async def test_route_enforces_hard_async_timeout_and_escalates(self):
+        class SlowStructured:
+            def with_config(self, *args, **kwargs):
+                return self
+
+            async def ainvoke(self, messages):
+                await asyncio.sleep(0.5)
+                return {"parsed": RouteResult(intent="offtopic", reason="慢"), "raw": None}
+
+        class SlowModel:
+            def with_structured_output(self, *args, **kwargs):
+                return SlowStructured()
+
+        with patch("src.agents.router.ROUTE_TIMEOUT", 0.02):
+            result = await route("开户材料", SlowModel())  # type: ignore[arg-type]
+
+        self.assertEqual(result.intent, "policy")
+        self.assertEqual(result.source, "fallback")
+        self.assertIn("TimeoutError", result.reason)
+
+    def test_route_model_ignores_bool_timeout(self):
+        class BoolTimeoutModel:
+            timeout = True
+
+            def model_copy(self, update):
+                raise AssertionError("bool timeout 不应触发 model_copy")
+
+        model = BoolTimeoutModel()
+        self.assertIs(_route_model(model), model)  # type: ignore[arg-type]
+
+    async def test_reason_collapses_crlf_and_extra_whitespace(self):
+        text = '{"intent": "policy", "reason": "第一行\\r\\n\\t  第二行"}'
+        result = await route("开户", FakeRouter(text))  # type: ignore[arg-type]
+        self.assertEqual(result.reason, "第一行 第二行")
 
 
 if __name__ == "__main__":

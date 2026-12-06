@@ -29,10 +29,11 @@ from .schemas import AgentState, Status
 logger = logging.getLogger(__name__)
 
 _INSUFFICIENT_RE = re.compile(
-    r"(?:知识库|资料|检索结果|现有证据|当前证据|本轮证据).{0,60}"
+    r"(?:知识库|资料|检索结果|现有证据|当前证据|本轮证据)[^。！？\n]{0,60}"
     r"(?:未检索到|没有检索到|未找到|没有找到|未覆盖|没有覆盖|未列示|没有列示|"
     r"不足(?!时|情况下)|不完整|无法支撑|不能支撑)"
-    r"|(?:无法|不能).{0,12}(?:据以回答|确定|确认).{0,24}(?:答案|结论|依据|问题)?"
+    r"|(?:无法|不能)[^。！？\n]{0,12}(?:据以回答|"
+    r"(?:确定|确认)[^。！？\n]{0,16}(?:答案|结论|依据|问题|具体(?:材料|流程|要求|标准|时限)))"
     r"|(?:^|[。！？\n])\s*(?:证据|资料)不足(?!时|情况下)"
 )
 
@@ -109,8 +110,8 @@ def finalize_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
     pack = latest_evidence_pack(messages)
     answer = last_answer_text(current_turn_messages(messages))
     status = _derive_status(str(state.get("route") or ""), records, pack, answer)
-    sources = list(pack["sources"]) if pack is not None else []
-    n_evidence = len(pack["evidence"]) if pack is not None else 0
+    sources = list(pack.get("sources") or []) if pack is not None else []
+    n_evidence = len(pack.get("evidence") or []) if pack is not None else 0
     trace = list(state.get("trace") or []) + _record_trace(records, turn)
     entry: HistoryItem = {
         "turn": turn,

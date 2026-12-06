@@ -24,10 +24,11 @@ from src.agents.messages import (
     last_answer_text,
     last_human_text,
     latest_evidence_pack,
+    project_turn_evidence,
     recent_dialogue_context,
     recent_turn_messages,
 )
-from src.agents.schemas import HISTORY_TURNS, AgentState, keep_recent_turns
+from src.agents.schemas import HISTORY_TURNS, AgentState, keep_recent_turns, merge_turns
 from src.tools.contracts import ToolConfigurable
 
 
@@ -122,6 +123,19 @@ class StateProjectionTests(unittest.TestCase):
         self.assertIs(latest_evidence_pack(messages), second)
         self.assertEqual(last_answer_text(current_turn_messages(messages)), "答案")
 
+    def test_richest_current_turn_artifact_wins_over_trailing_empty(self):
+        rich = {"sources": ["A"], "evidence": [{"chunk_id": "A#001", "rank": 1}], "query": {}}
+        trailing_empty = {"sources": [], "evidence": [], "query": {}}
+        messages = [
+            HumanMessage(content="问题"),
+            ToolMessage(content="证据 A", tool_call_id="a", name="rag_search", artifact=rich),
+            ToolMessage(
+                content="上限", tool_call_id="b", name="rag_search", artifact=trailing_empty
+            ),
+            AIMessage(content="答案"),
+        ]
+        self.assertIs(latest_evidence_pack(messages), rich)
+
 
 class MessageBoundaryTests(unittest.TestCase):
     def test_current_turn_without_human_is_empty(self):
@@ -164,7 +178,30 @@ class MessageBoundaryTests(unittest.TestCase):
         self.assertIn("q1", context)
         self.assertIn("q2", context)
         limited = recent_dialogue_context(messages, n=2, max_chars=12)
-        self.assertEqual(limited, context[-12:])
+        self.assertLessEqual(len(limited), 12)
+        self.assertEqual(limited, "用户：q2\n助手：a2")
+
+    def test_recent_dialogue_context_preserves_question_and_prefix_for_long_answer(self):
+        messages = [
+            HumanMessage(content="企业开立基本户要什么材料？"),
+            AIMessage(content="需提供营业执照原件与法定代表人身份证件。" + "补充说明" * 700),
+            HumanMessage(content="那变更呢？"),
+        ]
+        context = recent_dialogue_context(messages, max_chars=100)
+        self.assertLessEqual(len(context), 100)
+        self.assertTrue(
+            context.startswith("用户：企业开立基本户要什么材料？\n助手：需提供营业执照")
+        )
+        self.assertTrue(context.endswith("…"))
+
+    def test_recent_dialogue_context_rejects_non_positive_or_bool_limits(self):
+        messages = [HumanMessage(content="q1"), AIMessage(content="a1"), HumanMessage(content="q2")]
+        for bad in (0, -10, False, True):
+            with self.subTest(max_chars=bad), self.assertRaises(ValueError):
+                recent_dialogue_context(messages, max_chars=bad)  # type: ignore[arg-type]
+        for bad_n in (0, -1, False, True):
+            with self.subTest(n=bad_n), self.assertRaises(ValueError):
+                recent_dialogue_context(messages, n=bad_n)  # type: ignore[arg-type]
 
     def test_recent_dialogue_context_requires_two_user_turns(self):
         self.assertEqual(recent_dialogue_context([]), "")
@@ -272,6 +309,35 @@ class RecentTurnsTests(unittest.TestCase):
 
     def test_none_inputs(self):
         self.assertEqual(keep_recent_turns(None, None), [])
+
+    def test_merge_turns_keeps_all_and_deduplicates_same_turn(self):
+        out = merge_turns(
+            [{"turn": 1, "answer": "旧1"}, {"turn": 2, "answer": "答2"}],
+            [
+                {"turn": 1, "answer": "新1"},
+                {"turn": 3, "answer": "答3"},
+                {"turn": 4, "answer": "答4"},
+            ],
+        )
+        self.assertEqual([item["turn"] for item in out], [1, 2, 3, 4])
+        self.assertEqual(out[0]["answer"], "新1")
+
+    def test_project_turn_evidence_isolates_nested_hit_by(self):
+        ev = [{"chunk_id": "A01#001", "rank": 1, "doc_id": "A01", "hit_by": ["semantic"]}]
+        messages = [
+            HumanMessage(content="问题"),
+            ToolMessage(
+                content="证据",
+                name="rag_search",
+                tool_call_id="c1",
+                artifact={"evidence": ev, "sources": ["A01"]},
+            ),
+            AIMessage(content="答案[1]"),
+        ]
+        turns = [{"turn": 1, "question": "问题", "answer": "答案[1]", "sources": ["A01"]}]
+        projected = project_turn_evidence(messages, turns)
+        projected[0]["evidence"][0]["hit_by"].append("keyword")
+        self.assertEqual(ev[0]["hit_by"], ["semantic"])
 
 
 if __name__ == "__main__":

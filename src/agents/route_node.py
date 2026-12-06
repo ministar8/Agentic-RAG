@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 
 
 def make_route_node(model: BaseChatModel) -> AgentNode:
-    """构造路由节点：写 route / turn，并重置当前轮产物。"""
+    """构造路由节点：写 `turn`、`route`、路由 trace 与本轮模型溯源 `meta`。"""
 
     async def route_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
         configurable = cast(AgentConfigurable, config.get("configurable") or {})
@@ -49,8 +49,9 @@ def make_route_node(model: BaseChatModel) -> AgentNode:
                 "source": result.source,
             }
         ]
+        model_name = getattr(model, "model", None) or getattr(model, "model_name", None) or ""
         meta: AgentMeta = {
-            "model": getattr(model, "model", ""),
+            "model": str(model_name),
             "channel_id": configurable.get("channel_id") or "",
             "retrieval_tier": PRODUCT_TIER,
             "prompt_sha": prompt_fingerprint(),

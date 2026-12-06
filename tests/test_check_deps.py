@@ -158,7 +158,54 @@ class CheckDepsTests(unittest.TestCase):
             _build(root, {"src/agents/run.py": "from src.api.contracts import SseStart\n"})
             code, out = _run(root)
         self.assertEqual(code, 1)
-        self.assertIn("编排层不得依赖接入层", out)
+        self.assertIn("编排层不得依赖记忆或接入层", out)
+
+    def test_from_src_import_package_cannot_bypass_rules(self) -> None:
+        """`from src import ingestion` 不得绕过一级包禁令。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _build(root, {"src/agents/graph.py": "from src import ingestion\n"})
+            code, out = _run(root)
+        self.assertEqual(code, 1)
+        self.assertIn("在线链不得依赖离线链", out)
+
+    def test_from_src_infra_import_framework_module_cannot_bypass_r20(self) -> None:
+        """`from src.infra import llm` 在 bootstrap 中也不得绕过零框架禁令。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _build(root, {"src/retrieval/bootstrap.py": "from src.infra import llm\n"})
+            code, out = _run(root)
+        self.assertEqual(code, 1)
+        self.assertIn("src.infra.llm", out)
+
+    def test_relative_import_across_packages_cannot_bypass_rules(self) -> None:
+        """跨包相对导入（`from ..agents import graph`）同样受边界约束。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _build(root, {"src/retrieval/chain.py": "from ..agents import graph\n"})
+            code, out = _run(root)
+        self.assertEqual(code, 1)
+        self.assertIn("检索链不得依赖上层", out)
+
+    def test_prompts_tools_memory_layer_boundaries(self) -> None:
+        """`prompts` 零跨包依赖，`tools` / `memory` 不得向上依赖。"""
+        cases = [
+            ("src/prompts/base.py", "from src.agents import prompt\n", "prompts 是下层"),
+            ("src/tools/agent_tools.py", "from src.agents import schemas\n", "tools 是下层"),
+            ("src/memory/sessions.py", "from src.services import sessions\n", "memory 是下层"),
+            (
+                "src/retrieval/sub/bootstrap.py",
+                "from src.infra import settings\n",
+                "不得直接 import infra",
+            ),
+        ]
+        for rel, snippet, expected in cases:
+            with self.subTest(rel=rel), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                _build(root, {rel: snippet})
+                code, out = _run(root)
+            self.assertEqual(code, 1, out)
+            self.assertIn(expected, out)
 
 
 if __name__ == "__main__":

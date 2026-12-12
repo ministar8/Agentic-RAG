@@ -33,6 +33,9 @@ PER_DOC_CAP_TOKENS = 1500
 # 从补充通知正文中提取其声明补充的主规程编号（如「仅补充 A02」）。
 _SUPPLEMENT_PRIMARY_RE = re.compile(r"(?:只|仅)补充\s*(A\d{2,3})")
 
+# 触发补入全局版本管理通告的时间意图集合（版本冲突辨析 / 历史规则衔接）。
+_VERSION_META_TIME_MODES = frozenset({"version_conflict", "historical"})
+
 
 def _with_referenced_primaries(
     docs: list[str], evidence: list[EvidenceItem], *, store: CorpusStore
@@ -121,6 +124,45 @@ def _with_family_siblings(
                 continue
             if sibling not in out:
                 out.append(sibling)
+    return out
+
+
+def _with_version_meta_notices(
+    docs: list[str],
+    *,
+    time_mode: str,
+    store: CorpusStore,
+) -> list[str]:
+    """当查询涉及版本冲突或历史规则衔接时，在文档列表末尾补入现行全局版本管理通告。
+
+    通过语料元数据动态发现（`status == "现行有效"` 且 `doc_title` 同时含 `"版本"` 与
+    `"通告"`），不硬编码文档编号；追加在列表末尾，避免抢占 Stage 1 核心命中文档的
+    展开优先级与第二轮预算配额。
+
+    Args:
+        docs: 已展开（含补充通知主规程与同族兄弟）的文档 ID 列表。
+        time_mode: 查询归一化产出的时间意图（`current` / `historical` / `version_conflict`）。
+        store: 已预热的语料存储，提供各文档的 `doc_title` 与 `status`。
+
+    Returns:
+        去重并按需在末尾补入全局版本管理通告后的文档 ID 列表。
+    """
+    if time_mode not in _VERSION_META_TIME_MODES:
+        return list(docs)
+    meta = store.metadata()
+    notices = sorted(
+        {
+            row["doc_id"]
+            for row in meta.values()
+            if str(row.get("status") or "") == "现行有效"
+            and "版本" in str(row.get("doc_title") or "")
+            and "通告" in str(row.get("doc_title") or "")
+        }
+    )
+    out = list(docs)
+    for notice_id in notices:
+        if notice_id not in out:
+            out.append(notice_id)
     return out
 
 
@@ -274,6 +316,7 @@ def _group_by_docs(
     budget: int | None = None,
     per_doc_cap: int | None = None,
     expand_family: bool = True,
+    expand_version_meta: bool = True,
     store: CorpusStore,
 ) -> EvidencePack:
     """将 Stage 1 证据按文档分组展开，生成受总预算与单文档上限约束的证据包。
@@ -288,6 +331,8 @@ def _group_by_docs(
         budget: 总 token 预算硬上限；None 时按 `_budget_for(limit)` 计算。
         per_doc_cap: 单文档 token 上限；None 时取 `PER_DOC_CAP_TOKENS`（保底块不受此限）。
         expand_family: True 时对命中版本族的文档按 `filters_applied` 补入同族兄弟文档。
+        expand_version_meta: True 时对 `version_conflict` / `historical` 查询在末尾补入
+            现行全局版本管理通告。
         store: 提供文档元数据与证据投影的已预热语料存储。
 
     Returns:
@@ -307,6 +352,13 @@ def _group_by_docs(
         docs = _with_family_siblings(
             docs,
             filters_applied=pack["query"].get("filters_applied") or {},
+            store=store,
+        )
+    if expand_version_meta:
+        clues = pack["query"].get("clues") or {}
+        docs = _with_version_meta_notices(
+            docs,
+            time_mode=str(clues.get("time_mode") or ""),
             store=store,
         )
     meta = store.metadata()

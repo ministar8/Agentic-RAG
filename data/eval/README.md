@@ -55,6 +55,7 @@ data/eval/reports/
 | **`decomposition_eval.{md,json}`** | `python -m evals.decomposition_eval` | **核心主表**：多意图/多地域分解触发、合并与净增益 |
 | `group_docs_scan.{md,json}` | `python -m evals.group_docs_scan` | 文档分组份数（2/3/4/5）、覆盖率与 token 成本 |
 | `family_expansion_ab.{md,json}` | 离线 A/B（复用 `group_docs_scan`） | P1 版本族兄弟文档补拉 A/B（strict +1.56pp，相似文档 +6.00pp，零退化，已采纳） |
+| `version_meta_notice_ab.md` | 离线 A/B（档 4 + BM25 + 难集） | 版本更新短板定向消融：全局版本管理通告按需补拉（strict +10.44pp，版本更新 +46.00pp，零退化，台账 A10 已采纳） |
 | `clue_alias_ab.md` | 离线 BM25 消融 | P2「专户」别名与线索软加权消融（专户/账户加权否证，地域加权低于 1pp 暂不合入） |
 | `dup_cap_scan.{md,json}` | `python -m evals.dup_cap_scan` | 近重复 8-gram 频次上限标定曲线 |
 | `group_docs_answer_ab*.{md,json}`、`pack_budget_scan.{md,json}`、`top5_quota_ab.{md,json}` | 历史专项留档 | 证据打包预算、文档配额与可答性 A/B |

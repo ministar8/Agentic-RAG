@@ -264,6 +264,70 @@ class GroupedEvidenceTests(unittest.TestCase):
         self.assertNotIn("A34", disabled["sources"])
         self.assertNotIn("A35", disabled["sources"])
 
+    def test_version_meta_notice_appended_on_conflict_and_historical(self):
+        """version_conflict / historical 查询在末尾补入现行版本管理通告，忽略已废止通告。"""
+        meta = self.meta
+        meta["A21#001"] = {
+            "chunk_id": "A21#001",
+            "doc_id": "A21",
+            "doc_title": "全国对公账户版本与补充规则管理通告",
+            "version": "V1.0",
+            "status": "现行有效",
+            "section": "一、通告目的",
+            "page_start": 1,
+            "text": "本通告是规则管理说明，必须与具体账户操作规程合并阅读。",
+        }
+        meta["A99#001"] = {
+            "chunk_id": "A99#001",
+            "doc_id": "A99",
+            "doc_title": "旧版对公账户版本管理通告",
+            "version": "V0.9",
+            "status": "已废止",
+            "section": "一、说明",
+            "page_start": 1,
+            "text": "已废止通告不应补入。",
+        }
+        store = CorpusStore(list(meta.values()))
+        for tm in ("version_conflict", "historical"):
+            pack = _pack()
+            pack["query"]["clues"] = {"time_mode": tm}
+            pack["query"]["filters_applied"] = {}
+            out = P._group_by_docs(pack, 2, store=store)
+            self.assertEqual(out["stats"]["grouped_docs"], ["A01", "A02", "A21"])
+            self.assertIn("A21", out["sources"])
+            self.assertNotIn("A99", out["sources"])
+            self.assertTrue(
+                all(e["hit_by"] == ["grouped"] for e in out["evidence"] if e["doc_id"] == "A21")
+            )
+
+        disabled = _pack()
+        disabled["query"]["clues"] = {"time_mode": "version_conflict"}
+        disabled["query"]["filters_applied"] = {}
+        out_off = P._group_by_docs(disabled, 2, expand_version_meta=False, store=store)
+        self.assertEqual(out_off["stats"]["grouped_docs"], ["A01", "A02"])
+        self.assertNotIn("A21", out_off["sources"])
+
+    def test_version_meta_notice_not_triggered_on_current_query(self):
+        """现行查询（time_mode=current）不自动补入全局版本管理通告。"""
+        meta = self.meta
+        meta["A21#001"] = {
+            "chunk_id": "A21#001",
+            "doc_id": "A21",
+            "doc_title": "全国对公账户版本与补充规则管理通告",
+            "version": "V1.0",
+            "status": "现行有效",
+            "section": "一、通告目的",
+            "page_start": 1,
+            "text": "本通告是规则管理说明。",
+        }
+        store = CorpusStore(list(meta.values()))
+        pack = _pack()
+        pack["query"]["clues"] = {"time_mode": "current"}
+        pack["query"]["filters_applied"] = {"status": "现行有效"}
+        out = P._group_by_docs(pack, 2, store=store)
+        self.assertEqual(out["stats"]["grouped_docs"], ["A01", "A02"])
+        self.assertNotIn("A21", out["sources"])
+
 
 class OrderedCidsTests(unittest.TestCase):
     """_ordered_cids_for_doc：块内排序规则的单元测试。"""

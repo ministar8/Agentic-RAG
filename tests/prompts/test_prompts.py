@@ -25,6 +25,7 @@ from src.prompts.registry import (
 from src.prompts.templates import (
     ANSWER_REPAIR,
     ANSWER_VALIDATION_REPAIR,
+    MEMORY_SUMMARY,
     POLICY_ANSWER,
     ROUTE,
 )
@@ -180,6 +181,14 @@ class ProductionTemplatesTests(unittest.TestCase):
         repaired = ANSWER_VALIDATION_REPAIR.render_human(error="引用越界", valid_range="1..2")
         self.assertIn("引用越界", repaired)
         self.assertIn("1..2", repaired)
+        summary_msgs = MEMORY_SUMMARY.format_messages(
+            max_chars=400,
+            existing_summary="（无）",
+            new_turns="第 1 轮\n用户：北京基本户材料\n助手：营业执照与印鉴。",
+        )
+        self.assertEqual([m.type for m in summary_msgs], ["system", "human"])
+        self.assertIn("400", summary_msgs[0].text)
+        self.assertIn("北京基本户材料", summary_msgs[1].text)
 
 
 class RegistryAndCliTests(unittest.TestCase):
@@ -188,7 +197,13 @@ class RegistryAndCliTests(unittest.TestCase):
     def test_registry_and_manifest(self):
         self.assertEqual(
             set(REGISTRY),
-            {"policy_answer", "route", "answer_repair", "answer_validation_repair"},
+            {
+                "policy_answer",
+                "route",
+                "answer_repair",
+                "answer_validation_repair",
+                "memory_summary",
+            },
         )
         self.assertIs(get_prompt("policy_answer"), POLICY_ANSWER)
         with self.assertRaises(TypeError):

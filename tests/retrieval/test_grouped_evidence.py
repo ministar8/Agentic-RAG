@@ -195,6 +195,75 @@ class GroupedEvidenceTests(unittest.TestCase):
         out = _group(_pack(), 9)
         self.assertEqual(out["stats"]["grouped_docs"], ["A01", "A02"])
 
+    def test_family_siblings_respect_status_filter_on_current_query(self):
+        """现行有效过滤下，命中版本族仅补现行兄弟，绝不混入已废止旧版本。"""
+        meta = self.meta
+        for doc_id, status, version in (
+            ("A33", "现行有效", "V2.0"),
+            ("A34", "现行有效", "V1.2"),
+            ("A35", "已废止", "V1.0"),
+        ):
+            meta[f"{doc_id}#001"] = {
+                "chunk_id": f"{doc_id}#001",
+                "doc_id": doc_id,
+                "doc_title": f"{doc_id} 预售资金监管规程",
+                "version": version,
+                "status": status,
+                "family": "房地产预售资金监管",
+                "section": "一、目的与制度定位",
+                "page_start": 1,
+                "text": f"{doc_id} 正文" + "条款" * 15,
+            }
+        store = CorpusStore(list(meta.values()))
+        pack = _pack()
+        pack["query"]["filters_applied"] = {"status": "现行有效"}
+        pack["evidence"] = [
+            {"chunk_id": "A33#001", "doc_id": "A33", "score": 0.9, "rank": 1},
+            {"chunk_id": "A01#001", "doc_id": "A01", "score": 0.8, "rank": 2},
+        ]
+        out = P._group_by_docs(pack, 2, store=store)
+        self.assertEqual(out["stats"]["grouped_docs"], ["A33", "A34", "A01"])
+        self.assertIn("A34", out["sources"])
+        self.assertNotIn("A35", out["sources"])
+        self.assertTrue(
+            all(e["hit_by"] == ["grouped"] for e in out["evidence"] if e["doc_id"] == "A34")
+        )
+
+    def test_family_siblings_include_obsolete_when_unfiltered_and_can_disable(self):
+        """未施加 status 过滤（历史/版本冲突）时补齐同族全部版本；expand_family=False 可关闭。"""
+        meta = self.meta
+        for doc_id, status, version in (
+            ("A33", "现行有效", "V2.0"),
+            ("A34", "现行有效", "V1.2"),
+            ("A35", "已废止", "V1.0"),
+        ):
+            meta[f"{doc_id}#001"] = {
+                "chunk_id": f"{doc_id}#001",
+                "doc_id": doc_id,
+                "doc_title": f"{doc_id} 预售资金监管规程",
+                "version": version,
+                "status": status,
+                "family": "房地产预售资金监管",
+                "section": "一、目的与制度定位",
+                "page_start": 1,
+                "text": f"{doc_id} 正文" + "条款" * 15,
+            }
+        store = CorpusStore(list(meta.values()))
+        pack = _pack()
+        pack["query"]["filters_applied"] = {}
+        pack["evidence"] = [
+            {"chunk_id": "A33#001", "doc_id": "A33", "score": 0.9, "rank": 1},
+            {"chunk_id": "A01#001", "doc_id": "A01", "score": 0.8, "rank": 2},
+        ]
+        expanded = P._group_by_docs(pack, 2, store=store)
+        self.assertEqual(expanded["stats"]["grouped_docs"], ["A33", "A34", "A35", "A01"])
+        self.assertIn("A35", expanded["sources"])
+
+        disabled = P._group_by_docs(pack, 2, expand_family=False, store=store)
+        self.assertEqual(disabled["stats"]["grouped_docs"], ["A33", "A01"])
+        self.assertNotIn("A34", disabled["sources"])
+        self.assertNotIn("A35", disabled["sources"])
+
 
 class OrderedCidsTests(unittest.TestCase):
     """_ordered_cids_for_doc：块内排序规则的单元测试。"""

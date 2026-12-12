@@ -6,6 +6,7 @@ import logging
 import re
 from typing import Any, cast
 
+from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.runnables import RunnableConfig
 
 from src.agents.contracts import AgentConfigurable, HistoryItem
@@ -24,7 +25,9 @@ from .messages import (
     latest_evidence_pack,
 )
 from .metrics import bad_citations
-from .schemas import AgentState, Status
+from .nodes import AgentNode
+from .schemas import AgentState, Status, merge_turns
+from .summarize import maybe_update_summary
 
 logger = logging.getLogger(__name__)
 
@@ -129,3 +132,26 @@ def finalize_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
         # 同一个条目也进全量日志：`history` 会被 reducer 裁到最近几轮，`turns` 只追加。
         "turns": [entry],
     }
+
+
+def make_finalize_node(model: BaseChatModel) -> AgentNode:
+    """构造异步收尾节点：派生终态并按需增量更新超窗早期轮次的滚动摘要。"""
+
+    async def finalize_with_summary(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
+        result = finalize_node(state, config)
+        all_turns = merge_turns(state.get("turns"), result["turns"])
+        existing_summary = str(state.get("summary") or "")
+        summarized_turn = int(state.get("summarized_turn") or 0)
+        new_summary, new_summarized_turn = await maybe_update_summary(
+            all_turns,
+            existing_summary=existing_summary,
+            summarized_turn=summarized_turn,
+            model=model,
+            config=config,
+        )
+        if new_summary != existing_summary or new_summarized_turn != summarized_turn:
+            result["summary"] = new_summary
+            result["summarized_turn"] = new_summarized_turn
+        return result
+
+    return finalize_with_summary

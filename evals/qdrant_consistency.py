@@ -382,9 +382,10 @@ async def main() -> int:
         },
         "example": example,
     }
-    C.REPORT_DIR.mkdir(parents=True, exist_ok=True)
-    C.REPORT_DIR.joinpath("qdrant_consistency.md").write_text(render_report(out), encoding="utf-8")
-    C.REPORT_DIR.joinpath("qdrant_consistency.json").write_text(
+    out_dir = C.REPORT_DIR / "indexing"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_dir.joinpath("qdrant_consistency.md").write_text(render_report(out), encoding="utf-8")
+    out_dir.joinpath("qdrant_consistency.json").write_text(
         json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8"
     )
 
@@ -397,7 +398,7 @@ async def main() -> int:
     print(f"Qdrant ANN   recall@5 {res_ann['recall']:.4f}  p50 {ann_p50:.2f} ms")
     print(f"ANN 召回损失 {res_exact['recall'] - res_ann['recall']:+.4f}")
     print(f"版本过滤 {res_ver_base['recall']:.4f} → {res_ver_filt['recall']:.4f}")
-    print(f"\n报告 → {C.REPORT_DIR / 'qdrant_consistency.md'}")
+    print(f"\n报告 → {out_dir / 'qdrant_consistency.md'}")
     return 0 if all(o for _, o, _ in checks) else 1
 
 

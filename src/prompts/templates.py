@@ -4,7 +4,8 @@
 - `POLICY_ANSWER`: 制度问答 Agent 系统提示词（事实护栏 + 工具规则 + 结构化输出）；
 - `ROUTE`: 意图路由分类提示词（`policy` / `smalltalk` / `offtopic`）；
 - `ANSWER_REPAIR`: 结构化答案缺失时的无检索修复指令；
-- `ANSWER_VALIDATION_REPAIR`: 引用 rank 校验失败时的修正指令。
+- `ANSWER_VALIDATION_REPAIR`: 引用 rank 校验失败时的修正指令；
+- `MEMORY_SUMMARY`: 超出滑窗的早期轮次滚动压缩摘要提示词。
 """
 
 from __future__ import annotations
@@ -79,6 +80,31 @@ _ANSWER_VALIDATION_REPAIR_HUMAN = (
     "合法 rank 范围为 {valid_range}；不得新增事实或重新检索。"
 )
 
+_MEMORY_SUMMARY_SYSTEM = inspect.cleandoc(
+    """
+    你是对公账户制度问答系统的对话记忆压缩器。
+    任务：将【已有摘要】与【新增早期对话】合并压缩为一段简洁、客观的中文摘要，供后续多轮追问理解上下文与指代。
+
+    规则：
+    1. 只保留关键业务前提（企业类型、地区、账户类型、开户/变更/销户）、核心结论及待续问题；
+    2. 严禁编造或外推任何原文未提及的制度条款、比例、时限或金额；
+    3. 去掉客套寒暄、重复措辞和引用编号 [1][2]；
+    4. 控制在 {max_chars} 字以内，直接输出纯文本摘要，不加标题或多余说明。
+    """
+)
+
+_MEMORY_SUMMARY_HUMAN = inspect.cleandoc(
+    """
+    【已有摘要】
+    {existing_summary}
+
+    【新增早期对话】
+    {new_turns}
+
+    请输出更新后的纯文本摘要。
+    """
+)
+
 # 制度问答 Agent 系统提示词（核心事实护栏 + 工具使用规则 + AnswerDraft 输出规范）。
 POLICY_ANSWER = PromptSpec(
     id="policy_answer",
@@ -119,10 +145,30 @@ ANSWER_VALIDATION_REPAIR = PromptSpec(
     example_vars={"error": "第 1 条 claim 引用越界：[3]，合法范围 1..2", "valid_range": "1..2"},
 )
 
+# 超出滑窗的早期对话增量滚动摘要提示词。
+MEMORY_SUMMARY = PromptSpec(
+    id="memory_summary",
+    version="2026-12-06.1",
+    description="同会话超窗早期轮次的增量滚动摘要提示词",
+    template=ChatPromptTemplate.from_messages(
+        [("system", _MEMORY_SUMMARY_SYSTEM), ("human", _MEMORY_SUMMARY_HUMAN)]
+    ),
+    required_vars=("max_chars", "existing_summary", "new_turns"),
+    example_vars={
+        "max_chars": 800,
+        "existing_summary": "（无）",
+        "new_turns": (
+            "第 1 轮\n用户：基本存款账户开户要什么材料？\n"
+            "助手：需提供营业执照、法人身份证件与预留印鉴。"
+        ),
+    },
+)
+
 # 全部在线提示词集合（供注册表自动装配）。
 ALL_SPECS: tuple[PromptSpec, ...] = (
     POLICY_ANSWER,
     ROUTE,
     ANSWER_REPAIR,
     ANSWER_VALIDATION_REPAIR,
+    MEMORY_SUMMARY,
 )

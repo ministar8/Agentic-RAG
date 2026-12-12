@@ -134,7 +134,7 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
         checkpointer = InMemorySaver()
         model = RecordingChat()
         graph = build_graph(model, checkpointer)
-        questions = [f"开户问题{i}" for i in range(1, 6)]
+        questions = [f"开户问题{i}" for i in range(1, MODEL_CONTEXT_TURNS + 3)]
         config = {"configurable": {"thread_id": "context-thread"}}
 
         with patch("src.tools.agent_tools.aretrieve", new=AsyncMock(return_value=PACK)):
@@ -159,6 +159,11 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(len(messages), len(questions) * 4)
         self.assertEqual(len({message.id for message in messages}), len(messages))
+        self.assertTrue(snapshot.values.get("summary"))
+        self.assertEqual(
+            snapshot.values.get("summarized_turn"), len(questions) - MODEL_CONTEXT_TURNS + 1
+        )
+        self.assertGreaterEqual(len(model.summary_inputs), 1)
 
         response = to_response(out)
         self.assertEqual(response["answer"], f"回答：{questions[-1]}[1]")

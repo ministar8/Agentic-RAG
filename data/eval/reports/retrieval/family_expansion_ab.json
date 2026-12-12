@@ -1,0 +1,141 @@
+{
+  "experiment": "P1_family_sibling_expansion",
+  "bench": "bench_450.jsonl",
+  "n": 450,
+  "group_docs": 4,
+  "budget_tokens": 6000,
+  "baseline": {
+    "overall": {
+      "n": 450,
+      "recall": 0.8367,
+      "strict": 0.6022,
+      "avg_docs": 3.93,
+      "avg_evidence": 11.36,
+      "avg_tokens": 4411.8,
+      "max_tokens": 6000,
+      "over_budget": 0
+    },
+    "by_type": {
+      "基础事实": {
+        "n": 50,
+        "recall": 0.98,
+        "strict": 0.98,
+        "avg_docs": 4.0,
+        "avg_evidence": 12.82,
+        "avg_tokens": 4469.2,
+        "max_tokens": 5992,
+        "over_budget": 0
+      },
+      "相似文档": {
+        "n": 100,
+        "recall": 0.8409,
+        "strict": 0.67,
+        "avg_docs": 3.73,
+        "avg_evidence": 11.37,
+        "avg_tokens": 4512.9,
+        "max_tokens": 5942,
+        "over_budget": 0
+      },
+      "版本更新": {
+        "n": 100,
+        "recall": 0.7332,
+        "strict": 0.23,
+        "avg_docs": 4.02,
+        "avg_evidence": 11.13,
+        "avg_tokens": 4299.3,
+        "max_tokens": 5982,
+        "over_budget": 0
+      },
+      "多跳检索": {
+        "n": 100,
+        "recall": 0.8614,
+        "strict": 0.63,
+        "avg_docs": 3.79,
+        "avg_evidence": 10.84,
+        "avg_tokens": 4263.3,
+        "max_tokens": 6000,
+        "over_budget": 0
+      },
+      "逻辑推理与边界": {
+        "n": 100,
+        "recall": 0.8398,
+        "strict": 0.69,
+        "avg_docs": 4.15,
+        "avg_evidence": 11.35,
+        "avg_tokens": 4543.0,
+        "max_tokens": 5984,
+        "over_budget": 0
+      }
+    }
+  },
+  "expanded": {
+    "overall": {
+      "n": 450,
+      "recall": 0.8441,
+      "strict": 0.6178,
+      "avg_docs": 4.49,
+      "avg_evidence": 11.9,
+      "avg_tokens": 4641.6,
+      "max_tokens": 6000,
+      "over_budget": 0
+    },
+    "by_type": {
+      "基础事实": {
+        "n": 50,
+        "recall": 0.98,
+        "strict": 0.98,
+        "avg_docs": 4.22,
+        "avg_evidence": 13.04,
+        "avg_tokens": 4572.7,
+        "max_tokens": 5977,
+        "over_budget": 0
+      },
+      "相似文档": {
+        "n": 100,
+        "recall": 0.8709,
+        "strict": 0.73,
+        "avg_docs": 4.07,
+        "avg_evidence": 11.81,
+        "avg_tokens": 4705.6,
+        "max_tokens": 5984,
+        "over_budget": 0
+      },
+      "版本更新": {
+        "n": 100,
+        "recall": 0.7332,
+        "strict": 0.23,
+        "avg_docs": 4.9,
+        "avg_evidence": 11.93,
+        "avg_tokens": 4608.5,
+        "max_tokens": 6000,
+        "over_budget": 0
+      },
+      "多跳检索": {
+        "n": 100,
+        "recall": 0.8614,
+        "strict": 0.63,
+        "avg_docs": 4.32,
+        "avg_evidence": 11.47,
+        "avg_tokens": 4540.4,
+        "max_tokens": 5985,
+        "over_budget": 0
+      },
+      "逻辑推理与边界": {
+        "n": 100,
+        "recall": 0.8432,
+        "strict": 0.7,
+        "avg_docs": 4.82,
+        "avg_evidence": 11.82,
+        "avg_tokens": 4746.4,
+        "max_tokens": 5994,
+        "over_budget": 0
+      }
+    }
+  },
+  "paired": {
+    "recall_better": 7,
+    "recall_worse": 0,
+    "strict_better": 7,
+    "strict_worse": 0
+  }
+}

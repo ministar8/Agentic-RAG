@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 
 from src.retrieval.contracts import EvidenceItem, EvidencePack, EvidenceSeed, FusedCandidate
 from src.retrieval.corpus import CorpusStore, det_sort, est_tokens
@@ -66,6 +67,60 @@ def _with_referenced_primaries(
         for primary in referenced.get(doc_id, []):
             if primary not in out:
                 out.append(primary)
+    return out
+
+
+def _with_family_siblings(
+    docs: list[str],
+    *,
+    filters_applied: Mapping[str, str],
+    store: CorpusStore,
+) -> list[str]:
+    """当命中版本族（`family` 非空）文档时，紧随其后补入同族兄弟文档。
+
+    严格遵守本轮查询的 `filters_applied`：
+    - 若已施加 `status` 过滤（如 `current` 时的 `status="现行有效"`），仅补入满足同一
+      `status` 的现行兄弟文档，绝不将 `已废止` 旧版本混入现行制度查询；
+    - 若未施加 `status` 过滤（如 `historical` / `version_conflict`），补入同族全部版本
+      （含 `已废止` 历史版本），支撑跨版本对照回答。
+
+    Args:
+        docs: Stage 1 选出（含补充通知主规程）的文档 ID 列表。
+        filters_applied: 本轮检索实际生效的元数据过滤条件。
+        store: 已预热的语料存储，提供各文档的 `family` 与 `status`。
+
+    Returns:
+        去重并补入同族兄弟文档后的文档 ID 列表（保持原有相对顺序，同族兄弟按 `doc_id` 升序）。
+    """
+    meta = store.metadata()
+    doc_family: dict[str, str] = {}
+    doc_status: dict[str, str] = {}
+    family_members: dict[str, list[str]] = {}
+    for row in meta.values():
+        doc_id = row["doc_id"]
+        doc_status.setdefault(doc_id, str(row.get("status") or ""))
+        fam = str(row.get("family") or "").strip()
+        if fam:
+            doc_family[doc_id] = fam
+            members = family_members.setdefault(fam, [])
+            if doc_id not in members:
+                members.append(doc_id)
+    for members in family_members.values():
+        members.sort()
+
+    required_status = (filters_applied.get("status") or "").strip()
+    out: list[str] = []
+    for doc_id in docs:
+        if doc_id not in out:
+            out.append(doc_id)
+        doc_fam = doc_family.get(doc_id)
+        if not doc_fam:
+            continue
+        for sibling in family_members.get(doc_fam, ()):
+            if required_status and doc_status.get(sibling) != required_status:
+                continue
+            if sibling not in out:
+                out.append(sibling)
     return out
 
 
@@ -218,6 +273,7 @@ def _group_by_docs(
     *,
     budget: int | None = None,
     per_doc_cap: int | None = None,
+    expand_family: bool = True,
     store: CorpusStore,
 ) -> EvidencePack:
     """将 Stage 1 证据按文档分组展开，生成受总预算与单文档上限约束的证据包。
@@ -228,9 +284,10 @@ def _group_by_docs(
 
     Args:
         pack: Stage 1 产出的 `EvidencePack`。
-        limit: 直接展开的文档份数上限（`<= 0` 时原样返回）；补充通知关联的主规程会额外补齐。
+        limit: 直接展开的文档份数上限（`<= 0` 时原样返回）；补充通知关联主规程与同族兄弟会额外补齐。
         budget: 总 token 预算硬上限；None 时按 `_budget_for(limit)` 计算。
         per_doc_cap: 单文档 token 上限；None 时取 `PER_DOC_CAP_TOKENS`（保底块不受此限）。
+        expand_family: True 时对命中版本族的文档按 `filters_applied` 补入同族兄弟文档。
         store: 提供文档元数据与证据投影的已预热语料存储。
 
     Returns:
@@ -243,9 +300,15 @@ def _group_by_docs(
     if per_doc_cap is None:
         per_doc_cap = PER_DOC_CAP_TOKENS
 
-    # 1. 选取待展开文档（含补充通知关联主规程），并按文档聚合块序
+    # 1. 选取待展开文档（含补充通知关联主规程与版本族兄弟文档），并按文档聚合块序
     candidate_docs = list(dict.fromkeys(e["doc_id"] for e in pack["evidence"]))
     docs = _with_referenced_primaries(candidate_docs[:limit], pack["evidence"], store=store)
+    if expand_family:
+        docs = _with_family_siblings(
+            docs,
+            filters_applied=pack["query"].get("filters_applied") or {},
+            store=store,
+        )
     meta = store.metadata()
     by_doc: dict[str, list[str]] = {}
     for cid, row in meta.items():

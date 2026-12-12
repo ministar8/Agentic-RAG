@@ -19,8 +19,8 @@ from src.retrieval import bootstrap, chain
 from src.retrieval import pack as packing
 
 BENCH = C.BENCH
-OUT_MD = C.REPORT_DIR / "group_docs_scan.md"
-OUT_JSON = C.REPORT_DIR / "group_docs_scan.json"
+OUT_MD = C.REPORT_DIR / "retrieval" / "group_docs_scan.md"
+OUT_JSON = C.REPORT_DIR / "retrieval" / "group_docs_scan.json"
 GROUP_LIMITS = (2, 3, 4, 5)
 
 

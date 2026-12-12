@@ -1,0 +1,191 @@
+"""同会话滚动摘要：将滑出上下文窗口的早期轮次增量压缩并持久化进 checkpoint。
+
+设计约束：
+1. 仅当已完成轮次超过 `MEMORY_CONTEXT_TURNS - 1` 且存在未摘要轮次（`turn > summarized_turn`）
+   时触发；短对话（前 7 轮）零额外调用、零延迟、零费用；
+2. 模型调用统一打 `nostream` 标签，绝不向 SSE 答案流推送摘要文本；
+3. 离线 `stub` 模型或真实模型调用异常时自动降级为确定性规则摘要，绝不阻断主回答收尾。
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from collections.abc import Sequence
+
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.runnables import RunnableConfig
+
+from src.agents.contracts import HistoryItem
+from src.infra import settings as C
+from src.prompts.templates import MEMORY_SUMMARY
+
+logger = logging.getLogger(__name__)
+
+_CITE_TAG_RE = re.compile(r"\s*\[\d{1,3}\]")
+_MULTI_SPACE_RE = re.compile(r"[ \t]{2,}")
+_PER_TURN_FALLBACK_Q = 60
+_PER_TURN_FALLBACK_A = 100
+
+
+def _clean_text(text: str) -> str:
+    """去除引用编号与多余空白，避免历史摘要残留失效的 `[1][2]` 角标。"""
+    stripped = _CITE_TAG_RE.sub("", text or "")
+    lines = [_MULTI_SPACE_RE.sub(" ", line).strip() for line in stripped.splitlines()]
+    return " ".join(line for line in lines if line).strip()
+
+
+def _truncate(text: str, limit: int) -> str:
+    if len(text) <= limit:
+        return text
+    if limit <= 1:
+        return text[: max(0, limit)]
+    return f"{text[: limit - 1].rstrip()}…"
+
+
+def _tagged_turns(turns: Sequence[HistoryItem]) -> list[tuple[int, HistoryItem]]:
+    """提取带有效整数轮次（排除 `bool`）的条目并按轮次升序返回。"""
+    by_turn: dict[int, HistoryItem] = {}
+    for item in turns:
+        t = item.get("turn")
+        if isinstance(t, int) and not isinstance(t, bool) and t >= 1:
+            by_turn[t] = item
+    return [(t, by_turn[t]) for t in sorted(by_turn)]
+
+
+def collect_overflow_turns(
+    turns: Sequence[HistoryItem],
+    *,
+    context_turns: int,
+    summarized_turn: int,
+) -> list[tuple[int, HistoryItem]]:
+    """筛选已滑出下一轮模型窗口且尚未纳入摘要的早期轮次。
+
+    下一轮提问时，回答模型窗口会保留 `context_turns - 1` 轮已完成对话 + 1 轮新提问；
+    因此超出 `context_turns - 1` 的更早轮次将在下一轮掉出滑窗，需在此处增量摘要。
+    """
+    if isinstance(context_turns, bool) or context_turns < 1:
+        raise ValueError("context_turns 必须为正整数")
+    tagged = _tagged_turns(turns)
+    keep_recent = max(0, context_turns - 1)
+    overflow_pool = tagged[:-keep_recent] if keep_recent > 0 else tagged
+    return [(t, item) for t, item in overflow_pool if t > summarized_turn]
+
+
+def format_turns_for_summary(overflow: Sequence[tuple[int, HistoryItem]]) -> str:
+    """将待压缩轮次格式化为紧凑纯文本，供摘要提示词消费。"""
+    blocks: list[str] = []
+    for turn_no, item in overflow:
+        q = _clean_text(str(item.get("question") or ""))
+        a = _clean_text(str(item.get("answer") or ""))
+        parts = [f"第 {turn_no} 轮"]
+        if q:
+            parts.append(f"用户：{q}")
+        if a:
+            parts.append(f"助手：{a}")
+        blocks.append("\n".join(parts))
+    return "\n\n".join(blocks)
+
+
+def build_fallback_summary(
+    existing_summary: str,
+    overflow: Sequence[tuple[int, HistoryItem]],
+    *,
+    max_chars: int,
+) -> str:
+    """确定性规则摘要降级：拼接已有摘要与新滑出轮次的精简要点，受 `max_chars` 约束。"""
+    new_lines: list[str] = []
+    for turn_no, item in overflow:
+        q = _truncate(_clean_text(str(item.get("question") or "")), _PER_TURN_FALLBACK_Q)
+        a = _truncate(_clean_text(str(item.get("answer") or "")), _PER_TURN_FALLBACK_A)
+        if q and a:
+            new_lines.append(f"第{turn_no}轮 问：{q}；答：{a}")
+        elif q:
+            new_lines.append(f"第{turn_no}轮 问：{q}")
+        elif a:
+            new_lines.append(f"第{turn_no}轮 答：{a}")
+
+    prev = (existing_summary or "").strip()
+    if not new_lines:
+        return _truncate(prev, max_chars)
+
+    new_block = "\n".join(new_lines)
+    if not prev:
+        return _truncate(new_block, max_chars)
+
+    combined = f"{prev}\n{new_block}"
+    if len(combined) <= max_chars:
+        return combined
+
+    # 超出字符上限时优先保住最新滑出轮次，再保留旧摘要尾部最新内容
+    if len(new_block) >= max_chars:
+        return _truncate(new_block, max_chars)
+    prev_budget = max_chars - len(new_block) - 1
+    if prev_budget <= 1:
+        return new_block
+    trimmed_prev = "…" + prev[-(prev_budget - 1) :].lstrip()
+    return f"{trimmed_prev}\n{new_block}"
+
+
+def _with_nostream(model: BaseChatModel) -> BaseChatModel:
+    tags = list(getattr(model, "tags", None) or [])
+    if "nostream" not in tags:
+        tags.append("nostream")
+    return model.model_copy(update={"tags": tags})
+
+
+def _is_stub_model(model: BaseChatModel) -> bool:
+    return str(getattr(model, "_llm_type", "")).lower() == "stub"
+
+
+async def maybe_update_summary(
+    turns: Sequence[HistoryItem],
+    *,
+    existing_summary: str,
+    summarized_turn: int,
+    model: BaseChatModel,
+    config: RunnableConfig,
+    context_turns: int | None = None,
+    max_chars: int | None = None,
+    enabled: bool | None = None,
+) -> tuple[str, int]:
+    """按需增量更新早期对话滚动摘要，返回 `(new_summary, new_summarized_turn)`。"""
+    is_enabled = C.MEMORY_SUMMARY_ENABLED if enabled is None else enabled
+    if not is_enabled:
+        return existing_summary, summarized_turn
+
+    win = C.MEMORY_CONTEXT_TURNS if context_turns is None else context_turns
+    limit = C.MEMORY_SUMMARY_MAX_CHARS if max_chars is None else max_chars
+    overflow = collect_overflow_turns(turns, context_turns=win, summarized_turn=summarized_turn)
+    if not overflow:
+        return existing_summary, summarized_turn
+
+    newest_turn = overflow[-1][0]
+    if _is_stub_model(model):
+        summary = build_fallback_summary(existing_summary, overflow, max_chars=limit)
+        return summary, newest_turn
+
+    prompt_messages = MEMORY_SUMMARY.format_messages(
+        max_chars=limit,
+        existing_summary=(existing_summary or "").strip() or "（无）",
+        new_turns=format_turns_for_summary(overflow),
+    )
+    try:
+        resp = await _with_nostream(model).ainvoke(prompt_messages, config)
+        raw_text = resp.text if hasattr(resp, "text") else str(resp.content)
+        cleaned = _clean_text(raw_text)
+        if cleaned:
+            summary = _truncate(cleaned, limit)
+            logger.info(
+                "滚动摘要已更新：覆盖至第 %d 轮（本次压缩 %d 轮，摘要 %d 字）",
+                newest_turn,
+                len(overflow),
+                len(summary),
+            )
+            return summary, newest_turn
+        logger.warning("滚动摘要模型返回空文本，回退规则摘要（至第 %d 轮）", newest_turn)
+    except Exception as exc:
+        logger.warning("滚动摘要调用失败，回退规则摘要（至第 %d 轮）：%s", newest_turn, exc)
+
+    fallback = build_fallback_summary(existing_summary, overflow, max_chars=limit)
+    return fallback, newest_turn

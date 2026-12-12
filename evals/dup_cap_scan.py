@@ -205,12 +205,13 @@ async def main() -> int:
         "better": better,
         "elapsed_s": round(time.perf_counter() - t_start, 1),
     }
-    C.REPORT_DIR.mkdir(parents=True, exist_ok=True)
-    C.REPORT_DIR.joinpath("dup_cap_scan.json").write_text(
+    out_dir = C.REPORT_DIR / "retrieval"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_dir.joinpath("dup_cap_scan.json").write_text(
         json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8"
     )
-    C.REPORT_DIR.joinpath("dup_cap_scan.md").write_text(render(out), encoding="utf-8")
-    print(f"\n报告 → {C.REPORT_DIR / 'dup_cap_scan.md'}（{out['elapsed_s']}s）", file=sys.stderr)
+    out_dir.joinpath("dup_cap_scan.md").write_text(render(out), encoding="utf-8")
+    print(f"\n报告 → {out_dir / 'dup_cap_scan.md'}（{out['elapsed_s']}s）", file=sys.stderr)
     return 0
 
 

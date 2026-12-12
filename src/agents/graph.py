@@ -29,7 +29,7 @@ from langgraph.graph.state import CompiledStateGraph
 from src.tools.agent_tools import rag_search
 
 from .answer import AnswerDraft
-from .finalize_node import finalize_node
+from .finalize_node import make_finalize_node
 from .nodes import offtopic_node, smalltalk_node
 from .policy_node import PolicyAgentGraph, make_policy_node
 from .prompt import answer_system_prompt
@@ -84,7 +84,7 @@ def build_graph(
     builder.add_node("policy", make_policy_node(policy, policy_model))
     builder.add_node("smalltalk", smalltalk_node)
     builder.add_node("offtopic", offtopic_node)
-    builder.add_node("finalize", finalize_node)
+    builder.add_node("finalize", make_finalize_node(model))
 
     builder.add_edge(START, "route")
     builder.add_conditional_edges(

@@ -15,7 +15,7 @@ from langgraph.graph.state import CompiledStateGraph
 from src.prompts.templates import ANSWER_REPAIR, ANSWER_VALIDATION_REPAIR
 
 from .answer import AnswerDraft, AnswerValidationError, render_answer
-from .messages import best_evidence_pack, recent_turn_messages
+from .messages import best_evidence_pack, build_policy_context_messages
 from .nodes import AgentNode
 from .prompt import answer_system_prompt
 from .schemas import AgentState
@@ -87,7 +87,10 @@ def make_policy_node(policy: PolicyAgentGraph, repair_model: BaseChatModel) -> A
     """限制模型上下文轮次，同时把完整对话留在外层 state。"""
 
     async def policy_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
-        window = recent_turn_messages(state.get("messages") or [])
+        window = build_policy_context_messages(
+            state.get("messages") or [],
+            summary=str(state.get("summary") or ""),
+        )
         policy_input = cast(InputAgentState, {"messages": window})
         result = await policy.ainvoke(policy_input, config)
         result_messages = list(result["messages"])

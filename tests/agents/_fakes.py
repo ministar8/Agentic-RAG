@@ -173,6 +173,7 @@ class RecordingChat(BaseChatModel):
 
     model: str = "recording"
     policy_inputs: list[list[BaseMessage]] = Field(default_factory=list)
+    summary_inputs: list[list[BaseMessage]] = Field(default_factory=list)
     tool_names: list[str] = Field(default_factory=list)
 
     @property
@@ -196,6 +197,17 @@ class RecordingChat(BaseChatModel):
                     ChatGeneration(
                         message=AIMessage(
                             content='{"intent": "policy", "reason": "recording 业务问题"}'
+                        )
+                    )
+                ]
+            )
+        if "对话记忆压缩器" in system:
+            self.summary_inputs.append(list(messages))
+            return ChatResult(
+                generations=[
+                    ChatGeneration(
+                        message=AIMessage(
+                            content=f"滚动摘要第{len(self.summary_inputs)}版：涵盖早期开户问题。"
                         )
                     )
                 ]

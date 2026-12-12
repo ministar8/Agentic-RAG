@@ -8,7 +8,13 @@ from __future__ import annotations
 
 import unittest
 
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
+from langchain_core.messages import (
+    AIMessage,
+    BaseMessage,
+    HumanMessage,
+    SystemMessage,
+    ToolMessage,
+)
 
 from src.agents.contracts import (
     AgentConfigurable,
@@ -20,6 +26,7 @@ from src.agents.contracts import (
 )
 from src.agents.messages import (
     MODEL_CONTEXT_TURNS,
+    build_policy_context_messages,
     current_turn_messages,
     last_answer_text,
     last_human_text,
@@ -97,7 +104,17 @@ class StateProjectionTests(unittest.TestCase):
         self.assertEqual(set(AgentState.__required_keys__), {"messages"})
         self.assertEqual(
             set(AgentState.__optional_keys__),
-            {"turn", "route", "status", "trace", "meta", "history", "turns"},
+            {
+                "turn",
+                "route",
+                "status",
+                "trace",
+                "meta",
+                "history",
+                "turns",
+                "summary",
+                "summarized_turn",
+            },
         )
 
     def test_current_turn_does_not_reuse_previous_evidence_or_answer(self):
@@ -207,6 +224,27 @@ class MessageBoundaryTests(unittest.TestCase):
         self.assertEqual(recent_dialogue_context([]), "")
         self.assertEqual(recent_dialogue_context([HumanMessage(content="只有一个问题")]), "")
 
+    def test_recent_dialogue_context_prepends_summary_within_budget(self):
+        messages = [
+            HumanMessage(content="基本户怎么开？"),
+            AIMessage(content="需要营业执照。"),
+            HumanMessage(content="那一般户呢？"),
+        ]
+        context = recent_dialogue_context(
+            messages, max_chars=200, summary="客户公司注册在北京，前期咨询过基本户。"
+        )
+        self.assertTrue(context.startswith("更早对话摘要：客户公司注册在北京"))
+        self.assertIn("用户：基本户怎么开？\n助手：需要营业执照。", context)
+        self.assertLessEqual(len(context), 200)
+
+        # 预算紧张时优先保住最近轮次，不强行挤掉近期问答
+        tight = recent_dialogue_context(
+            messages, max_chars=24, summary="很长很长的更早对话摘要内容"
+        )
+        self.assertLessEqual(len(tight), 24)
+        self.assertIn("基本户怎么开？", tight)
+        self.assertNotIn("更早对话摘要：", tight)
+
     def test_latest_evidence_pack_ignores_other_tools_and_non_dict_artifacts(self):
         messages = [
             HumanMessage(content="问题"),
@@ -252,16 +290,62 @@ class ModelContextTests(unittest.TestCase):
             )
         return messages
 
-    def test_default_window_keeps_last_three_complete_turns(self):
-        messages = self._turns(5)
+    def test_default_window_keeps_last_model_context_turns(self):
+        total = MODEL_CONTEXT_TURNS + 2
+        messages = self._turns(total)
         window = recent_turn_messages(messages)
+        self.assertEqual(
+            [message.text for message in window if isinstance(message, HumanMessage)],
+            [f"q{i}" for i in range(total - MODEL_CONTEXT_TURNS, total)],
+        )
+        self.assertEqual(len(window), MODEL_CONTEXT_TURNS * 4)
+        self.assertEqual(window[1].tool_calls[0]["id"], window[2].tool_call_id)
+        self.assertEqual(len(messages), total * 4)
+
+    def test_explicit_window_keeps_last_three_complete_turns(self):
+        messages = self._turns(5)
+        window = recent_turn_messages(messages, 3)
         self.assertEqual(
             [message.text for message in window if isinstance(message, HumanMessage)],
             ["q2", "q3", "q4"],
         )
-        self.assertEqual(len(window), MODEL_CONTEXT_TURNS * 4)
-        self.assertEqual(window[1].tool_calls[0]["id"], window[2].tool_call_id)
-        self.assertEqual(len(messages), 20)
+        self.assertEqual(len(window), 12)
+
+    def test_build_policy_context_strips_prior_tools_and_injects_summary(self):
+        messages = self._turns(4)
+        # 模拟当前第 5 轮已发起一次检索
+        messages.extend(
+            [
+                HumanMessage(content="q4"),
+                AIMessage(
+                    content="",
+                    tool_calls=[{"name": "rag_search", "args": {"query": "q4"}, "id": "call-4"}],
+                ),
+                ToolMessage(content="本轮证据", tool_call_id="call-4", name="rag_search"),
+            ]
+        )
+        built = build_policy_context_messages(messages, n=3, summary="前两轮讨论了北京基本户开立。")
+        self.assertIsInstance(built[0], SystemMessage)
+        self.assertIn("更早对话摘要", built[0].text)
+        self.assertIn("北京基本户开立", built[0].text)
+        # 窗口保留最近 3 轮：q2（净问答）、q3（净问答）、q4（当前轮完整工具消息）
+        self.assertEqual(
+            [m.text for m in built if isinstance(m, HumanMessage)],
+            ["q2", "q3", "q4"],
+        )
+        tool_msgs = [m for m in built if isinstance(m, ToolMessage)]
+        self.assertEqual(len(tool_msgs), 1)
+        self.assertEqual(tool_msgs[0].tool_call_id, "call-4")
+        # 原消息列表保持完整，不被原地修改
+        self.assertEqual(len([m for m in messages if isinstance(m, ToolMessage)]), 5)
+
+    def test_build_policy_context_rejects_invalid_window_and_missing_human(self):
+        with self.assertRaises(ValueError):
+            build_policy_context_messages(self._turns(1), n=0)
+        with self.assertRaises(ValueError):
+            build_policy_context_messages(self._turns(1), n=True)  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            build_policy_context_messages([AIMessage(content="无用户消息")])
 
     def test_short_context_is_not_padded_or_truncated(self):
         messages = self._turns(2)

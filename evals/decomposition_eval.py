@@ -225,13 +225,14 @@ async def main() -> int:
         "variants": out,
         "elapsed_s": round(time.perf_counter() - t0, 1),
     }
-    C.REPORT_DIR.mkdir(parents=True, exist_ok=True)
-    C.REPORT_DIR.joinpath("decomposition_eval.json").write_text(
+    out_dir = C.REPORT_DIR / "retrieval"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_dir.joinpath("decomposition_eval.json").write_text(
         json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8"
     )
-    C.REPORT_DIR.joinpath("decomposition_eval.md").write_text(render(result), encoding="utf-8")
+    out_dir.joinpath("decomposition_eval.md").write_text(render(result), encoding="utf-8")
     print(
-        f"报告 → {C.REPORT_DIR / 'decomposition_eval.md'}（{result['elapsed_s']}s）",
+        f"报告 → {out_dir / 'decomposition_eval.md'}（{result['elapsed_s']}s）",
         file=sys.stderr,
     )
     return 0

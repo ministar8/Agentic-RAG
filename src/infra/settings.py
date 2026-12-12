@@ -183,6 +183,16 @@ JWT_REFRESH_TTL_SECONDS = _int(
 JWT_COOKIE_SECURE = _bool("JWT_COOKIE_SECURE", False)
 JWT_SECRET_FILE = DATA / ".jwt_secret"
 
+# ---------------------------------------------------------------- 对话长记忆
+# 同会话送给回答模型的最近轮数（含当前问题；历史轮次剥离旧检索正文，只留问答）
+MEMORY_CONTEXT_TURNS = _int("MEMORY_CONTEXT_TURNS", 8, minimum=1, maximum=30)
+# 意图路由看到的最近历史轮数
+MEMORY_ROUTER_TURNS = _int("MEMORY_ROUTER_TURNS", 6, minimum=1, maximum=20)
+# 超出滑窗的早期轮次是否开启增量滚动摘要（持久化到 checkpoint，零新增表）
+MEMORY_SUMMARY_ENABLED = _bool("MEMORY_SUMMARY_ENABLED", True)
+# 滚动摘要最大字符数上限，防止长对话摘要自身失控膨胀
+MEMORY_SUMMARY_MAX_CHARS = _int("MEMORY_SUMMARY_MAX_CHARS", 800, minimum=100, maximum=4000)
+
 # ---------------------------------------------------------------- Qdrant
 # Docker 单容器（数据挂 data/index/qdrant/），固定走 REST（见 infra/vectorstore.py）
 QDRANT_HOST = _str("QDRANT_HOST", "localhost")
@@ -304,6 +314,10 @@ if __name__ == "__main__":
         ("JWT_ACCESS_TTL_SECONDS", JWT_ACCESS_TTL_SECONDS),
         ("JWT_REFRESH_TTL_SECONDS", JWT_REFRESH_TTL_SECONDS),
         ("JWT_COOKIE_SECURE", JWT_COOKIE_SECURE),
+        ("MEMORY_CONTEXT_TURNS", MEMORY_CONTEXT_TURNS),
+        ("MEMORY_ROUTER_TURNS", MEMORY_ROUTER_TURNS),
+        ("MEMORY_SUMMARY_ENABLED", MEMORY_SUMMARY_ENABLED),
+        ("MEMORY_SUMMARY_MAX_CHARS", MEMORY_SUMMARY_MAX_CHARS),
         ("QDRANT_HOST", QDRANT_HOST),
         ("QDRANT_PORT", QDRANT_PORT),
         ("QDRANT_TIMEOUT", QDRANT_TIMEOUT),

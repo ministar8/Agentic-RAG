@@ -20,7 +20,7 @@
    2. 拓扑
 
 ```text
-START → route ─┬─ policy（最近 3 轮 → create_agent）→ finalize → END
+START → route ─┬─ policy（8 轮去冗余滑窗 + 滚动摘要 → create_agent）→ finalize → END
                ├─ smalltalk（固定回复）────────────────→ finalize → END
                └─ offtopic（固定拒答）────────────→ finalize → END
 ```
@@ -41,8 +41,9 @@ START → route ─┬─ policy（最近 3 轮 → create_agent）→ finalize 
 | `src/agents/router.py` | 规则 + Structured Output + 原始 JSON 回退 + 兜底升格 |
 | `src/agents/prompt.py` | `answer.md` system 段 + 带版本号的工具使用规则 |
 | `src/agents/route_node.py` | 路由 trace 与模型溯源 |
-| `src/agents/policy_node.py` | 最近 3 轮模型输入、新增消息回写 |
-| `src/agents/finalize_node.py` | status / trace / history 收尾 |
+| `src/agents/policy_node.py` | 8 轮去冗余滑窗 + 滚动摘要注入、结构化校验与回写 |
+| `src/agents/summarize.py` | 超窗早期轮次增量滚动摘要（`nostream` + 规则降级） |
+| `src/agents/finalize_node.py` | status / trace / history / turns 收尾与按需滚动摘要 |
 | `src/agents/nodes.py` | 共享 `AgentNode` 协议与固定回复节点 |
 | `src/agents/graph.py` | 外层图 + `create_agent` 子图 + 参数化 Graph 类型 |
 | `src/agents/response.py` | `ChatResponse` 与 `AgentState` 投影 |
@@ -64,18 +65,19 @@ START → route ─┬─ policy（最近 3 轮 → create_agent）→ finalize 
 
    5. State 与消息所有权
 
-`AgentState` 当前只有 7 类键：
+`AgentState` 当前包含 9 类键：
 
 ```text
 messages
 turn / route / status / trace / meta
-history
+history / turns
+summary / summarized_turn
 ```
 
-- `messages` 是完整对话唯一真源，跨轮累积并持久化。
-- policy 节点用 `recent_turn_messages` 取最近 3 个完整 Human 起始轮次传给模型。
+- `messages` 是完整对话唯一真源，跨轮累积并持久化（完整保留各轮 `ToolMessage` 供历史证据抽屉回溯）。
+- policy 节点用 `build_policy_context_messages` 取最近 8 轮（`MEMORY_CONTEXT_TURNS`，可配置）：剥离历史已完成轮次的 `AIMessage(tool_calls)` 与大体积 `ToolMessage` 检索原文，仅保留纯净问答对；当前轮完整保留；若存在超窗滚动摘要 `summary`，在头部以带护栏边界的 `SystemMessage` 注入。
 - 子图显式 `checkpointer=False`；包装节点只保留检索消息，并把 AnswerDraft 校验后的文本作为最终 AIMessage 回写。
-- `history` 只服务侧栏 3 轮滑窗，不喂模型。
+- `history` 只服务兼容旧侧栏的 3 轮滑窗，不喂模型；长会话记忆由 `build_policy_context_messages` 与 `summary` 承担。
 - 问题：最近一条 HumanMessage。
 - 答案：当前轮最后一条非工具调用 AIMessage。
 - 证据：当前轮最后一个 `rag_search` ToolMessage artifact，其内容为累计证据包。
@@ -89,14 +91,14 @@ history
 - 工具失败 trace 必填查询、错误、耗时与 turn。
 - `ToolConfigurable`：`trace_recorder` / `retrieval_context` / `evidence_recorder` /
   `tool_call_budget`；后两者按问答轮次创建，不进 checkpoint。
-- 路由模型只接收本轮问题与最近 3 轮问答上下文；`source` 由程序强制设置。
+- 路由模型接收本轮问题与最近 6 轮问答上下文（`MEMORY_ROUTER_TURNS`，超窗时前置早期摘要）；`source` 由程序强制设置。
 - `meta.prompt_sha` 记录为 `prompt_sha + TOOL_GUIDE_VERSION`，工具指南变化可溯源。
 - `verdict.judge` 随路由来源取 `rule` / `model` / `fallback`；`errors` 从终态与工具 trace 派生。
 - `AgentConfigurable` 扩展 `thread_id` / `channel_id`；`thread_id` 是 LangGraph 的键名，业务层统一称 `session_id`，只在 `agents/run.py`、`memory/sessions.py`、`session_access.py` 构造 `configurable` 时映射。
 - `ChatModelFactory` 是 Protocol：`(channel_id, model) -> BaseChatModel`。
-- 会话有两个历史通道：`history`（reducer 只留最近 `HISTORY_TURNS`=3 轮，供路由上下文与改写提示词）
-  与 `turns`（`operator.add` 只追加，供 `GET /api/sessions/{id}/messages` 分页）。终态节点一次写两条，
-  窗口与全量日志不会漂移。老 checkpoint 没有 `turns` 时，分页退回 `history` 那 3 条。
+- 会话有两个历史通道：`history`（reducer 只留最近 `HISTORY_TURNS`=3 轮，兼容旧侧栏与降级读路径）
+  与 `turns`（按轮去重累加，供 `GET /api/sessions/{id}/messages` 分页与超窗摘要数据源）。终态节点一次写两条，
+  并在已完成轮次超过 `MEMORY_CONTEXT_TURNS - 1` 时按需增量更新 `summary` / `summarized_turn`（短对话零额外 LLM 调用）。老 checkpoint 没有 `turns` 时，分页退回 `history` 那 3 条。
 
    7. 执行与 SSE
 
@@ -170,11 +172,11 @@ checkpointer 无删除能力时整次删除失败。
    10. 验证
 
 ```bash
-python -m unittest discover -s tests -t tests     # 723 项
+python -m unittest discover -s tests -t tests     # 744 项
 ruff check .
 ruff format --check .
 python scripts/check_deps.py
-mypy src scripts                                 # 81 文件零错误
+mypy src scripts evals                           # 93 文件零错误
 ```
 
 stub 编排验证：
@@ -191,6 +193,6 @@ LLM_PROVIDER=stub python -m src.agents.run "企业开立基本存款账户需要
 
 - 会话占用锁只在单进程有效；多 worker 需分布式锁或数据库约束。
 - checkpointer 生产服务固定使用 `sqlite`（WAL 模式）；`memory` 仅测试显式使用。
-- 模型上下文按 3 轮裁剪，但 checkpoint 仍保存完整消息，存储仍会随轮次增长。
+- 模型上下文按 8 轮去冗余滑窗 + 早期滚动摘要压缩（支持通过 `MEMORY_*` 环境变量调节），但 checkpoint 仍保存完整消息供历史条款溯源，单会话存储会随轮次增长。
 - 最近类型整理、消息裁剪与回调修复后，尚未重跑付费真模型端到端评测。
 - 前端源码与构建产物统一收口在 `frontend/`（React + Ant Design + Vite MPA，输出到 `frontend/dist/`），由 FastAPI 同源托管在 `/`；`mock-api.js` 自动探测 `GET /api/models`，后端在线时直连 `/api/*`，离线时回退本地 `localStorage` Mock。已接入双 Token JWT 登录拦截与自动刷新、停止生成与刷新后历史条款原文抽屉。

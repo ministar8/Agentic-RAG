@@ -36,7 +36,7 @@ from src.agents.metrics import bad_citations
 from src.infra import settings as C
 
 BASE = "http://127.0.0.1:8000"
-OUT_DIR = C.REPORT_DIR
+OUT_DIR = C.REPORT_DIR / "generation"
 DEFAULT_TIMEOUT = 600
 SUMMARY_VERSION = 3
 _CITE = re.compile(r"\[(\d{1,3})\]")

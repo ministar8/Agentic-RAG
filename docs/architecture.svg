@@ -113,7 +113,7 @@
   <rect x="278" y="382" width="494" height="58" rx="10" fill="#ffffff" stroke="#8b5cf6" stroke-width="1.8" filter="url(#cardShadow)"/>
   <rect x="288" y="391" width="60" height="20" rx="10" fill="#ede9fe"/>
   <text x="318" y="405" text-anchor="middle" class="font pill" fill="#6d28d9">policy</text>
-  <text x="358" y="405" class="font node-title">create_agent 自主检索与作答（最近 3 轮上下文）</text>
+  <text x="358" y="405" class="font node-title">create_agent 自主检索与作答（8 轮去冗余 + 摘要）</text>
   <text x="292" y="427" class="font node-sub">自主决定调 rag_search（≤2 次/轮） · AnswerDraft 结构化引文校验与越界修复</text>
 
   <!-- Smalltalk + Offtopic secondary branches -->
@@ -130,7 +130,7 @@
   <rect x="822" y="394" width="166" height="72" rx="10" fill="#ffffff" stroke="#a7f3d0" stroke-width="1.5" filter="url(#cardShadow)"/>
   <text x="905" y="420" text-anchor="middle" class="font node-title">finalize 收尾</text>
   <text x="905" y="439" text-anchor="middle" class="font node-sub">派生 status / trace</text>
-  <text x="905" y="454" text-anchor="middle" class="font node-sub">写 turns 与 3 轮窗口</text>
+  <text x="905" y="454" text-anchor="middle" class="font node-sub">写 turns 与滚动摘要</text>
 
   <!-- Prompts & Memory side card -->
   <rect x="1004" y="394" width="146" height="72" rx="10" fill="#faf8ff" stroke="#d8cdfa" stroke-width="1.2" stroke-dasharray="4,3"/>

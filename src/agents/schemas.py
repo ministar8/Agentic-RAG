@@ -1,11 +1,13 @@
 """Agent 编排状态契约与窗口 reducer。
 
 核心约定：
-1. `messages` 是对话唯一真源并全量持久化；policy 节点按需裁剪最近
-   `messages.MODEL_CONTEXT_TURNS` 轮作为模型输入，问题、答案与证据均从当前轮消息派生；
+1. `messages` 是对话唯一真源并全量持久化；policy 节点通过 `build_policy_context_messages()`
+   剥离历史轮次冗余检索正文，保留最近 `MEMORY_CONTEXT_TURNS` 轮问答并按需注入 `summary`，
+   问题、答案与证据均从当前轮消息派生；
 2. `history` 仅保存最近 `HISTORY_TURNS` 轮摘要，服务侧栏与会话列表（不喂模型）；
    `turns` 按 `turn` 去重后全量保存轮次记录，供历史分页读取；
-3. `trace` 记录本轮节点轨迹（每轮由 `route_node` 覆写），`status` 由 `finalize_node`
+3. `summary` / `summarized_turn` 持久化超窗早期轮次的滚动摘要，随外层 checkpoint 落盘；
+4. `trace` 记录本轮节点轨迹（每轮由 `route_node` 覆写），`status` 由 `finalize_node`
    在收尾时写入终态；证据保留在 `ToolMessage.artifact` 中。
 """
 
@@ -95,3 +97,7 @@ class AgentState(MessagesState, total=False):
     # 与全量轮次日志（`turns` 按 turn 去重并全量保留，供历史分页读取）。
     history: Annotated[list[HistoryItem], keep_recent_turns]
     turns: Annotated[list[HistoryItem], merge_turns]
+
+    # 超出模型滑窗的早期轮次滚动摘要（与外层 checkpoint 同盘持久化，零新表）。
+    summary: str
+    summarized_turn: int

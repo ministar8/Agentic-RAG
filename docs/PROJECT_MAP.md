@@ -178,19 +178,19 @@ START → route ─┬─ policy ──(create_agent: 模型 ⇄ rag_search 循�
 - 模型自己决定调不调、要不要换问法；`tool_call_budget` 将同一轮检索硬限制为 2 次，框架级 `RECURSION_LIMIT=25` 兜底；
 - 多次检索按 chunk_id 去重，rank 跨调用连续，二次空检索不会丢弃首次有效证据；
 - policy 最终答案使用 `AnswerDraft` 结构化输出，模型只给 claim/rank，程序校验并渲染引用，原始 JSON 不进入 SSE；子图未返回 AnswerDraft 或 rank 校验失败时，仅用已有消息做一次无检索结构化修复；
-- policy 包装节点只把最近 3 个完整轮次传给模型，checkpointer 仍保存全部消息；
+- policy 包装节点通过 `build_policy_context_messages` 仅把最近 8 轮（默认 `MEMORY_CONTEXT_TURNS=8`，剥离历史轮次 `ToolMessage` 检索原文）与超窗早期滚动摘要传给模型，checkpointer 仍保存全部原始消息供历史条款抽屉投影；
 - `create_agent` 是子图，流式必须开 `subgraphs=True`；
 - 观测走类型化 `AgentConfigurable["trace_recorder"]`，不进 state。
 
 ### 6.3 终态与归因
 
-`finalize` 只写 `status` / `trace` / history；答案与证据从当前轮 messages / ToolMessage artifact 派生。
+`finalize` 写 `status` / `trace` / `history` / `turns`，并在已完成轮次超出 `MEMORY_CONTEXT_TURNS - 1` 时通过 `summarize.py`（`nostream` + 规则降级）增量更新 `summary` / `summarized_turn`；答案与证据从当前轮 messages / ToolMessage artifact 派生。
 `status` 九态：`ok` / `empty_query` / `no_retrieval` / `retrieval_error` / `no_evidence` /
 `insufficient_evidence` / `citation_invalid` / `generate_error` / `offtopic`。其中 **`no_retrieval` 是模型驱动特有的失败形态**——模型一次工具都没调；
 `insufficient_evidence` 表示有证据但模型明确承认不足以回答；`citation_invalid` 表示答案引用编号超出当前证据范围。
 
 归因不靠模型自述：trace 分为 `RouteTrace` / `ToolSuccessTrace` / `ToolErrorTrace`，
-记录路由理由、工具查询、耗时、状态、来源与错误。路由模型接收最近 3 轮问答上下文，
+记录路由理由、工具查询、耗时、状态、来源与错误。路由模型接收最近 6 轮问答上下文（超窗时前置早期摘要），
 `source` 由程序设置；`verdict.judge` 与 `errors` 分别从路由来源和终态/trace 派生。
 
 ### 6.4 与旧编排的关系
@@ -219,8 +219,8 @@ START → route ─┬─ policy ──(create_agent: 模型 ⇄ rag_search 循�
   记录写 `cancelled`；`done` 之后到达的取消不改写终态。注册表进程内有效，多 worker 不兼容
 - **会话两层真源**：消息/trace 在 checkpoint；标题与归属在 `sessions` 表（`stores/sessions.py`），
   列表是并集；消息接口先 `touch()` 更新标题与活跃时间，删会话同时清两处
-- **历史分页 ≠ 模型窗口**：checkpoint 里两个通道——`history`（reducer 裁到最近 3 轮，给模型与改写）
-  与 `turns`（只追加的全量日志，给 `GET /api/sessions/{id}/messages` 分页）。详情接口只回元数据；
+- **历史分页 ≠ 模型窗口**：checkpoint 里保留 `history`（reducer 裁到最近 3 轮，兼容旧读路径）、
+  `turns`（全量按轮日志，给 `GET /api/sessions/{id}/messages` 分页与摘要数据源）及 `summary` / `summarized_turn`（同会话超窗滚动摘要）；模型上下文走 8 轮去冗余滑窗 + 早期摘要。详情接口只回元数据；
   分页游标是本页最小 `turn`，页内升序，前端整页 prepend 即可
 - **统一异常**：`services/errors.py` 只定义领域错误（`code` + 默认文案）；`api/errors.py` 的
   `_STATUS_BY_ERROR` + `status_for()` 按 MRO 映射成 400/404/409/499，未登记者 500。四类 handler

@@ -303,12 +303,13 @@ async def main(argv: list[str] | None = None) -> int:
         },
         "elapsed_s": round(time.time() - t_start, 1),
     }
-    C.REPORT_DIR.mkdir(parents=True, exist_ok=True)
-    C.REPORT_DIR.joinpath("retrieval_eval.json").write_text(
+    out_dir = C.REPORT_DIR / "retrieval"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_dir.joinpath("retrieval_eval.json").write_text(
         json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
     )
-    C.REPORT_DIR.joinpath("retrieval_eval.md").write_text(render_report(report), encoding="utf-8")
-    print(f"报告 → {C.REPORT_DIR / 'retrieval_eval.md'}")
+    out_dir.joinpath("retrieval_eval.md").write_text(render_report(report), encoding="utf-8")
+    print(f"报告 → {out_dir / 'retrieval_eval.md'}")
     return 0
 
 

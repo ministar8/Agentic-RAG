@@ -29,7 +29,7 @@ def make_route_node(model: BaseChatModel) -> AgentNode:
         configurable = cast(AgentConfigurable, config.get("configurable") or {})
         messages = state.get("messages") or []
         question = last_human_text(messages)
-        context = recent_dialogue_context(messages)
+        context = recent_dialogue_context(messages, summary=str(state.get("summary") or ""))
         turn = int(state.get("turn") or 0) + 1
         started_at = datetime.now(UTC).isoformat()
         result = await route(question, model, context=context)

@@ -5,7 +5,7 @@
 | 目录 | 定位 | 变更原则 |
 |---|---|---|
 | `benches/` | **评测题库**（输入真源） | **只增不改**；改动会导致与历史报告不可比 |
-| `reports/` | **实验报告**（脚本输出） | 可随时重跑覆盖，禁止手工编辑 |
+| `reports/` | **实验报告**（脚本输出） | 按 6 大主题分目录存放，可随时重跑覆盖 |
 
 ## `benches/` —— 两套题库与分工
 
@@ -14,26 +14,78 @@
 | 题库 | 规模 | 服务层 | 生成命令 | 核心指标 |
 |---|---:|---|---|---|
 | `bench_450.jsonl` | 450 题（已冻结） | 检索层 | `python -m evals.convert_cases` | `doc_recall@5` / `strict@5` / MRR / 分档增益 |
-| `bench_hard.jsonl` | 100 题（固定 seed） | 编排层自纠正 | `python -m evals.make_hard_set` | 首轮失败率 / 改写触发率 / 挽回率 / 引用合法率 |
+| `bench_hard.jsonl` | 100 题（固定 seed） | 编排层与生成语义 | `python -m evals.make_hard_set` | 首轮退化 / 分解增益 / 引用合法率 / RAGAS 语义分 |
 
-- `bench_450.jsonl` 中 88%（398/450）为多目标题，指标统一采用 `doc_recall@k`（而非单目标 `hit@k`）；用于验证检索链分档增益（档 1 `0.764` → 档 4 + U05 降权 `0.834`），并附转换报告 `case_report.md`。
-- `bench_hard.jsonl` 通过四类规则扰动（口语化 / 省略限定 / 同音错别字 / 跨文档合并，各 25 题）制造首轮检索退化，带 `source_case_id` 支持同母题配对比较，并附构成报告 `hard_set_report.md`；统计须按扰动类型分层。
+- `bench_450.jsonl` 中 88%（398/450）为多目标题，指标统一采用 `doc_recall@k`（而非单目标 `hit@k`），附转换报告 `case_report.md`。
+- `bench_hard.jsonl` 通过四类规则扰动（口语化 / 省略限定 / 同音错别字 / 跨文档合并，各 25 题）制造首轮检索退化，带 `source_case_id` 支持同母题配对比较，附构成报告 `hard_set_report.md`。
 
-## `reports/` —— 现行验收入口与历史报告
+---
 
-每组报告以 `.md`（可读汇总）+ `.json`（机器数据）成对落盘：
+## `reports/` —— 按主题分目录索引（67 文件）
 
+```text
+data/eval/reports/
+├── overview/          总台账与论文综述（3 文件）
+├── indexing/          向量化与 Qdrant 索引验证（7 文件）
+├── retrieval/         检索主基线、多意图分解与参数消融（29 文件）
+├── diagnosis/         块级/难集深度诊断与设计记录（8 文件）
+├── generation/        端到端、裸模型生成与 RAGAS 语义打分（8 主报告 + probes_20261129/ 6 份调试小样本）
+└── legacy_workflow/   旧五节点编排自纠正历史否证实验（6 文件）
+```
+
+### 1. `overview/` —— 总台账与综述
+| 文件 | 说明 |
+|---|---|
+| `experiment_ledger.md` | 全项目实验总台账（含全部正/负向实验编号） |
+| `optimization_record.md` | 检索与编排优化历程记录 |
+| `thesis_self_correction_analysis.md` | 毕业论文自纠正机制分析素材 |
+
+### 2. `indexing/` —— 向量化与索引层
 | 报告 | 生成命令 | 验证目标 |
 |---|---|---|
-| `retrieval_eval` | `python -m evals.retrieval_eval` | 检索链 4 档分档增益与 U05 模板降权 |
-| `qdrant_consistency` | `python -m evals.qdrant_consistency` | 向量库与矩阵离线计算结果一致性（450/450） |
-| `dup_cap_scan` | `python -m evals.dup_cap_scan` | 近重复 8-gram 频次上限标定曲线 |
-| `group_docs_scan` | `python -m evals.group_docs_scan` | 文档分组份数、覆盖率与 token 成本 |
-| `decomposition_eval` | `python -m evals.decomposition_eval` | 多意图/多地域分解触发、合并与净增益 |
-| `graph_eval_e2e_*` | `python -m evals.e2e_probe --cases ...` | FastAPI/SSE 全链路真模型验收（付费） |
-| `graph_eval` | `python -m evals.graph_eval --reeval` | 仅复算已有报告汇总（旧付费入口已停用） |
+| `qdrant_consistency.{md,json}` | `python -m evals.qdrant_consistency` | 向量库与 numpy 离线计算一致性（450/450） |
+| `qdrant_ef_curve.{md,json}` | 历史专项留档 | HNSW `ef` 参数曲线 |
+| `vectorization_experiments.{md,json}` | 历史专项留档 | 向量化前缀与模型对照 |
+| `prefix_significance.md` | 历史专项留档 | 查询指令前缀显著性检验 |
 
-其余历史专项报告（如 `qdrant_ef_curve`、`vectorization_experiments`、`prefix_significance`、`hard_set_diagnosis`、`assess_criterion`、`rewrite_ceiling` 等）作为历史决策证据留档，对应一次性脚本已清理。
+### 3. `retrieval/` —— 检索主基线与参数消融
+| 报告 | 生成命令 | 验证目标 |
+|---|---|---|
+| **`retrieval_eval.{md,json}`** | `python -m evals.retrieval_eval` | **核心主表**：检索链 4 档消融与 U05 模板降权 |
+| **`decomposition_eval.{md,json}`** | `python -m evals.decomposition_eval` | **核心主表**：多意图/多地域分解触发、合并与净增益 |
+| `group_docs_scan.{md,json}` | `python -m evals.group_docs_scan` | 文档分组份数（2/3/4/5）、覆盖率与 token 成本 |
+| `family_expansion_ab.{md,json}` | 离线 A/B（复用 `group_docs_scan`） | P1 版本族兄弟文档补拉 A/B（strict +1.56pp，相似文档 +6.00pp，零退化，已采纳） |
+| `clue_alias_ab.md` | 离线 BM25 消融 | P2「专户」别名与线索软加权消融（专户/账户加权否证，地域加权低于 1pp 暂不合入） |
+| `dup_cap_scan.{md,json}` | `python -m evals.dup_cap_scan` | 近重复 8-gram 频次上限标定曲线 |
+| `group_docs_answer_ab*.{md,json}`、`pack_budget_scan.{md,json}`、`top5_quota_ab.{md,json}` | 历史专项留档 | 证据打包预算、文档配额与可答性 A/B |
+| `bm25_param_scan.{md,json}`、`tokenizer_ab.{md,json}`、`table_render_ab.{md,json}`、`batch_b_table_ablation.md`、`retrieval_eval_bm25_*.{md,json}`、`retrieval_eval_expansion_precision.{md,json}` | 历史专项留档 | BM25 参数、分词器、表格渲染与过滤顺序消融 |
+
+### 4. `diagnosis/` —— 深度诊断与方案设计
+| 文件 | 说明 |
+|---|---|
+| **`block_level_diagnosis.md`** | 块级可答性诊断（揭示文档级 recall 与金块进 top-5 的落差） |
+| `chunk_attribution.{md,json}` | 块级失败归因明细 |
+| `hard_set_diagnosis.{md,json}` | 100 题难集按扰动类型分层退化与判据灵敏度诊断 |
+| `recall_pool_scan.md` | 召回池宽度放大负结果记录 |
+| `grouped_evidence_design.md`、`decomposition_experiment_plan.md` | 分组证据与查询分解实验设计方案 |
+
+### 5. `generation/` —— 端到端、生成质量与 RAGAS 语义打分
+| 报告 | 生成命令 | 说明 |
+|---|---|---|
+| **`graph_eval_end_to_end.md`** + `graph_eval_e2e_xiaomi_mimo-v2.6-flash.json` | `python -m evals.e2e_probe --per-type 10` | 40 题难集端到端时延、TTFT、引文合法率与覆盖率 |
+| **`ragas_eval_graph_eval_e2e_xiaomi_mimo-v2.6-flash_by_deepseek-flash_n15.{md,json}`** | `python -m evals.ragas_eval` | 15 题独立裁判 RAGAS 语义打分（Faithfulness / Correctness / Context Recall） |
+| `graph_eval_e2e_xiaomi_mimo-v2.6-flash_n12.json` | 历史留档 | 12 题早期小样本探针 |
+| `graph_eval_xiaomi_mimo-v2.6-flash*.json`（3 份） | `python -m evals.graph_eval --reeval` | 10 / 20 / 80 题裸模型生成基线（可离线复算口径） |
+| `probes_20261129/`（6 份 JSON） | 回归探针留档 | 2026-11-29 新版 `AnswerDraft` 2–5 题小样本回归记录 |
+
+### 6. `legacy_workflow/` —— 旧五节点编排历史否证证据
+| 文件 | 说明 |
+|---|---|
+| `assess_criterion.{md,json}` | 规则判据触发与留出集塌陷记录 |
+| `assess_llm.{md,json}` | LLM 判据对比记录 |
+| `rewrite_ceiling.{md,json}` | 查询改写挽回率上界测算 |
+
+---
 
 ## 评测约定
 

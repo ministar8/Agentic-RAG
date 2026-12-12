@@ -139,7 +139,7 @@ def reeval_reports() -> int:
     """
     paths = sorted(
         p
-        for p in C.REPORT_DIR.glob("graph_eval_*.json")
+        for p in C.REPORT_DIR.rglob("graph_eval_*.json")
         if not p.name.startswith("graph_eval_e2e_")
     )
     if not paths:

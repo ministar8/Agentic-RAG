@@ -1,0 +1,1817 @@
+{
+ "eval": "ragas_semantic_v1",
+ "evaluated_at": "2026-12-12 22:38:09 中国标准时间",
+ "source_report": "graph_eval_e2e_xiaomi_mimo-v2.6-flash_v2_a10.json",
+ "tested_channel": "xiaomi",
+ "tested_model": "mimo-v2.6-flash",
+ "judge_channel": "deepseek",
+ "judge_model": "deepseek-flash",
+ "elapsed_s": 333.7,
+ "summary": {
+  "n_total": 40,
+  "n_scored": 40,
+  "n_failed": 0,
+  "context_sources": {
+   "evidence": 40
+  },
+  "overall": {
+   "n": 40,
+   "faithfulness": 0.9707,
+   "answer_correctness": 0.8651,
+   "answer_recall": 0.8229,
+   "answer_precision": 0.9646,
+   "context_recall": 0.9039,
+   "contradiction_cases": 3,
+   "perfect_faithfulness_rate": 0.675
+  },
+  "by_perturbation": {
+   "口语化": {
+    "n": 10,
+    "faithfulness": 0.9764,
+    "answer_correctness": 0.8784,
+    "answer_recall": 0.8383,
+    "answer_precision": 0.9333,
+    "context_recall": 0.8917,
+    "contradiction_cases": 2,
+    "perfect_faithfulness_rate": 0.6
+   },
+   "省略限定": {
+    "n": 10,
+    "faithfulness": 0.9635,
+    "answer_correctness": 0.6971,
+    "answer_recall": 0.64,
+    "answer_precision": 0.95,
+    "context_recall": 0.8,
+    "contradiction_cases": 0,
+    "perfect_faithfulness_rate": 0.8
+   },
+   "同音错别字": {
+    "n": 10,
+    "faithfulness": 0.9668,
+    "answer_correctness": 0.9714,
+    "answer_recall": 0.95,
+    "answer_precision": 1.0,
+    "context_recall": 1.0,
+    "contradiction_cases": 0,
+    "perfect_faithfulness_rate": 0.7
+   },
+   "跨文档合并": {
+    "n": 10,
+    "faithfulness": 0.9761,
+    "answer_correctness": 0.9136,
+    "answer_recall": 0.8631,
+    "answer_precision": 0.975,
+    "context_recall": 0.924,
+    "contradiction_cases": 1,
+    "perfect_faithfulness_rate": 0.6
+   }
+  }
+ },
+ "rows": [
+  {
+   "case_id": "HC001",
+   "perturbation": "口语化",
+   "qtype": "基础事实",
+   "question": "我这边想打听下，制造企业的环保备案回执上还是旧公司名，其他材料都齐了能先开一般户吗哈？",
+   "expected_doc_ids": [
+    "A15"
+   ],
+   "sources": [
+    "A14",
+    "A30",
+    "A17",
+    "A15",
+    "A16"
+   ],
+   "status": "ok",
+   "citation_valid": true,
+   "cited_ratio": 0.5,
+   "hedge": false,
+   "context_source": "evidence",
+   "n_context_blocks": 19,
+   "faithfulness": 0.9,
+   "answer_correctness": 1.0,
+   "answer_recall": 1.0,
+   "answer_precision": 1.0,
+   "context_recall": 1.0,
+   "counts": {
+    "faithfulness_supported": 18,
+    "faithfulness_total": 20,
+    "correctness_tp": 3,
+    "correctness_fn": 0,
+    "correctness_fp": 0,
+    "contradictions": 0,
+    "context_recall_attributed": 3,
+    "context_recall_total": 3
+   },
+   "unsupported_examples": [
+    "称复核、终审岗位均需核对材料完整性和关键系统字段，检索仅明确复核人员负责",
+    "称应先更新回执再受理，检索仅要求名称一致且不得先开户后补材料，未明确受理前顺序"
+   ],
+   "note": "覆盖不能先开、名称须一致、先补正核验；以苏州场景为限并补充非苏州需属地确认。",
+   "ok": true,
+   "judge_elapsed_s": 31.42
+  },
+  {
+   "case_id": "HC002",
+   "perturbation": "口语化",
+   "qtype": "基础事实",
+   "question": "诶，想问下，外省公司到成都做已经备案的施工项目，想开临时那个户，照着条件是什么来着？",
+   "expected_doc_ids": [
+    "A07"
+   ],
+   "sources": [
+    "A19",
+    "A07",
+    "A18",
+    "A25",
+    "A22",
+    "A02"
+   ],
+   "status": "ok",
+   "citation_valid": true,
+   "cited_ratio": 0.3333333333333333,
+   "hedge": false,
+   "context_source": "evidence",
+   "n_context_blocks": 21,
+   "faithfulness": 1.0,
+   "answer_correctness": 0.8889,
+   "answer_recall": 0.8,
+   "answer_precision": 1.0,
+   "context_recall": 1.0,
+   "counts": {
+    "faithfulness_supported": 24,
+    "faithfulness_total": 24,
+    "correctness_tp": 4,
+    "correctness_fn": 1,
+    "correctness_fp": 0,
+    "contradictions": 0,
+    "context_recall_attributed": 5,
+    "context_recall_total": 5
+   },
+   "unsupported_examples": [],
+   "note": "覆盖成都A07适用、适用对象、不得混用工程款专户；漏答不得与企业日常结算混用。",
+   "ok": true,
+   "judge_elapsed_s": 19.9
+  },
+  {
+   "case_id": "HC003",
+   "perturbation": "口语化",
+   "qtype": "基础事实",
+   "question": "我这边想打听下，我们在没有地方细则的城市做工程，开工程那个户最基本要交什么，付款额度怎么控哈？",
+   "expected_doc_ids": [
+    "A01"
+   ],
+   "sources": [
+    "A01",
+    "A07",
+    "A03",
+    "A32",
+    "A19",
+    "A18",
+    "A17"
+   ],
+   "status": "ok",
+   "citation_valid": true,
+   "cited_ratio": 0.38461538461538464,
+   "hedge": false,
+   "context_source": "evidence",
+   "n_context_blocks": 26,
+   "faithfulness": 0.963,
+   "answer_correctness": 1.0,
+   "answer_recall": 1.0,
+   "answer_precision": 1.0,
+   "context_recall": 1.0,
+   "counts": {
+    "faithfulness_supported": 26,
+    "faithfulness_total": 27,
+    "correctness_tp": 8,
+    "correctness_fn": 0,
+    "correctness_fp": 0,
+    "contradictions": 0,
+    "context_recall_attributed": 8,
+    "context_recall_total": 8
+   },
+   "unsupported_examples": [
+    "“两类账户不得混用”（A19异地施工临时户与工程款专户）在检索上下文中无直接明文依据"
+   ],
+   "note": "覆盖四项材料、300万/1000万限额、T+3及属地优先；额外区分异地临时户，无错误。",
+   "ok": true,
+   "judge_elapsed_s": 20.4
+  },
+  {
+   "case_id": "HC004",
+   "perturbation": "口语化",
+   "qtype": "基础事实",
+   "question": "我这边想打听下，上海自贸区企业开基本户，最关键的专项回执是什么啊？",
+   "expected_doc_ids": [
+    "A11"
+   ],
+   "sources": [
+    "A11",
+    "A10",
+    "A12",
+    "A23"
+   ],
+   "status": "ok",
+   "citation_valid": true,
+   "cited_ratio": 0.6666666666666666,
+   "hedge": false,
+   "context_source": "evidence",
+   "n_context_blocks": 14,
+   "faithfulness": 1.0,
+   "answer_correctness": 0.8,
+   "answer_recall": 0.6667,
+   "answer_precision": 1.0,
+   "context_recall": 1.0,
+   "counts": {
+    "faithfulness_supported": 8,
+    "faithfulness_total": 8,
+    "correctness_tp": 2,
+    "correctness_fn": 1,
+    "correctness_fp": 0,
+    "contradictions": 0,
+    "context_recall_attributed": 3,
+    "context_recall_total": 3
+   },
+   "unsupported_examples": [],
+   "note": "覆盖备案回执及非自贸区不适用A11；漏“可在线核验”；无矛盾。",
+   "ok": true,
+   "judge_elapsed_s": 40.86
+  },
+  {
+   "case_id": "HC005",
+   "perturbation": "口语化",
+   "qtype": "基础事实",
+   "question": "不好意思啊，苏州制造企业开一般户，比普通企业多交什么，付款参数有变化吗呀？",
+   "expected_doc_ids": [
+    "A15"
+   ],
+   "sources": [
+    "A15",
+    "A14",
+    "A16",
+    "A18",
+    "A23"
+   ],
+   "status": "ok",
+   "citation_valid": true,
+   "cited_ratio": 0.6666666666666666,
+   "hedge": false,
+   "context_source": "evidence",
+   "n_context_blocks": 20,
+   "faithfulness": 1.0,
+   "answer_correctness": 1.0,
+   "answer_recall": 1.0,
+   "answer_precision": 1.0,
+   "context_recall": 1.0,
+   "counts": {
+    "faithfulness_supported": 25,
+    "faithfulness_total": 25,
+    "correctness_tp": 5,
+    "correctness_fn": 0,
+    "correctness_fp": 0,
+    "contradictions": 0,
+    "context_recall_attributed": 5,
+    "context_recall_total": 5
+   },
+   "unsupported_examples": [],
+   "note": "已覆盖额外材料、名称一致及三项支付参数，均准确；无遗漏或矛盾。",
+   "ok": true,
+   "judge_elapsed_s": 31.78
+  },
+  {
+   "case_id": "HC006",
+   "perturbation": "口语化",
+   "qtype": "相似文档",
+   "question": "不好意思啊，成都、上海、苏州的工程那个户，地方上各自最容易漏掉的材料是什么呢？",
+   "expected_doc_ids": [
+    "A02",
+    "A03",
+    "A04"
+   ],
+   "sources": [
+    "A07",
+    "A19",
+    "A18",
+    "A04",
+    "A03"
+   ],
+   "status": "ok",
+   "citation_valid": true,
+   "cited_ratio": 0.5,
+   "hedge": false,
+   "context_source": "evidence",
+   "n_context_blocks": 20,
+   "faithfulness": 0.9429,
+   "answer_correctness": 0.5714,
+   "answer_recall": 0.5,
+   "answer_precision": 0.6667,
+   "context_recall": 0.5,
+   "counts": {
+    "faithfulness_supported": 33,
+    "faithfulness_total": 35,
+    "correctness_tp": 2,
+    "correctness_fn": 2,
+    "correctness_fp": 1,
+    "contradictions": 1,
+    "context_recall_attributed": 2,
+    "context_recall_total": 4
+   },
+   "unsupported_examples": [
+    "异地施工备案证明是异地施工场景特有的材料",
+    "三份文件均为现行有效版本"
+   ],
+   "note": "覆盖上海回执、苏州电子凭证；成都误答异地施工备案证明，漏资质证书及三者不可替代。",
+   "ok": true,
+   "judge_elapsed_s": 35.78
+  },
+  {
+   "case_id": "HC007",
+   "perturbation": "口语化",
+   "qtype": "相似文档",
+   "question": "我这边想打听下，信用证付款日用企业自有资金向受益人付货款，为什么不是保证金账户哈？",
+   "expected_doc_ids": [
+    "A85",
+    "A86"
+   ],
+   "sources": [
+    "A86",
+    "A85",
+    "A88",
+    "A20",
+    "A31"
+   ],
+   "status": "ok",
+   "citation_valid": true,
+   "cited_ratio": 0.6,
+   "hedge": false,
+   "context_source": "evidence",
+   "n_context_blocks": 14,
+   "faithfulness": 0.9583,
+   "answer_correctness": 1.0,
+   "answer_recall": 1.0,
+   "answer_precision": 1.0,
+   "context_recall": 1.0,
+   "counts": {
+    "faithfulness_supported": 23,
+    "faithfulness_total": 24,
+    "correctness_tp": 3,
+    "correctness_fn": 0,
+    "correctness_fp": 0,
+    "contradictions": 0,
+    "context_recall_attributed": 3,
+    "context_recall_total": 3
+   },
+   "unsupported_examples": [
+    "A85 V2.0与A86 V1.2均为现行有效且无新旧冲突，检索上下文未明确支撑该版本效力判断"
+   ],
+   "note": "覆盖A86结算款专户、A85冻结风险覆盖及不得作一般结算款三点；无遗漏或矛盾。",
+   "ok": true,
+   "judge_elapsed_s": 28.7
+  },
+  {
+   "case_id": "HC008",
+   "perturbation": "口语化",
+   "qtype": "相似文档",
+   "question": "随手问一句，企业已经有基本户了，还想再开一个日常主账户，能不能用一般户顶上啊？",
+   "expected_doc_ids": [
+    "A09",
+    "A14"
+   ],
+   "sources": [
+    "A14",
+    "A09",
+    "A16",
+    "A10",
+    "A12",
+    "A11"
+   ],
+   "status": "insufficient_evidence",
+   "citation_valid": true,
+   "cited_ratio": 0.6,
+   "hedge": false,
+   "context_source": "evidence",
+   "n_context_blocks": 24,
+   "faithfulness": 1.0,
+   "answer_correctness": 0.8571,
+   "answer_recall": 0.75,
+   "answer_precision": 1.0,
+   "context_recall": 0.75,
+   "counts": {
+    "faithfulness_supported": 10,
+    "faithfulness_total": 10,
+    "correctness_tp": 3,
+    "correctness_fn": 1,
+    "correctness_fp": 0,
+    "contradictions": 0,
+    "context_recall_attributed": 3,
+    "context_recall_total": 4
+   },
+   "unsupported_examples": [],
+   "note": "覆盖一般户用途、前提及不能替代基本户；漏答同一企业只能有一个基本户，称无依据。",
+   "ok": true,
+   "judge_elapsed_s": 14.02
+  },
+  {
+   "case_id": "HC009",
+   "perturbation": "口语化",
+   "qtype": "相似文档",
+   "question": "随手问一句，行政事业性收费当天要归集上缴，银行应给预算单位开哪种账户呢？",
+   "expected_doc_ids": [
+    "A49",
+    "A50"
+   ],
+   "sources": [
+    "A52",
+    "A49",
+    "A50",
+    "A30",
+    "A62",
+    "A61",
+    "A64"
+   ],
+   "status": "ok",
+   "citation_valid": true,
+   "cited_ratio": 0.5,
+   "hedge": false,
+   "context_source": "evidence",
+   "n_context_blocks": 17,
+   "faithfulness": 1.0,
+   "answer_correctness": 1.0,
+   "answer_recall": 1.0,
+   "answer_precision": 1.0,
+   "context_recall": 1.0,
+   "counts": {
+    "faithfulness_supported": 19,
+    "faithfulness_total": 19,
+    "correctness_tp": 5,
+    "correctness_fn": 0,
+    "correctness_fp": 0,
+    "contradictions": 0,
+    "context_recall_attributed": 5,
+    "context_recall_total": 5
+   },
+   "unsupported_examples": [],
+   "note": "覆盖政府非税收入归集专户、资金来源用途、A50区分及不得混用；时限补充不冲突。",
+   "ok": true,
+   "judge_elapsed_s": 29.06
+  },
+  {
+   "case_id": "HC010",
+   "perturbation": "口语化",
+   "qtype": "相似文档",
+   "question": "诶，想问下，高新技术企业承接工程项目，开工程款账户还要套高企一般户规则吗啊？",
+   "expected_doc_ids": [
+    "A01",
+    "A16"
+   ],
+   "sources": [
+    "A16",
+    "A14",
+    "A15",
+    "A18"
+   ],
+   "status": "ok",
+   "citation_valid": true,
+   "cited_ratio": 0.4,
+   "hedge": false,
+   "context_source": "evidence",
+   "n_context_blocks": 16,
+   "faithfulness": 1.0,
+   "answer_correctness": 0.6667,
+   "answer_recall": 0.6667,
+   "answer_precision": 0.6667,
+   "context_recall": 0.6667,
+   "counts": {
+    "faithfulness_supported": 14,
+    "faithfulness_total": 14,
+    "correctness_tp": 2,
+    "correctness_fn": 1,
+    "correctness_fp": 1,
+    "contradictions": 1,
+    "context_recall_attributed": 2,
+    "context_recall_total": 3
+   },
+   "unsupported_examples": [],
+   "note": "覆盖高企资格非充分条件及A16专项目的；漏项目所在地工程款专户，误以A18临时户替代。",
+   "ok": true,
+   "judge_elapsed_s": 57.99
+  },
+  {
+   "case_id": "HE001",
+   "perturbation": "省略限定",
+   "qtype": "基础事实",
+   "question": "普通项目临时户启用当天可以付吗？",
+   "expected_doc_ids": [
+    "A18"
+   ],
+   "sources": [
+    "A18",
+    "A26",
+    "A25",
+    "A19",
+    "A17",
+    "A07"
+   ],
+   "status": "ok",
+   "citation_valid": true,
+   "cited_ratio": 0.5555555555555556,
+   "hedge": false,
+   "context_source": "evidence",
+   "n_context_blocks": 21,
+   "faithfulness": 1.0,
+   "answer_correctness": 1.0,
+   "answer_recall": 1.0,
+   "answer_precision": 1.0,
+   "context_recall": 1.0,
+   "counts": {
+    "faithfulness_supported": 18,
+    "faithfulness_total": 18,
+    "correctness_tp": 6,
+    "correctness_fn": 0,
+    "correctness_fp": 0,
+    "contradictions": 0,
+    "context_recall_attributed": 6,
+    "context_recall_total": 6
+   },
+   "unsupported_examples": [],
+   "note": "覆盖完成规程要求/系统启用后T+0、200/800万限额及阈值拦截升级，无遗漏或矛盾。",
+   "ok": true,
+   "judge_elapsed_s": 22.86
+  },
+  {
+   "case_id": "HE002",
+   "perturbation": "省略限定",
+   "qtype": "基础事实",
+   "question": "开专户最基本要交什么，付款额度怎么控？",
+   "expected_doc_ids": [
+    "A01"
+   ],
+   "sources": [
+    "A31",
+    "A88",
+    "A20",
+    "A32",
+    "A09",
+    "A23",
+    "A14",
+    "A18"
+   ],
+   "status": "ok",
+   "citation_valid": true,
+   "cited_ratio": 0.4166666666666667,
+   "hedge": true,
+   "context_source": "evidence",
+   "n_context_blocks": 24,
+   "faithfulness": 1.0,
+   "answer_correctness": 0.4,
+   "answer_recall": 0.25,
+   "answer_precision": 1.0,
+   "context_recall": 0.75,
+   "counts": {
+    "faithfulness_supported": 28,
+    "faithfulness_total": 28,
+    "correctness_tp": 2,
+    "correctness_fn": 6,
+    "correctness_fp": 0,
+    "contradictions": 0,
+    "context_recall_attributed": 6,
+    "context_recall_total": 8
+   },
+   "unsupported_examples": [],
+   "note": "覆盖营业执照和身份证明；漏施工合同、立项文件、300万元/1000万元/T+3及属地细则优先；未直接回答目标专户。",
+   "ok": true,
+   "judge_elapsed_s": 35.96
+  },
+  {
+   "case_id": "HE003",
+   "perturbation": "省略限定",
+   "qtype": "基础事实",
+   "question": "一般户是当天就能付款吗？",
+   "expected_doc_ids": [
+    "A14"
+   ],
+   "sources": [
+    "A23",
+    "A14",
+    "A16",
+    "A15",
+    "A10"
+   ],
+   "status": "ok",
+   "citation_valid": true,
+   "cited_ratio": 0.6666666666666666,
+   "hedge": false,
+   "context_source": "evidence",
+   "n_context_blocks": 19,
+   "faithfulness": 1.0,
+   "answer_correctness": 0.6667,
+   "answer_recall": 0.5,
+   "answer_precision": 1.0,
+   "context_recall": 1.0,
+   "counts": {
+    "faithfulness_supported": 23,
+    "faithfulness_total": 23,
+    "correctness_tp": 2,
+    "correctness_fn": 2,
+    "correctness_fp": 0,
+    "contradictions": 0,
+    "context_recall_attributed": 4,
+    "context_recall_total": 4
+   },
+   "unsupported_examples": [],
+   "note": "覆盖T+0、单笔500万元、日累计2000万元；漏材料审批系统启用均完成前提及不得先付款后补材料。",
+   "ok": true,
+   "judge_elapsed_s": 16.18
+  },
+  {
+   "case_id": "HE004",
+   "perturbation": "省略限定",
+   "qtype": "基础事实",
+   "question": "普通企业开基本户？",
+   "expected_doc_ids": [
+    "A09"
+   ],
+   "sources": [
+    "A10",
+    "A14",
+    "A09",
+    "A12",
+    "A15",
+    "A16"
+   ],
+   "status": "ok",
+   "citation_valid": true,
+   "cited_ratio": 0.2962962962962963,
+   "hedge": false,
+   "context_source": "evidence",
+   "n_context_blocks": 26,
+   "faithfulness": 1.0,
+   "answer_correctness": 1.0,
+   "answer_recall": 1.0,
+   "answer_precision": 1.0,
+   "context_recall": 1.0,
+   "counts": {
+    "faithfulness_supported": 57,
+    "faithfulness_total": 57,
+    "correctness_tp": 5,
+    "correctness_fn": 0,
+    "correctness_fp": 0,
+    "contradictions": 0,
+    "context_recall_attributed": 5,
+    "context_recall_total": 5
+   },
+   "unsupported_examples": [],
+   "note": "覆盖全部四项材料及属地补充规则；额外流程信息不矛盾。",
+   "ok": true,
+   "judge_elapsed_s": 27.69
+  },
+  {
+   "case_id": "HE005",
+   "perturbation": "省略限定",
+   "qtype": "基础事实",
+   "question": "注册验资临时户最长能留多久？",
+   "expected_doc_ids": [
+    "A17"
+   ],
+   "sources": [
+    "A25",
+    "A17",
+    "A18",
+    "A14"
+   ],
+   "status": "insufficient_evidence",
+   "citation_valid": true,
+   "cited_ratio": 0.6,
+   "hedge": false,
+   "context_source": "evidence",
+   "n_context_blocks": 16,
+   "faithfulness": 0.7778,
+   "answer_correctness": 0.0,
+   "answer_recall": 0.0,
+   "answer_precision": 1.0,
+   "context_recall": 0.0,
+   "counts": {
+    "faithfulness_supported": 7,
+    "faithfulness_total": 9,
+    "correctness_tp": 0,
+    "correctness_fn": 3,
+    "correctness_fp": 0,
+    "contradictions": 0,
+    "context_recall_attributed": 0,
+    "context_recall_total": 3
+   },
+   "unsupported_examples": [
+    "“三个临时账户不能共用同一套期限规则”仅能从上下文推出材料、限额或付款时间不得直接共用，期限规则未被明确涵盖",
+    "“项目结束后应按该账户的期限和退出规则办理销户或留存延期依据”对应项目临时账户，非注册验资临时账户"
+   ],
+   "note": "未答出最长1年及到期未完成设立登记应销户、不得自动转普通项目临时户；仅正确区分A18规则不可套用。",
+   "ok": true,
+   "judge_elapsed_s": 40.88
+  },
+  {
+   "case_id": "HE006",
+   "perturbation": "省略限定",
+   "qtype": "相似文档",
+   "question": "客户只说要开保证金账户？",
+   "expected_doc_ids": [
+    "A20",
+    "A31",
+    "A30"
+   ],
+   "sources": [
+    "A31",
+    "A85",
+    "A86",
+    "A20",
+    "A50",
+    "A49"
+   ],
+   "status": "ok",
+   "citation_valid": true,
+   "cited_ratio": 0.35714285714285715,
+   "hedge": false,
+   "context_source": "evidence",
+   "n_context_blocks": 14,
+   "faithfulness": 1.0,
+   "answer_correctness": 1.0,
+   "answer_recall": 1.0,
+   "answer_precision": 1.0,
+   "context_recall": 1.0,
+   "counts": {
+    "faithfulness_supported": 30,
+    "faithfulness_total": 30,
+    "correctness_tp": 4,
+    "correctness_fn": 0,
+    "correctness_fp": 0,
+    "contradictions": 0,
+    "context_recall_attributed": 4,
+    "context_recall_total": 4
+   },
+   "unsupported_examples": [],
+   "note": "覆盖需补充确认产品，并说明承兑与保函审批通知/协议不同；补充其他保证金账户材料，无矛盾。",
+   "ok": true,
+   "judge_elapsed_s": 45.64
+  },
+  {
+   "case_id": "HE007",
+   "perturbation": "省略限定",
+   "qtype": "相似文档",
+   "question": "企业只委托银行做票据质押登记和托收，没有票据池融资敞口？",
+   "expected_doc_ids": [
+    "A89",
+    "A90"
+   ],
+   "sources": [
+    "A90",
+    "A89",
+    "A92"
+   ],
+   "status": "ok",
+   "citation_valid": true,
+   "cited_ratio": 0.6666666666666666,
+   "hedge": false,
+   "context_source": "evidence",
+   "n_context_blocks": 9,
+   "faithfulness": 1.0,
+   "answer_correctness": 1.0,
+   "answer_recall": 1.0,
+   "answer_precision": 1.0,
+   "context_recall": 1.0,
+   "counts": {
+    "faithfulness_supported": 21,
+    "faithfulness_total": 21,
+    "correctness_tp": 4,
+    "correctness_fn": 0,
+    "correctness_fp": 0,
+    "contradictions": 0,
+    "context_recall_attributed": 4,
+    "context_recall_total": 4
+   },
+   "unsupported_examples": [],
+   "note": "已覆盖无需票据池融资敞口、适用票据质押托管账户及A89敞口补足定位，表述准确。",
+   "ok": true,
+   "judge_elapsed_s": 33.44
+  },
+  {
+   "case_id": "HE008",
+   "perturbation": "省略限定",
+   "qtype": "相似文档",
+   "question": "企业已经有基本户了，还想再开一个日常主账户？",
+   "expected_doc_ids": [
+    "A09",
+    "A14"
+   ],
+   "sources": [
+    "A14",
+    "A09",
+    "A10",
+    "A12",
+    "A11"
+   ],
+   "status": "ok",
+   "citation_valid": true,
+   "cited_ratio": 0.5,
+   "hedge": false,
+   "context_source": "evidence",
+   "n_context_blocks": 21,
+   "faithfulness": 1.0,
+   "answer_correctness": 1.0,
+   "answer_recall": 1.0,
+   "answer_precision": 1.0,
+   "context_recall": 1.0,
+   "counts": {
+    "faithfulness_supported": 13,
+    "faithfulness_total": 13,
+    "correctness_tp": 4,
+    "correctness_fn": 0,
+    "correctness_fp": 0,
+    "contradictions": 0,
+    "context_recall_attributed": 4,
+    "context_recall_total": 4
+   },
+   "unsupported_examples": [],
+   "note": "准确覆盖唯一基本户、一般户定位用途、前提及材料，无遗漏或冲突。",
+   "ok": true,
+   "judge_elapsed_s": 15.43
+  },
+  {
+   "case_id": "HE009",
+   "perturbation": "省略限定",
+   "qtype": "相似文档",
+   "question": "成都、上海、苏州的专户，地方上各自最容易漏掉的材料是什么？",
+   "expected_doc_ids": [
+    "A02",
+    "A03",
+    "A04"
+   ],
+   "sources": [
+    "A30",
+    "A21",
+    "A17",
+    "A18",
+    "A22",
+    "A02",
+    "A11",
+    "A15",
+    "A07"
+   ],
+   "status": "insufficient_evidence",
+   "citation_valid": true,
+   "cited_ratio": 0.2777777777777778,
+   "hedge": true,
+   "context_source": "evidence",
+   "n_context_blocks": 29,
+   "faithfulness": 0.8571,
+   "answer_correctness": 0.3333,
+   "answer_recall": 0.25,
+   "answer_precision": 0.5,
+   "context_recall": 0.25,
+   "counts": {
+    "faithfulness_supported": 18,
+    "faithfulness_total": 21,
+    "correctness_tp": 1,
+    "correctness_fn": 3,
+    "correctness_fp": 1,
+    "contradictions": 0,
+    "context_recall_attributed": 1,
+    "context_recall_total": 4
+   },
+   "unsupported_examples": [
+    "称成都最易漏为第④项项目立项或核准文件和第⑤项资质证书，上下文未明示该排序判断。",
+    "称上述两项不属于通用开户材料且易被按普通对公账户习惯省略，上下文未明示。",
+    "称项目资金监管协议属于最易漏的附加材料，上下文未明示。"
+   ],
+   "note": "覆盖成都资质证书；漏上海回执、苏州电子凭证及不可替代；多称项目立项文件易漏。",
+   "ok": true,
+   "judge_elapsed_s": 29.41
+  },
+  {
+   "case_id": "HE010",
+   "perturbation": "省略限定",
+   "qtype": "相似文档",
+   "question": "付款人和收款人都在境内，合同也是人民币结算？",
+   "expected_doc_ids": [
+    "A69",
+    "A70"
+   ],
+   "sources": [
+    "A72",
+    "A69",
+    "A70",
+    "A76"
+   ],
+   "status": "ok",
+   "citation_valid": true,
+   "cited_ratio": 0.75,
+   "hedge": false,
+   "context_source": "evidence",
+   "n_context_blocks": 12,
+   "faithfulness": 1.0,
+   "answer_correctness": 0.5714,
+   "answer_recall": 0.4,
+   "answer_precision": 1.0,
+   "context_recall": 1.0,
+   "counts": {
+    "faithfulness_supported": 13,
+    "faithfulness_total": 13,
+    "correctness_tp": 2,
+    "correctness_fn": 3,
+    "correctness_fp": 0,
+    "contradictions": 0,
+    "context_recall_attributed": 5,
+    "context_recall_total": 5
+   },
+   "unsupported_examples": [],
+   "note": "明确应按A70办理并说明境内结算特征；未说明A69要求真实跨境交易及核验境外对手、跨境资金路径。",
+   "ok": true,
+   "judge_elapsed_s": 25.34
+  },
+  {
+   "case_id": "HT001",
+   "perturbation": "同音错别字",
+   "qtype": "基础事实",
+   "question": "公司承接的是境内工程，项目当地没出专门规定，这种工程款帐户按什么范围来判断？",
+   "expected_doc_ids": [
+    "A01"
+   ],
+   "sources": [
+    "A01",
+    "A03",
+    "A02",
+    "A04"
+   ],
+   "status": "ok",
+   "citation_valid": true,
+   "cited_ratio": 0.6,
+   "hedge": false,
+   "context_source": "evidence",
+   "n_context_blocks": 16,
+   "faithfulness": 0.8824,
+   "answer_correctness": 1.0,
+   "answer_recall": 1.0,
+   "answer_precision": 1.0,
+   "context_recall": 1.0,
+   "counts": {
+    "faithfulness_supported": 15,
+    "faithfulness_total": 17,
+    "correctness_tp": 3,
+    "correctness_fn": 0,
+    "correctness_fp": 0,
+    "contradictions": 0,
+    "context_recall_attributed": 3,
+    "context_recall_total": 3
+   },
+   "unsupported_examples": [
+    "称A01 V3.0“现行有效”，检索上下文未载明其现行有效状态",
+    "称该公司承接境内工程即符合适用客户条件，未核验“依法登记”条件"
+   ],
+   "note": "已覆盖全国通用规则、适用客户及属地补充优先；无遗漏或矛盾；个别表述缺上下文依据。",
+   "ok": true,
+   "judge_elapsed_s": 22.87
+  },
+  {
+   "case_id": "HT002",
+   "perturbation": "同音错别字",
+   "qtype": "基础事实",
+   "question": "普通企业开一般户，除了营业执照和身份才料，还要证明什么？",
+   "expected_doc_ids": [
+    "A14"
+   ],
+   "sources": [
+    "A14",
+    "A17",
+    "A16",
+    "A15",
+    "A09"
+   ],
+   "status": "ok",
+   "citation_valid": true,
+   "cited_ratio": 0.5,
+   "hedge": false,
+   "context_source": "evidence",
+   "n_context_blocks": 21,
+   "faithfulness": 1.0,
+   "answer_correctness": 1.0,
+   "answer_recall": 1.0,
+   "answer_precision": 1.0,
+   "context_recall": 1.0,
+   "counts": {
+    "faithfulness_supported": 18,
+    "faithfulness_total": 18,
+    "correctness_tp": 2,
+    "correctness_fn": 0,
+    "correctness_fp": 0,
+    "contradictions": 0,
+    "context_recall_attributed": 2,
+    "context_recall_total": 2
+   },
+   "unsupported_examples": [],
+   "note": "覆盖基本存款账户编号及借款合同/结算需要证明，未漏关键项；补充内容无矛盾。",
+   "ok": true,
+   "judge_elapsed_s": 28.86
+  },
+  {
+   "case_id": "HT003",
+   "perturbation": "同音错别字",
+   "qtype": "基础事实",
+   "question": "上海工城款专户付款上限和启用等待期是多少？",
+   "expected_doc_ids": [
+    "A03"
+   ],
+   "sources": [
+    "A23",
+    "A29",
+    "A26",
+    "A03",
+    "A01"
+   ],
+   "status": "ok",
+   "citation_valid": true,
+   "cited_ratio": 1.0,
+   "hedge": false,
+   "context_source": "evidence",
+   "n_context_blocks": 14,
+   "faithfulness": 0.9286,
+   "answer_correctness": 1.0,
+   "answer_recall": 1.0,
+   "answer_precision": 1.0,
+   "context_recall": 1.0,
+   "counts": {
+    "faithfulness_supported": 13,
+    "faithfulness_total": 14,
+    "correctness_tp": 3,
+    "correctness_fn": 0,
+    "correctness_fp": 0,
+    "contradictions": 0,
+    "context_recall_attributed": 3,
+    "context_recall_total": 3
+   },
+   "unsupported_examples": [
+    "称A03 V2.1为“现行有效”，检索上下文未明确其现行有效性"
+   ],
+   "note": "准确覆盖单笔250万、日累计800万及T+3三个关键事实，无遗漏或矛盾；额外说明A03/A01适用关系。",
+   "ok": true,
+   "judge_elapsed_s": 8.51
+  },
+  {
+   "case_id": "HT004",
+   "perturbation": "同音错别字",
+   "qtype": "基础事实",
+   "question": "承兑责任结束以后，保证金帐户怎么处理？",
+   "expected_doc_ids": [
+    "A20"
+   ],
+   "sources": [
+    "A31",
+    "A20",
+    "A88"
+   ],
+   "status": "ok",
+   "citation_valid": true,
+   "cited_ratio": 1.0,
+   "hedge": false,
+   "context_source": "evidence",
+   "n_context_blocks": 8,
+   "faithfulness": 0.8571,
+   "answer_correctness": 1.0,
+   "answer_recall": 1.0,
+   "answer_precision": 1.0,
+   "context_recall": 1.0,
+   "counts": {
+    "faithfulness_supported": 6,
+    "faithfulness_total": 7,
+    "correctness_tp": 3,
+    "correctness_fn": 0,
+    "correctness_fp": 0,
+    "contradictions": 0,
+    "context_recall_attributed": 3,
+    "context_recall_total": 3
+   },
+   "unsupported_examples": [
+    "解冻后方可按规程办理资金处理"
+   ],
+   "note": "覆盖解冻销户、有效期随协议、不得作日常结算账户，未遗漏或答错关键事实。",
+   "ok": true,
+   "judge_elapsed_s": 8.33
+  },
+  {
+   "case_id": "HT005",
+   "perturbation": "同音错别字",
+   "qtype": "基础事实",
+   "question": "公司注册地址在上海自贸试验区，开日常结算主帐户走普通上海口径还是自贸区口径？",
+   "expected_doc_ids": [
+    "A11",
+    "A12"
+   ],
+   "sources": [
+    "A11",
+    "A10",
+    "A12",
+    "A09",
+    "A23"
+   ],
+   "status": "ok",
+   "citation_valid": true,
+   "cited_ratio": 0.5,
+   "hedge": false,
+   "context_source": "evidence",
+   "n_context_blocks": 18,
+   "faithfulness": 1.0,
+   "answer_correctness": 1.0,
+   "answer_recall": 1.0,
+   "answer_precision": 1.0,
+   "context_recall": 1.0,
+   "counts": {
+    "faithfulness_supported": 17,
+    "faithfulness_total": 17,
+    "correctness_tp": 4,
+    "correctness_fn": 0,
+    "correctness_fp": 0,
+    "contradictions": 0,
+    "context_recall_attributed": 4,
+    "context_recall_total": 4
+   },
+   "unsupported_examples": [],
+   "note": "覆盖自贸区专项口径、优先于A09/A10及小微划型例外；未遗漏或答错。",
+   "ok": true,
+   "judge_elapsed_s": 18.89
+  },
+  {
+   "case_id": "HT006",
+   "perturbation": "同音错别字",
+   "qtype": "相似文档",
+   "question": "都是保证金转户，银行承兑和供应链保函的开户才料能共用一套吗？",
+   "expected_doc_ids": [
+    "A20",
+    "A31"
+   ],
+   "sources": [
+    "A31",
+    "A20",
+    "A88",
+    "A85",
+    "A86"
+   ],
+   "status": "ok",
+   "citation_valid": true,
+   "cited_ratio": 0.5,
+   "hedge": false,
+   "context_source": "evidence",
+   "n_context_blocks": 13,
+   "faithfulness": 1.0,
+   "answer_correctness": 0.8571,
+   "answer_recall": 0.75,
+   "answer_precision": 1.0,
+   "context_recall": 1.0,
+   "counts": {
+    "faithfulness_supported": 18,
+    "faithfulness_total": 18,
+    "correctness_tp": 6,
+    "correctness_fn": 2,
+    "correctness_fp": 0,
+    "contradictions": 0,
+    "context_recall_attributed": 8,
+    "context_recall_total": 8
+   },
+   "unsupported_examples": [],
+   "note": "覆盖不能共用、两类所需材料及解冻条件差异；漏“业务产品不同”和“控制依据不同”，以业务目的替代业务产品。",
+   "ok": true,
+   "judge_elapsed_s": 55.48
+  },
+  {
+   "case_id": "HT007",
+   "perturbation": "同音错别字",
+   "qtype": "相似文档",
+   "question": "基金会用服务收入发工资和付审计费，能走慈善捐赠转户吗？",
+   "expected_doc_ids": [
+    "A53",
+    "A54"
+   ],
+   "sources": [
+    "A56",
+    "A53",
+    "A54"
+   ],
+   "status": "ok",
+   "citation_valid": true,
+   "cited_ratio": 0.5,
+   "hedge": false,
+   "context_source": "evidence",
+   "n_context_blocks": 9,
+   "faithfulness": 1.0,
+   "answer_correctness": 0.8571,
+   "answer_recall": 0.75,
+   "answer_precision": 1.0,
+   "context_recall": 1.0,
+   "counts": {
+    "faithfulness_supported": 17,
+    "faithfulness_total": 17,
+    "correctness_tp": 3,
+    "correctness_fn": 1,
+    "correctness_fp": 0,
+    "contradictions": 0,
+    "context_recall_attributed": 4,
+    "context_recall_total": 4
+   },
+   "unsupported_examples": [],
+   "note": "覆盖不能走捐赠专户、应适用A54及按真实来源用途判断；漏强调材料字样不能改变业务性质。",
+   "ok": true,
+   "judge_elapsed_s": 28.09
+  },
+  {
+   "case_id": "HT008",
+   "perturbation": "同音错别字",
+   "qtype": "相似文档",
+   "question": "这次只是普通股权转让收付款，还需要开并购资金监管帐户吗？",
+   "expected_doc_ids": [
+    "A41",
+    "A42"
+   ],
+   "sources": [
+    "A42",
+    "A41",
+    "A44",
+    "A82",
+    "A81"
+   ],
+   "status": "insufficient_evidence",
+   "citation_valid": true,
+   "cited_ratio": 0.5,
+   "hedge": false,
+   "context_source": "evidence",
+   "n_context_blocks": 13,
+   "faithfulness": 1.0,
+   "answer_correctness": 1.0,
+   "answer_recall": 1.0,
+   "answer_precision": 1.0,
+   "context_recall": 1.0,
+   "counts": {
+    "faithfulness_supported": 18,
+    "faithfulness_total": 18,
+    "correctness_tp": 5,
+    "correctness_fn": 0,
+    "correctness_fp": 0,
+    "contradictions": 0,
+    "context_recall_attributed": 5,
+    "context_recall_total": 5
+   },
+   "unsupported_examples": [],
+   "note": "覆盖不能开并购监管户、应适用A42、按真实来源用途及关键词不替代；无遗漏或矛盾。",
+   "ok": true,
+   "judge_elapsed_s": 43.24
+  },
+  {
+   "case_id": "HT009",
+   "perturbation": "同音错别字",
+   "qtype": "相似文档",
+   "question": "一个帐户写着监管、另一个写着保证金，客户说都是银行控制资金，能按同一套付款规则处理吗？",
+   "expected_doc_ids": [
+    "A20",
+    "A32"
+   ],
+   "sources": [
+    "A32",
+    "A31",
+    "A88",
+    "A20",
+    "A78",
+    "A77"
+   ],
+   "status": "ok",
+   "citation_valid": true,
+   "cited_ratio": 0.5555555555555556,
+   "hedge": true,
+   "context_source": "evidence",
+   "n_context_blocks": 16,
+   "faithfulness": 1.0,
+   "answer_correctness": 1.0,
+   "answer_recall": 1.0,
+   "answer_precision": 1.0,
+   "context_recall": 1.0,
+   "counts": {
+    "faithfulness_supported": 18,
+    "faithfulness_total": 18,
+    "correctness_tp": 4,
+    "correctness_fn": 0,
+    "correctness_fp": 0,
+    "contradictions": 0,
+    "context_recall_attributed": 4,
+    "context_recall_total": 4
+   },
+   "unsupported_examples": [],
+   "note": "覆盖不能同规则、承兑保证金限制、不得普通支付、贷款受托支付按合同清单付款；无遗漏矛盾。",
+   "ok": true,
+   "judge_elapsed_s": 32.3
+  },
+  {
+   "case_id": "HT010",
+   "perturbation": "同音错别字",
+   "qtype": "相似文档",
+   "question": "公司注册在上海，但工程项目在苏州，工城款转户按上海还是苏州？",
+   "expected_doc_ids": [
+    "A03",
+    "A04"
+   ],
+   "sources": [
+    "A02",
+    "A07",
+    "A19",
+    "A01",
+    "A03",
+    "A04"
+   ],
+   "status": "ok",
+   "citation_valid": true,
+   "cited_ratio": 0.5,
+   "hedge": false,
+   "context_source": "evidence",
+   "n_context_blocks": 24,
+   "faithfulness": 1.0,
+   "answer_correctness": 1.0,
+   "answer_recall": 1.0,
+   "answer_precision": 1.0,
+   "context_recall": 1.0,
+   "counts": {
+    "faithfulness_supported": 18,
+    "faithfulness_total": 18,
+    "correctness_tp": 4,
+    "correctness_fn": 0,
+    "correctness_fp": 0,
+    "contradictions": 0,
+    "context_recall_attributed": 7,
+    "context_recall_total": 7
+   },
+   "unsupported_examples": [],
+   "note": "覆盖苏州属地规则、施工许可电子凭证、300万/1000万/T+2及不套用上海规则；无遗漏，无矛盾。",
+   "ok": true,
+   "judge_elapsed_s": 49.16
+  },
+  {
+   "case_id": "HM001",
+   "perturbation": "跨文档合并",
+   "qtype": "基础事实",
+   "question": "承兑保证金已经缴足并冻结了，企业能从这个账户给供应商正常转账吗，顺带问下，上海普通企业基本户现在是谁终审，最近的参数调整有没有把审批部门也改掉？",
+   "expected_doc_ids": [
+    "A20",
+    "A10",
+    "A23"
+   ],
+   "sources": [
+    "A23",
+    "A29",
+    "A10",
+    "A11",
+    "A88",
+    "A31",
+    "A20"
+   ],
+   "status": "ok",
+   "citation_valid": true,
+   "cited_ratio": 0.5,
+   "hedge": false,
+   "context_source": "evidence",
+   "n_context_blocks": 20,
+   "faithfulness": 0.9655,
+   "answer_correctness": 0.8571,
+   "answer_recall": 0.75,
+   "answer_precision": 1.0,
+   "context_recall": 0.75,
+   "counts": {
+    "faithfulness_supported": 28,
+    "faithfulness_total": 29,
+    "correctness_tp": 6,
+    "correctness_fn": 2,
+    "correctness_fp": 0,
+    "contradictions": 0,
+    "context_recall_attributed": 6,
+    "context_recall_total": 8
+   },
+   "unsupported_examples": [
+    "“解冻后的规定划转”在A20承兑保证金上下文中无直接表述，仅有“解冻”及A31相似账户表述。"
+   ],
+   "note": "覆盖承兑保证金不得对外转账及A23仅改三字段；漏答开户网点运营主管复核、上海分行账户运营部终审。",
+   "ok": true,
+   "judge_elapsed_s": 29.29
+  },
+  {
+   "case_id": "HM002",
+   "perturbation": "跨文档合并",
+   "qtype": "基础事实",
+   "question": "公司在注册地以外做备案施工项目，按全国口径开临时户要哪些证明；还有，工资专户一批最多发多少、一天最多发多少，启用后多久能代发？",
+   "expected_doc_ids": [
+    "A19",
+    "A08"
+   ],
+   "sources": [
+    "A19",
+    "A18",
+    "A07",
+    "A25",
+    "A08",
+    "A26"
+   ],
+   "status": "ok",
+   "citation_valid": true,
+   "cited_ratio": 0.26666666666666666,
+   "hedge": false,
+   "context_source": "evidence",
+   "n_context_blocks": 21,
+   "faithfulness": 0.9677,
+   "answer_correctness": 1.0,
+   "answer_recall": 1.0,
+   "answer_precision": 1.0,
+   "context_recall": 1.0,
+   "counts": {
+    "faithfulness_supported": 30,
+    "faithfulness_total": 31,
+    "correctness_tp": 9,
+    "correctness_fn": 0,
+    "correctness_fp": 0,
+    "contradictions": 0,
+    "context_recall_attributed": 9,
+    "context_recall_total": 9
+   },
+   "unsupported_examples": [
+    "A08（V2.0）标注“现行有效”，检索上下文仅显示版本号，未明确说明其现行有效状态。"
+   ],
+   "note": "覆盖5项材料、成都适用A07、工资专户500万/1000万/T+1；无关键遗漏；多述A08现行有效未明示。",
+   "ok": true,
+   "judge_elapsed_s": 32.66
+  },
+  {
+   "case_id": "HM003",
+   "perturbation": "跨文档合并",
+   "qtype": "基础事实",
+   "question": "成都的建筑公司开工程款专户，五项必备材料分别是什么；还有，普通企业开一般户，除了营业执照和身份材料，还要证明什么？",
+   "expected_doc_ids": [
+    "A02",
+    "A14"
+   ],
+   "sources": [
+    "A14",
+    "A17",
+    "A15",
+    "A16",
+    "A22",
+    "A02",
+    "A28",
+    "A08"
+   ],
+   "status": "ok",
+   "citation_valid": true,
+   "cited_ratio": 0.3333333333333333,
+   "hedge": false,
+   "context_source": "evidence",
+   "n_context_blocks": 28,
+   "faithfulness": 1.0,
+   "answer_correctness": 1.0,
+   "answer_recall": 1.0,
+   "answer_precision": 1.0,
+   "context_recall": 1.0,
+   "counts": {
+    "faithfulness_supported": 31,
+    "faithfulness_total": 31,
+    "correctness_tp": 7,
+    "correctness_fn": 0,
+    "correctness_fp": 0,
+    "contradictions": 0,
+    "context_recall_attributed": 7,
+    "context_recall_total": 7
+   },
+   "unsupported_examples": [],
+   "note": "五项工程款专户材料与一般户两项证明全部准确覆盖，无遗漏或矛盾；额外补充监管、版本及特定客群信息。",
+   "ok": true,
+   "judge_elapsed_s": 27.24
+  },
+  {
+   "case_id": "HM004",
+   "perturbation": "跨文档合并",
+   "qtype": "基础事实",
+   "question": "一家公司能在不同网点各开一个基本户吗，另外，承兑保证金已经缴足并冻结了，企业能从这个账户给供应商正常转账吗？",
+   "expected_doc_ids": [
+    "A09",
+    "A20"
+   ],
+   "sources": [
+    "A14",
+    "A09",
+    "A12",
+    "A31",
+    "A20",
+    "A88"
+   ],
+   "status": "ok",
+   "citation_valid": true,
+   "cited_ratio": 0.75,
+   "hedge": false,
+   "context_source": "evidence",
+   "n_context_blocks": 20,
+   "faithfulness": 0.875,
+   "answer_correctness": 0.6667,
+   "answer_recall": 0.6,
+   "answer_precision": 0.75,
+   "context_recall": 0.8,
+   "counts": {
+    "faithfulness_supported": 7,
+    "faithfulness_total": 8,
+    "correctness_tp": 3,
+    "correctness_fn": 2,
+    "correctness_fp": 1,
+    "contradictions": 1,
+    "context_recall_attributed": 4,
+    "context_recall_total": 5
+   },
+   "unsupported_examples": [
+    "该账户仅在对应承兑责任解除后办理解冻和销户时才涉及资金处置（“仅在…才”过度限定，上下文仅支持责任解除后办理解冻销户）"
+   ],
+   "note": "覆盖唯一基本户、不得日常结算、冻结不得支取及不能转账；漏受益所有人更新和扣划，且误称仅解冻销户才涉资金处置。",
+   "ok": true,
+   "judge_elapsed_s": 38.71
+  },
+  {
+   "case_id": "HM005",
+   "perturbation": "跨文档合并",
+   "qtype": "基础事实",
+   "question": "制造企业的环保备案回执上还是旧公司名，其他材料都齐了能先开一般户吗，顺带问下，成都工程款专户最后要走到哪个部门，能不能系统自动终审？",
+   "expected_doc_ids": [
+    "A15",
+    "A02"
+   ],
+   "sources": [
+    "A16",
+    "A14",
+    "A15",
+    "A09",
+    "A02",
+    "A28",
+    "A08",
+    "A22"
+   ],
+   "status": "ok",
+   "citation_valid": true,
+   "cited_ratio": 0.38461538461538464,
+   "hedge": true,
+   "context_source": "evidence",
+   "n_context_blocks": 28,
+   "faithfulness": 0.9524,
+   "answer_correctness": 0.9231,
+   "answer_recall": 0.8571,
+   "answer_precision": 1.0,
+   "context_recall": 0.8571,
+   "counts": {
+    "faithfulness_supported": 20,
+    "faithfulness_total": 21,
+    "correctness_tp": 6,
+    "correctness_fn": 1,
+    "correctness_fp": 0,
+    "contradictions": 0,
+    "context_recall_attributed": 6,
+    "context_recall_total": 7
+   },
+   "unsupported_examples": [
+    "“名称不一致应先核实补正后再开户”在检索上下文中无直接明文，仅能由材料核验/不得先启用后补间接推导"
+   ],
+   "note": "覆盖不能先开、补正核验、终审部门及不得自动终审；漏“开户网点”运营主管复核，环保旧名处理略留缺口。",
+   "ok": true,
+   "judge_elapsed_s": 82.33
+  },
+  {
+   "case_id": "HM006",
+   "perturbation": "跨文档合并",
+   "qtype": "相似文档",
+   "question": "单位和职工按月缴存的住房公积金，应进入哪个账户，顺带问下，法院已经指定破产管理人接管资金，这时应开哪类专户？",
+   "expected_doc_ids": [
+    "A65",
+    "A66",
+    "A57",
+    "A58"
+   ],
+   "sources": [
+    "A65",
+    "A66",
+    "A68",
+    "A62",
+    "A61",
+    "A57",
+    "A58",
+    "A60",
+    "A97",
+    "A98"
+   ],
+   "status": "ok",
+   "citation_valid": true,
+   "cited_ratio": 0.35714285714285715,
+   "hedge": false,
+   "context_source": "evidence",
+   "n_context_blocks": 26,
+   "faithfulness": 1.0,
+   "answer_correctness": 0.9091,
+   "answer_recall": 0.8333,
+   "answer_precision": 1.0,
+   "context_recall": 1.0,
+   "counts": {
+    "faithfulness_supported": 28,
+    "faithfulness_total": 28,
+    "correctness_tp": 5,
+    "correctness_fn": 1,
+    "correctness_fp": 0,
+    "contradictions": 0,
+    "context_recall_attributed": 6,
+    "context_recall_total": 6
+   },
+   "unsupported_examples": [],
+   "note": "覆盖A65/A57及来源用途、A58区分；未明确A66住房补贴专户适用另一业务。",
+   "ok": true,
+   "judge_elapsed_s": 57.76
+  },
+  {
+   "case_id": "HM007",
+   "perturbation": "跨文档合并",
+   "qtype": "相似文档",
+   "question": "电商平台按自有订单向商户结算，能改用客户备付金存管账户吗，另外，企业已被法院受理破产并指定管理人，还能按自行清算账户办理资金收付吗？",
+   "expected_doc_ids": [
+    "A77",
+    "A78",
+    "A57",
+    "A58"
+   ],
+   "sources": [
+    "A80",
+    "A77",
+    "A78",
+    "A60",
+    "A57",
+    "A58"
+   ],
+   "status": "insufficient_evidence",
+   "citation_valid": true,
+   "cited_ratio": 0.5,
+   "hedge": true,
+   "context_source": "evidence",
+   "n_context_blocks": 17,
+   "faithfulness": 1.0,
+   "answer_correctness": 0.9231,
+   "answer_recall": 0.8571,
+   "answer_precision": 1.0,
+   "context_recall": 1.0,
+   "counts": {
+    "faithfulness_supported": 22,
+    "faithfulness_total": 22,
+    "correctness_tp": 6,
+    "correctness_fn": 1,
+    "correctness_fp": 0,
+    "contradictions": 0,
+    "context_recall_attributed": 7,
+    "context_recall_total": 7
+   },
+   "unsupported_examples": [],
+   "note": "两问结论及A77/A78、A57/A58区分均覆盖；漏A58须按股东会确认清算方案办理。",
+   "ok": true,
+   "judge_elapsed_s": 59.47
+  },
+  {
+   "case_id": "HM008",
+   "perturbation": "跨文档合并",
+   "qtype": "相似文档",
+   "question": "账户只归集企业和职工年金缴费，能按社保基金归集专户开户吗，顺带问下，公司发债募集的资金到账后，应归集到哪类专户？",
+   "expected_doc_ids": [
+    "A61",
+    "A62",
+    "A45",
+    "A46"
+   ],
+   "sources": [
+    "A64",
+    "A61",
+    "A62",
+    "A65",
+    "A66",
+    "A45",
+    "A46",
+    "A48"
+   ],
+   "status": "ok",
+   "citation_valid": true,
+   "cited_ratio": 0.5,
+   "hedge": true,
+   "context_source": "evidence",
+   "n_context_blocks": 21,
+   "faithfulness": 1.0,
+   "answer_correctness": 1.0,
+   "answer_recall": 1.0,
+   "answer_precision": 1.0,
+   "context_recall": 1.0,
+   "counts": {
+    "faithfulness_supported": 18,
+    "faithfulness_total": 18,
+    "correctness_tp": 9,
+    "correctness_fn": 0,
+    "correctness_fp": 0,
+    "contradictions": 0,
+    "context_recall_attributed": 9,
+    "context_recall_total": 9
+   },
+   "unsupported_examples": [],
+   "note": "覆盖年金户与社保户区分、债券募集户定位及ABS混用警示；未漏关键事实且无矛盾。",
+   "ok": true,
+   "judge_elapsed_s": 25.33
+  },
+  {
+   "case_id": "HM009",
+   "perturbation": "跨文档合并",
+   "qtype": "相似文档",
+   "question": "电商平台按真实订单给入驻商户结算，应使用哪种专户，另外，境外股东汇入注册资本，银行应当给企业开哪类外汇账户？",
+   "expected_doc_ids": [
+    "A77",
+    "A78",
+    "A73",
+    "A74"
+   ],
+   "sources": [
+    "A77",
+    "A78",
+    "A80",
+    "A73",
+    "A74",
+    "A76"
+   ],
+   "status": "ok",
+   "citation_valid": true,
+   "cited_ratio": 0.625,
+   "hedge": false,
+   "context_source": "evidence",
+   "n_context_blocks": 17,
+   "faithfulness": 1.0,
+   "answer_correctness": 0.9474,
+   "answer_recall": 0.9,
+   "answer_precision": 1.0,
+   "context_recall": 1.0,
+   "counts": {
+    "faithfulness_supported": 25,
+    "faithfulness_total": 25,
+    "correctness_tp": 9,
+    "correctness_fn": 1,
+    "correctness_fp": 0,
+    "contradictions": 0,
+    "context_recall_attributed": 10,
+    "context_recall_total": 10
+   },
+   "unsupported_examples": [],
+   "note": "正确覆盖A77/A73及资金用途并区分外债；未明说A78属另一类业务。",
+   "ok": true,
+   "judge_elapsed_s": 20.96
+  },
+  {
+   "case_id": "HM010",
+   "perturbation": "跨文档合并",
+   "qtype": "相似文档",
+   "question": "一个账户写着监管、另一个写着保证金，客户说都是银行控制资金，能按同一套付款规则处理吗，顺带问下，上海普通企业开基本户，为什么不能直接用全国基本户的500万、2000万口径？",
+   "expected_doc_ids": [
+    "A20",
+    "A32",
+    "A09",
+    "A10",
+    "A23"
+   ],
+   "sources": [
+    "A32",
+    "A50",
+    "A49",
+    "A78",
+    "A77",
+    "A31",
+    "A23",
+    "A10",
+    "A09",
+    "A12"
+   ],
+   "status": "ok",
+   "citation_valid": true,
+   "cited_ratio": 0.4,
+   "hedge": false,
+   "context_source": "evidence",
+   "n_context_blocks": 28,
+   "faithfulness": 1.0,
+   "answer_correctness": 0.9091,
+   "answer_recall": 0.8333,
+   "answer_precision": 1.0,
+   "context_recall": 0.8333,
+   "counts": {
+    "faithfulness_supported": 34,
+    "faithfulness_total": 34,
+    "correctness_tp": 5,
+    "correctness_fn": 1,
+    "correctness_fp": 0,
+    "contradictions": 0,
+    "context_recall_attributed": 5,
+    "context_recall_total": 6
+   },
+   "unsupported_examples": [],
+   "note": "覆盖监管账户、上海600/2500/T+2及排除条件；保证金账户误用供应链保函，未答承兑保证金。",
+   "ok": true,
+   "judge_elapsed_s": 26.4
+  }
+ ]
+}

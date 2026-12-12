@@ -36,7 +36,8 @@ data/eval/reports/
 ### 1. `overview/` —— 总台账与综述
 | 文件 | 说明 |
 |---|---|
-| `experiment_ledger.md` | 全项目实验总台账（含全部正/负向实验编号） |
+| **`thesis_experiment_summary.md`** | **毕设实验总览主表**：全项目核心实验数据一站式汇总（可直接用于论文） |
+| `experiment_ledger.md` | 全项目实验总台账（含全部正/负向实验编号 A1–A10 / B1–B26 / C1–C13） |
 | `optimization_record.md` | 检索与编排优化历程记录 |
 | `thesis_self_correction_analysis.md` | 毕业论文自纠正机制分析素材 |
 
@@ -58,8 +59,7 @@ data/eval/reports/
 | `version_meta_notice_ab.md` | 离线 A/B（档 4 + BM25 + 难集） | 版本更新短板定向消融：全局版本管理通告按需补拉（strict +10.44pp，版本更新 +46.00pp，零退化，台账 A10 已采纳） |
 | `clue_alias_ab.md` | 离线 BM25 消融 | P2「专户」别名与线索软加权消融（专户/账户加权否证，地域加权低于 1pp 暂不合入） |
 | `dup_cap_scan.{md,json}` | `python -m evals.dup_cap_scan` | 近重复 8-gram 频次上限标定曲线 |
-| `group_docs_answer_ab*.{md,json}`、`pack_budget_scan.{md,json}`、`top5_quota_ab.{md,json}` | 历史专项留档 | 证据打包预算、文档配额与可答性 A/B |
-| `bm25_param_scan.{md,json}`、`tokenizer_ab.{md,json}`、`table_render_ab.{md,json}`、`batch_b_table_ablation.md`、`retrieval_eval_bm25_*.{md,json}`、`retrieval_eval_expansion_precision.{md,json}` | 历史专项留档 | BM25 参数、分词器、表格渲染与过滤顺序消融 |
+| `archive/`（21 个文件） | 历史专项归档 | BM25 参数、分词器、表格渲染、打包预算、配额、可答性对照与过滤顺序等历史消融 |
 
 ### 4. `diagnosis/` —— 深度诊断与方案设计
 | 文件 | 说明 |
@@ -74,11 +74,11 @@ data/eval/reports/
 ### 5. `generation/` —— 端到端、生成质量与 RAGAS 语义打分
 | 报告 | 生成命令 | 说明 |
 |---|---|---|
-| **`graph_eval_end_to_end.md`** + `graph_eval_e2e_xiaomi_mimo-v2.6-flash.json` | `python -m evals.e2e_probe --per-type 10` | 40 题难集端到端时延、TTFT、引文合法率与覆盖率 |
-| **`ragas_eval_graph_eval_e2e_xiaomi_mimo-v2.6-flash_by_deepseek-flash_n15.{md,json}`** | `python -m evals.ragas_eval` | 15 题独立裁判 RAGAS 语义打分（Faithfulness / Correctness / Context Recall） |
-| `graph_eval_e2e_xiaomi_mimo-v2.6-flash_n12.json` | 历史留档 | 12 题早期小样本探针 |
-| `graph_eval_xiaomi_mimo-v2.6-flash*.json`（3 份） | `python -m evals.graph_eval --reeval` | 10 / 20 / 80 题裸模型生成基线（可离线复算口径） |
-| `probes_20261129/`（6 份 JSON） | 回归探针留档 | 2026-11-29 新版 `AnswerDraft` 2–5 题小样本回归记录 |
+| **`graph_eval_e2e_xiaomi_mimo-v2.6-flash_v2_a10.json`** | `python -m evals.e2e_probe --per-type 10 --tag v2_a10` | **最新主表**：A9/A10 + 长记忆上线后 40 题难集 E2E（40/40 完成，引文合法率 100.0%，0 重复证据） |
+| **`ragas_eval_graph_eval_e2e_xiaomi_mimo-v2.6-flash_v2_a10_by_deepseek-flash.{md,json}`** | `python -m evals.ragas_eval` | **最新主表**：完整 40 题独立裁判 RAGAS（`evidence` 精确口径：Faithfulness 0.9707 / Correctness 0.8651 / Context Recall 0.9039） |
+| `graph_eval_end_to_end.md` + `graph_eval_e2e_xiaomi_mimo-v2.6-flash.json` | 历史基线留档 | 早期 40 题难集端到端基线（优化前对照） |
+| `ragas_eval_graph_eval_e2e_xiaomi_mimo-v2.6-flash_by_deepseek-flash_n15.{md,json}` | 历史基线留档 | 早期 15 题 RAGAS 对照基线（Faithfulness 0.9684 / Correctness 0.7835 / Context Recall 0.7948） |
+| `graph_eval_xiaomi_mimo-v2.6-flash_strat20skip5.json` | `python -m evals.graph_eval --reeval` | 80 题裸模型生成基线（可离线复算口径） |
 
 ### 6. `legacy_workflow/` —— 旧五节点编排历史否证证据
 | 文件 | 说明 |

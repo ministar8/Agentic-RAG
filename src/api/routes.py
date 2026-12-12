@@ -21,6 +21,10 @@ from src.api.contracts import (
     CancelRunResponse,
     HealthCheckResponse,
     HealthResponse,
+    KnowledgeDocumentUpsert,
+    KnowledgeListResponse,
+    KnowledgeMutationResponse,
+    KnowledgeStatusUpdate,
     MessageCreate,
     ModelChannel,
     ModelDefaults,
@@ -44,8 +48,9 @@ from src.api.sse import stream_frames
 from src.services import run_control
 from src.services.auth import REFRESH_COOKIE_NAME, REFRESH_COOKIE_PATH, AuthService
 from src.services.chat import ChatCommand
-from src.services.errors import BadRequest, Unauthorized
+from src.services.errors import BadRequest, KnowledgeBackendError, Unauthorized
 from src.services.health import preflight
+from src.services.knowledge import KnowledgeService
 from src.services.models import catalog
 from src.services.sessions import DEFAULT_LIST_LIMIT, SessionService
 
@@ -348,6 +353,63 @@ async def delete_session(
     """
     await request.app.state.session_service.delete(owner, checked_uuid(session_id))
     return Response(status_code=204)
+
+
+def _knowledge_service(request: Request) -> KnowledgeService:
+    svc: KnowledgeService | None = getattr(request.app.state, "knowledge_service", None)
+    if svc is None:
+        raise KnowledgeBackendError("知识库管理服务未初始化")
+    return svc
+
+
+@router.get("/api/knowledge/documents")
+async def list_knowledge_documents(
+    request: Request,
+    _owner: Annotated[str, Depends(owner_of)],
+    status: Annotated[str | None, Query()] = None,
+    keyword: Annotated[str | None, Query()] = None,
+) -> KnowledgeListResponse:
+    """列出知识库全部制度文档与统计（支持按状态与关键词筛选）。"""
+    return await _knowledge_service(request).list_documents(status=status, keyword=keyword)
+
+
+@router.post("/api/knowledge/documents", status_code=201)
+async def upload_knowledge_document(
+    body: KnowledgeDocumentUpsert,
+    request: Request,
+    _owner: Annotated[str, Depends(owner_of)],
+) -> KnowledgeMutationResponse:
+    """在线切分、向量化并增量写入 Qdrant，随后原子热刷新内存 BM25 与元数据。"""
+    return await _knowledge_service(request).upload_document(
+        doc_id=body.doc_id,
+        doc_title=body.doc_title,
+        content=body.content,
+        status=body.status,
+        version=body.version,
+        family=body.family,
+        effective_date=body.effective_date,
+    )
+
+
+@router.patch("/api/knowledge/documents/{doc_id}/status")
+async def update_knowledge_document_status(
+    doc_id: str,
+    body: KnowledgeStatusUpdate,
+    request: Request,
+    _owner: Annotated[str, Depends(owner_of)],
+) -> KnowledgeMutationResponse:
+    """在线切换制度文档状态（现行有效 / 已废止）并原子热刷新内存索引。"""
+    return await _knowledge_service(request).update_status(doc_id, body.status)
+
+
+@router.delete("/api/knowledge/documents/{doc_id}")
+async def delete_knowledge_document(
+    doc_id: str,
+    request: Request,
+    _owner: Annotated[str, Depends(owner_of)],
+) -> KnowledgeMutationResponse:
+    """在线删除制度文档并原子热刷新内存索引。"""
+    return await _knowledge_service(request).delete_document(doc_id)
 
 
 async def _unknown_api(rest: str) -> Response:

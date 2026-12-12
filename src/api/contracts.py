@@ -17,6 +17,11 @@ from src.services.dto import (
     SessionRow,
     UserPublicResponse,
 )
+from src.services.knowledge import (
+    DocumentSummary,
+    KnowledgeListResponse,
+    KnowledgeMutationResponse,
+)
 
 __all__ = [
     "AuthLoginRequest",
@@ -24,8 +29,13 @@ __all__ = [
     "AuthRegisterRequest",
     "AuthTokenResponse",
     "CancelRunResponse",
+    "DocumentSummary",
     "HealthCheckResponse",
     "HealthResponse",
+    "KnowledgeDocumentUpsert",
+    "KnowledgeListResponse",
+    "KnowledgeMutationResponse",
+    "KnowledgeStatusUpdate",
     "MessageCreate",
     "ModelChannel",
     "ModelDefaults",
@@ -94,6 +104,24 @@ class SessionRename(BaseModel):
     """PATCH /api/sessions/{session_id} 请求体。"""
 
     title: str
+
+
+class KnowledgeDocumentUpsert(BaseModel):
+    """POST /api/knowledge/documents 在线上传/更新制度文档请求体。"""
+
+    doc_id: str
+    doc_title: str
+    content: str
+    status: str = "现行有效"
+    version: str = "V1.0"
+    family: str = ""
+    effective_date: str = ""
+
+
+class KnowledgeStatusUpdate(BaseModel):
+    """PATCH /api/knowledge/documents/{doc_id}/status 切换文档状态请求体。"""
+
+    status: str
 
 
 class SseStart(TypedDict):

@@ -283,11 +283,14 @@ class ServiceTests(unittest.TestCase):
         self.assertIn("text/event-stream", r.headers["content-type"])
         events = parse_sse(r.text)
         kinds = [e["event"] for e in events]
-        self.assertNotIn("delta", kinds)
+        self.assertIn("status", kinds)
+        self.assertIn("delta", kinds)
         self.assertEqual(kinds[0], "start")
         self.assertEqual(kinds[-1], "done")
         self.assertEqual(kinds.count("done"), 1, "终止帧只能有一个")
         done = events[-1]["data"]
+        streamed = "".join(e["data"]["text"] for e in events if e["event"] == "delta")
+        self.assertEqual(streamed, done["answer"])
         self.assertEqual(done["status"], "ok")
         self.assertTrue(done["answer"])
         self.assertIn("session_id", done)

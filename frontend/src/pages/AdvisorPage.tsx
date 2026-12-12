@@ -2,6 +2,7 @@ import {
   ArrowDownOutlined,
   ArrowLeftOutlined,
   BankOutlined,
+  DatabaseOutlined,
 } from '@ant-design/icons';
 import { Alert, Button, Input, Modal } from 'antd';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -21,6 +22,7 @@ import { Composer } from '../features/chat/Composer';
 import { MessageList } from '../features/chat/MessageList';
 import { SourceDrawer, type SelectedSource } from '../features/chat/SourceDrawer';
 import { ThreadSidebar } from '../features/chat/ThreadSidebar';
+import { KnowledgeDrawer } from '../features/knowledge/KnowledgeDrawer';
 import {
   attachInfoToLastAssistantMessage,
   normalizeAdditionalInfo,
@@ -47,6 +49,7 @@ export function AdvisorPage({ onBack }: AdvisorPageProps) {
   const [renamingThread, setRenamingThread] = useState<ChatThread | null>(null);
   const [renameTitle, setRenameTitle] = useState('');
   const [selectedSource, setSelectedSource] = useState<SelectedSource | null>(null);
+  const [knowledgeOpen, setKnowledgeOpen] = useState(false);
   const [showJumpToBottom, setShowJumpToBottom] = useState(false);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const stickToBottomRef = useRef(true);
@@ -370,6 +373,14 @@ export function AdvisorPage({ onBack }: AdvisorPageProps) {
         <div className="advisor-header__actions">
           <Button
             type="text"
+            icon={<DatabaseOutlined />}
+            disabled={sending}
+            onClick={() => setKnowledgeOpen(true)}
+          >
+            知识库管理
+          </Button>
+          <Button
+            type="text"
             className="advisor-back-btn"
             icon={<ArrowLeftOutlined />}
             disabled={sending}
@@ -458,6 +469,8 @@ export function AdvisorPage({ onBack }: AdvisorPageProps) {
           onPressEnter={() => void renameThread()}
         />
       </Modal>
+
+      <KnowledgeDrawer open={knowledgeOpen} onClose={() => setKnowledgeOpen(false)} />
 
       <SourceDrawer
         selected={selectedSource}

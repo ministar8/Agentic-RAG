@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import math
 import time
@@ -408,3 +409,114 @@ async def adump_vectors(client: AsyncQdrantClient, batch: int = 256) -> np.ndarr
     if len(seen) != total:
         raise QdrantPayloadError(f"向量点不完整：期望 {total} 点，实际读回 {len(seen)} 点")
     return out
+
+
+# ---------------------------------------------------------------- 在线增量维护（无停机热更新）
+_DYNAMIC_POINT_ID_OFFSET = 1_000_000
+_POINT_ID_MASK = (1 << 62) - 1
+
+
+def stable_point_id(chunk_id: str) -> int:
+    """为在线增量写入的块生成确定性 uint64 点 ID（避开离线连续下标区 0..999999）。"""
+    digest = hashlib.sha256(chunk_id.encode("utf-8")).digest()
+    raw = int.from_bytes(digest[:8], "big") & _POINT_ID_MASK
+    return _DYNAMIC_POINT_ID_OFFSET + (raw % (_POINT_ID_MASK - _DYNAMIC_POINT_ID_OFFSET))
+
+
+async def aupsert_doc_chunks(
+    doc_id: str,
+    chunks: Sequence[Mapping[str, Any]],
+    vectors: np.ndarray,
+    *,
+    batch_size: int = 64,
+    client: AsyncQdrantClient | None = None,
+) -> int:
+    """增量覆盖写入单个文档的所有分块（先按 `doc_id` 删旧点，再按批写入新点）。
+
+    注：Qdrant 不支持跨 delete/upsert 的原子事务；若写入中途失败，需由调用方重试。
+    """
+    if len(chunks) != len(vectors):
+        raise ValueError(f"块数 {len(chunks)} 与向量数 {len(vectors)} 不一致")
+    cli = client if client is not None else await get_async_client()
+    collection = C.QDRANT_COLLECTION
+    flt = build_filter(doc_id=doc_id)
+    try:
+        if flt is not None:
+            await cli.delete(
+                collection,
+                points_selector=models.FilterSelector(filter=flt),
+                wait=True,
+            )
+        if not chunks:
+            return 0
+        points = [
+            models.PointStruct(
+                id=stable_point_id(str(c["chunk_id"])),
+                vector=vectors[i].tolist(),
+                payload={
+                    "chunk_id": str(c["chunk_id"]),
+                    "doc_id": str(c["doc_id"]),
+                    "doc_title": str(c.get("doc_title") or ""),
+                    "status": str(c.get("status") or ""),
+                    "version": str(c.get("version") or ""),
+                    "effective_date": str(c.get("effective_date") or ""),
+                    "family": str(c.get("family") or ""),
+                    "section": str(c.get("section") or ""),
+                    "section_span": list(c.get("section_span") or []),
+                    "dup_group": str(c.get("dup_group") or ""),
+                    "is_template": bool(c.get("is_template", False)),
+                    "char_len": int(c.get("char_len", len(str(c.get("text") or "")))),
+                    "page_start": int(c.get("page_start", 1)),
+                    "text": str(c["text"]),
+                },
+            )
+            for i, c in enumerate(chunks)
+        ]
+        step = max(1, batch_size)
+        for start in range(0, len(points), step):
+            await cli.upsert(collection, points=points[start : start + step], wait=True)
+    except (ApiException, httpx.HTTPError, OSError) as e:
+        raise QdrantUnavailable(f"Qdrant 增量写入文档 {doc_id} 失败: {e}") from e
+    return len(points)
+
+
+async def aupdate_doc_status(
+    doc_id: str,
+    status: str,
+    *,
+    client: AsyncQdrantClient | None = None,
+) -> None:
+    """毫秒级在线更新单个文档所有分块的 `status` 字段（无需重算向量）。"""
+    cli = client if client is not None else await get_async_client()
+    flt = build_filter(doc_id=doc_id)
+    if flt is None:
+        return
+    try:
+        await cli.set_payload(
+            C.QDRANT_COLLECTION,
+            payload={"status": status},
+            points=flt,
+            wait=True,
+        )
+    except (ApiException, httpx.HTTPError, OSError) as e:
+        raise QdrantUnavailable(f"Qdrant 更新文档 {doc_id} 状态失败: {e}") from e
+
+
+async def adelete_doc(
+    doc_id: str,
+    *,
+    client: AsyncQdrantClient | None = None,
+) -> None:
+    """在线删除单个文档在向量库中的全部点。"""
+    cli = client if client is not None else await get_async_client()
+    flt = build_filter(doc_id=doc_id)
+    if flt is None:
+        return
+    try:
+        await cli.delete(
+            C.QDRANT_COLLECTION,
+            points_selector=models.FilterSelector(filter=flt),
+            wait=True,
+        )
+    except (ApiException, httpx.HTTPError, OSError) as e:
+        raise QdrantUnavailable(f"Qdrant 删除文档 {doc_id} 失败: {e}") from e

@@ -86,6 +86,33 @@ class CorpusStore:
         self._by_id = None
         self._bm25 = None
 
+    async def reload(self) -> WarmupResult:
+        """原子热刷新内存语料、回查表与 BM25 索引（无停机、零半成品窗口）。
+
+        先在锁内扫描最新语料并在局部变量中完整构建新索引，最后一次性切换引用，
+        确保并发在线检索始终读到一致的完整快照。
+
+        Returns:
+            包含最新块数与耗时的 `WarmupResult`。
+
+        Raises:
+            RuntimeError: 未注入语料扫描器，无法重新加载。
+        """
+        t0 = time.perf_counter()
+        async with self._get_warmup_lock():
+            if self._scanner is None:
+                raise RuntimeError("语料扫描器未注入，无法热刷新")
+            new_rows = list(await self._scanner.scan())
+            new_by_id = {r["chunk_id"]: r for r in new_rows}
+            new_bm25 = BM25Index([(r["chunk_id"], r["text"]) for r in new_rows])
+            self._rows = new_rows
+            self._by_id = new_by_id
+            self._bm25 = new_bm25
+        return {
+            "n_chunks": len(new_rows),
+            "elapsed_ms": round((time.perf_counter() - t0) * 1000, 1),
+        }
+
     def metadata(self) -> dict[str, ChunkRow]:
         """返回预热后的 `chunk_id -> ChunkRow` 元数据回查表。
 

@@ -40,6 +40,20 @@ class SessionNotFound(ServiceError):
     default_message = "会话不存在或不属于当前用户"
 
 
+class NotFound(ServiceError):
+    """目标业务资源不存在（如知识库制度文档）。"""
+
+    code = "NOT_FOUND"
+    default_message = "请求的资源不存在"
+
+
+class KnowledgeBackendError(ServiceError):
+    """知识库向量化或向量库写入失败。"""
+
+    code = "KNOWLEDGE_BACKEND_ERROR"
+    default_message = "知识库底层服务暂不可用，请稍后重试"
+
+
 class SessionBusy(ServiceError):
     """同一会话已有请求在处理中（不排队，直接拒绝）。"""
 

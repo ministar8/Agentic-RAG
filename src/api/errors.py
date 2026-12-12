@@ -20,6 +20,8 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from src.services.errors import (
     BadRequest,
     Conflict,
+    KnowledgeBackendError,
+    NotFound,
     RunCancelled,
     ServiceError,
     SessionBusy,
@@ -42,9 +44,11 @@ _STATUS_BY_ERROR: dict[type[ServiceError], int] = {
     BadRequest: 400,
     Unauthorized: 401,
     SessionNotFound: 404,
+    NotFound: 404,
     SessionBusy: 409,
     Conflict: 409,
     RunCancelled: 499,
+    KnowledgeBackendError: 503,
 }
 
 # HTTP 状态码 → 错误码。业务异常自带 code，这里只服务框架抛出的 HTTPException。

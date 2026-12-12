@@ -34,6 +34,7 @@ from src.services.auth import AuthService
 from src.services.chat import ChatService
 from src.services.health import preflight
 from src.services.health import report as report_preflight
+from src.services.knowledge import KnowledgeService
 from src.services.sessions import SessionService
 from src.stores.runs import build_run_store
 from src.stores.sessions import build_session_store
@@ -91,6 +92,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             runs=runs,
         )
         app.state.session_service = SessionService(checkpointer=cp, sessions=store, runs=runs)
+        corpus_store = getattr(retrieval_context, "store", None)
+        app.state.knowledge_service = (
+            KnowledgeService(corpus_store) if corpus_store is not None else None
+        )
         app.state.run_store = runs
         yield
     finally:

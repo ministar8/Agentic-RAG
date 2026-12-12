@@ -27,7 +27,7 @@ from src.infra.logging import setup_logging
 from src.retrieval.context import RetrievalContext
 from src.tools.contracts import TraceRecorder
 
-from .contracts import AgentConfigurable, ChatModelFactory
+from .contracts import AgentConfigurable, ChatModelFactory, StreamStatus
 from .graph import RECURSION_LIMIT, build_graph
 from .response import ChatResponse, empty_response, to_response
 from .schemas import AgentState
@@ -35,14 +35,15 @@ from .schemas import AgentState
 logger = logging.getLogger(__name__)
 
 AgentToken = tuple[Literal["token"], str]
+AgentStatus = tuple[Literal["status"], StreamStatus]
 AgentDone = tuple[Literal["done"], dict[str, Any]]
-AgentStreamEvent = AgentToken | AgentDone
+AgentStreamEvent = AgentToken | AgentStatus | AgentDone
 
 
 def _is_nostream(metadata: dict[str, Any]) -> bool:
-    """带 `nostream` 标签的模型调用（路由与结构化答案）不产 token。"""
+    """带 `nostream` 或 `policy_structured` 标签的模型调用不直接透传原始 token。"""
     tags = metadata.get("tags") or []
-    return "nostream" in tags
+    return "nostream" in tags or "policy_structured" in tags
 
 
 def _config(
@@ -120,7 +121,11 @@ async def astream(
     graph = build_graph(chat, checkpointer)
     config = _config(sid, recorder, channel_id, retrieval_context)
     initial: AgentState = {"messages": [HumanMessage(content=text)]}
-    stream_modes: list[Literal["messages", "values"]] = ["messages", "values"]
+    stream_modes: list[Literal["messages", "values", "custom"]] = [
+        "messages",
+        "values",
+        "custom",
+    ]
     final: AgentState | None = None
 
     async for ns, mode, payload in graph.astream(
@@ -135,6 +140,20 @@ async def astream(
             # 子图也会吐 values，但它的 state 只有 messages；只有根命名空间是终态
             if not ns and isinstance(payload, dict):
                 final = cast(AgentState, payload)
+            continue
+        if mode == "custom":
+            if isinstance(payload, dict):
+                kind = payload.get("type")
+                if kind == "token":
+                    text_piece = payload.get("text")
+                    if isinstance(text_piece, str) and text_piece:
+                        yield ("token", text_piece)
+                elif kind == "status":
+                    status_payload = cast(
+                        StreamStatus,
+                        {k: v for k, v in payload.items() if k != "type"},
+                    )
+                    yield ("status", status_payload)
             continue
         piece = _answer_piece(cast(tuple[BaseMessage, dict[str, Any]], payload))
         if piece:

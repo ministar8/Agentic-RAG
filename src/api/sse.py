@@ -15,7 +15,7 @@ from typing import cast
 
 from fastapi.sse import ServerSentEvent
 
-from src.api.contracts import SseDelta, SseError, SseStart
+from src.api.contracts import SseDelta, SseError, SseStart, SseStatus
 from src.api.errors import GENERIC_500_MESSAGE, status_for
 from src.services.access import DEFAULT_OWNER
 from src.services.chat import (
@@ -139,6 +139,8 @@ async def stream_frames(
                 "model": started.model,
             }
             yield ServerSentEvent(event="start", data=payload)
+        elif kind == "status":
+            yield ServerSentEvent(event="status", data=cast(SseStatus, value))
         elif kind == "token":
             delta: SseDelta = {"text": cast(str, value)}
             yield ServerSentEvent(event="delta", data=delta)

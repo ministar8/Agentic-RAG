@@ -18,6 +18,7 @@ from .messages import last_human_text, recent_dialogue_context
 from .nodes import AgentNode
 from .router import route
 from .schemas import AgentState
+from .stream_draft import emit_stream_event
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +33,12 @@ def make_route_node(model: BaseChatModel) -> AgentNode:
         context = recent_dialogue_context(messages, summary=str(state.get("summary") or ""))
         turn = int(state.get("turn") or 0) + 1
         started_at = datetime.now(UTC).isoformat()
+        emit_stream_event({"type": "status", "stage": "routing", "label": "正在分析问题意图…"})
         result = await route(question, model, context=context)
+        if result.intent == "policy":
+            emit_stream_event(
+                {"type": "status", "stage": "retrieving", "label": "正在检索相关制度规程…"}
+            )
         logger.info(
             "第 %d 轮：intent=%s source=%s reason=%s",
             turn,

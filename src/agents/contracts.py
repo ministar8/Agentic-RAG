@@ -101,3 +101,12 @@ class ResponseError(TypedDict):
     turn: int
     node: str
     type: str
+
+
+class StreamStatus(TypedDict, total=False):
+    """流式过程进度事件载荷（经 LangGraph custom 流透传至 SSE `status` 帧）。"""
+
+    stage: str
+    label: str
+    n_docs: int
+    n_evidence: int

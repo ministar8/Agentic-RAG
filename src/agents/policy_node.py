@@ -8,7 +8,14 @@ from typing import Any, cast
 from langchain.agents import AgentState as LangChainAgentState
 from langchain.agents.middleware.types import InputAgentState, OutputAgentState
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import (
+    AIMessage,
+    AIMessageChunk,
+    BaseMessage,
+    HumanMessage,
+    SystemMessage,
+    ToolMessage,
+)
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph.state import CompiledStateGraph
 
@@ -19,6 +26,7 @@ from .messages import best_evidence_pack, build_policy_context_messages
 from .nodes import AgentNode
 from .prompt import answer_system_prompt
 from .schemas import AgentState
+from .stream_draft import DraftStreamParser, emit_stream_event
 
 logger = logging.getLogger(__name__)
 
@@ -92,7 +100,78 @@ def make_policy_node(policy: PolicyAgentGraph, repair_model: BaseChatModel) -> A
             summary=str(state.get("summary") or ""),
         )
         policy_input = cast(InputAgentState, {"messages": window})
-        result = await policy.ainvoke(policy_input, config)
+        result: dict[str, Any] = {}
+        live_n_evidence = 0
+        draft_parser: DraftStreamParser | None = None
+        content_parser: DraftStreamParser | None = None
+        draft_call_index: int | None = None
+        emitted_generating = False
+
+        if hasattr(policy, "astream"):
+            async for mode, payload in policy.astream(
+                policy_input, config, stream_mode=["messages", "values"]
+            ):
+                if mode == "values":
+                    if isinstance(payload, dict):
+                        result = payload
+                    continue
+                if not isinstance(payload, tuple) or not payload:
+                    continue
+                msg = payload[0]
+                if isinstance(msg, ToolMessage) and msg.name == "rag_search":
+                    pack = best_evidence_pack([msg])
+                    if pack is not None:
+                        ev = pack.get("evidence") or []
+                        srcs = pack.get("sources") or []
+                        if len(ev) > live_n_evidence:
+                            live_n_evidence = len(ev)
+                        emit_stream_event(
+                            {
+                                "type": "status",
+                                "stage": "retrieved",
+                                "label": (
+                                    f"已命中 {len(srcs)} 份制度（{len(ev)} 条证据），正在生成回答…"
+                                ),
+                                "n_docs": len(srcs),
+                                "n_evidence": len(ev),
+                            }
+                        )
+                        emitted_generating = True
+                elif isinstance(msg, AIMessageChunk) and getattr(msg, "tool_call_chunks", None):
+                    for tc in msg.tool_call_chunks:
+                        name = tc.get("name")
+                        idx = tc.get("index")
+                        if name == "AnswerDraft":
+                            draft_call_index = idx
+                            draft_parser = DraftStreamParser(n_evidence=live_n_evidence)
+                            if not emitted_generating:
+                                emit_stream_event(
+                                    {
+                                        "type": "status",
+                                        "stage": "generating",
+                                        "label": "正在整理结论与核验引文…",
+                                    }
+                                )
+                                emitted_generating = True
+                        if draft_parser is not None and (
+                            name == "AnswerDraft" or (idx is not None and idx == draft_call_index)
+                        ):
+                            args_piece = tc.get("args")
+                            if isinstance(args_piece, str) and args_piece:
+                                delta = draft_parser.feed(args_piece)
+                                if delta:
+                                    emit_stream_event({"type": "token", "text": delta})
+                elif isinstance(msg, AIMessageChunk):
+                    text_piece = getattr(msg, "text", "") or ""
+                    if text_piece:
+                        if content_parser is None:
+                            content_parser = DraftStreamParser(n_evidence=live_n_evidence)
+                        delta = content_parser.feed(text_piece)
+                        if delta:
+                            emit_stream_event({"type": "token", "text": delta})
+
+        if not result:
+            result = cast(dict[str, Any], await policy.ainvoke(policy_input, config))
         result_messages = list(result["messages"])
         new_messages = result_messages[len(window) :]
         retrieval_messages = _extract_retrieval_messages(new_messages)
@@ -102,6 +181,9 @@ def make_policy_node(policy: PolicyAgentGraph, repair_model: BaseChatModel) -> A
         draft = result.get("structured_response")
         if not isinstance(draft, AnswerDraft):
             logger.warning("policy 未返回 AnswerDraft，启用一次无检索结构化修复")
+            emit_stream_event(
+                {"type": "status", "stage": "repairing", "label": "正在复核引文准确性…"}
+            )
             draft = await _repair_draft(
                 repair_model, result_messages, config, ANSWER_REPAIR.render_human()
             )
@@ -110,6 +192,9 @@ def make_policy_node(policy: PolicyAgentGraph, repair_model: BaseChatModel) -> A
             answer = render_answer(draft, n_evidence)
         except AnswerValidationError as exc:
             logger.warning("policy AnswerDraft 校验失败，启用一次无检索结构化修复：%s", exc)
+            emit_stream_event(
+                {"type": "status", "stage": "repairing", "label": "正在复核引文准确性…"}
+            )
             valid_range = f"1..{n_evidence}" if n_evidence else "空集"
             instruction = ANSWER_VALIDATION_REPAIR.render_human(
                 error=str(exc), valid_range=valid_range

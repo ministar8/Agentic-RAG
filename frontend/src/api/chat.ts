@@ -3,11 +3,13 @@ import type {
   ChatDonePayload,
   ChatErrorPayload,
   ChatStartPayload,
+  ChatStatusPayload,
 } from './contracts';
 import { ApiError, fetchWithAuth, readErrorMessage, request } from './http';
 
 export interface StreamHandlers {
   onStart?: (payload: ChatStartPayload) => void;
+  onStatus?: (payload: ChatStatusPayload) => void;
   onMessage: (chunk: string) => void;
   onDone?: (payload: ChatDonePayload) => void;
   onAdditionalInfo?: (info: unknown) => void;
@@ -87,6 +89,11 @@ function handleSseEvent(eventText: string, handlers: StreamHandlers): void {
     case 'start': {
       const payload = parseJson(data);
       if (isRecord(payload)) handlers.onStart?.(payload as ChatStartPayload);
+      return;
+    }
+    case 'status': {
+      const payload = parseJson(data);
+      if (isRecord(payload)) handlers.onStatus?.(payload as ChatStatusPayload);
       return;
     }
     case 'delta': {

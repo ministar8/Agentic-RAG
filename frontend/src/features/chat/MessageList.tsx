@@ -73,12 +73,20 @@ export function MessageList({
           </span>
           <div className="chat-bubble">
             {message.content ? (
-              <MessageContent
-                message={message}
-                onSourceClick={(source, answerContent) => onSourceClick(source, answerContent)}
-              />
+              <>
+                {message.streamStatus ? (
+                  <div className="stream-status-bar" role="status">
+                    <span className="stream-status-bar__dot" aria-hidden="true" />
+                    <span>{message.streamStatus}</span>
+                  </div>
+                ) : null}
+                <MessageContent
+                  message={message}
+                  onSourceClick={(source, answerContent) => onSourceClick(source, answerContent)}
+                />
+              </>
             ) : (
-              <TypingIndicator />
+              <TypingIndicator label={message.streamStatus} />
             )}
           </div>
         </div>
@@ -160,12 +168,15 @@ function sourceReferenceLabel(source: ClauseSource): string {
   return `${name}${clause}`;
 }
 
-function TypingIndicator() {
+function TypingIndicator({ label }: { label?: string }) {
   return (
-    <span className="typing-indicator" role="status" aria-label="正在生成回答">
-      <span />
-      <span />
-      <span />
+    <span className="typing-indicator" role="status" aria-label={label || '正在生成回答'}>
+      <span className="typing-indicator__dots" aria-hidden="true">
+        <span />
+        <span />
+        <span />
+      </span>
+      {label ? <span className="typing-indicator__label">{label}</span> : null}
     </span>
   );
 }

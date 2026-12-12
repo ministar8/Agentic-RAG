@@ -223,6 +223,10 @@ export function AdvisorPage({ onBack }: AdvisorPageProps) {
         {
           onStart: (payload) => {
             if (payload.run_id) activeRunIdRef.current = payload.run_id;
+            updateAssistantStatus('正在分析问题意图…');
+          },
+          onStatus: (payload) => {
+            if (payload.label) updateAssistantStatus(payload.label);
           },
           onMessage: appendAssistantChunk,
           onDone: finishAssistantMessage,
@@ -284,6 +288,17 @@ export function AdvisorPage({ onBack }: AdvisorPageProps) {
     }
   }
 
+  function updateAssistantStatus(label: string) {
+    setMessages((current) => {
+      const next = [...current];
+      const last = next[next.length - 1];
+      if (last?.role === 'assistant') {
+        next[next.length - 1] = { ...last, streamStatus: label };
+      }
+      return next;
+    });
+  }
+
   function appendAssistantChunk(chunk: string) {
     setMessages((current) => {
       const next = [...current];
@@ -305,6 +320,7 @@ export function AdvisorPage({ onBack }: AdvisorPageProps) {
       next[next.length - 1] = {
         ...last,
         content: answer || last.content,
+        streamStatus: undefined,
         additionalInfo: sources.length
           ? [{ type: 'clause_sources', sources }]
           : last.additionalInfo,
@@ -335,6 +351,7 @@ export function AdvisorPage({ onBack }: AdvisorPageProps) {
       if (last?.role !== 'assistant') return current;
       next[next.length - 1] = {
         ...last,
+        streamStatus: undefined,
         content: last.content.trim()
           ? `${last.content}\n\n（已停止生成）`
           : '（已停止生成）',

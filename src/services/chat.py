@@ -13,7 +13,7 @@ import anyio
 from langchain_core.language_models.chat_models import BaseChatModel
 from langgraph.checkpoint.base import BaseCheckpointSaver
 
-from src.agents.contracts import ChatModelFactory
+from src.agents.contracts import ChatModelFactory, StreamStatus
 from src.agents.response import ChatResponse, to_response
 from src.agents.run import astream
 from src.agents.schemas import AgentState
@@ -44,6 +44,7 @@ __all__ = [
     "ChatService",
     "ChatStart",
     "LLMError",
+    "StreamStatus",
     "validate_model_choice",
 ]
 
@@ -69,6 +70,7 @@ class ChatStart:
 # 注意别名在 ChatStart 之后定义：类型别名是运行时表达式，前向引用不存在。
 ChatEvent = (
     tuple[Literal["start"], ChatStart]
+    | tuple[Literal["status"], StreamStatus]
     | tuple[Literal["token"], str]
     | tuple[Literal["done"], ChatResponse]
     | tuple[Literal["error"], Exception]
@@ -203,7 +205,7 @@ class ChatService:
                         model=model_label,
                     ),
                 )
-                async for _, payload in astream(
+                async for kind, payload in astream(
                     command.question,
                     checkpointer=self.checkpointer,
                     session_id=command.session_id,
@@ -212,8 +214,11 @@ class ChatService:
                     retrieval_context=self.retrieval_context,
                     model_factory=self.model_factory,
                 ):
-                    if isinstance(payload, str):
-                        yield ("token", payload)
+                    if kind == "token":
+                        yield ("token", cast(str, payload))
+                        continue
+                    if kind == "status":
+                        yield ("status", cast(StreamStatus, payload))
                         continue
                     state = cast(AgentState, payload)
                     response = to_response(state)

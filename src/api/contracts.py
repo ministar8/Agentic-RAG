@@ -41,6 +41,7 @@ __all__ = [
     "SseDelta",
     "SseError",
     "SseStart",
+    "SseStatus",
     "UserPublicResponse",
 ]
 
@@ -115,6 +116,15 @@ class SseDelta(TypedDict):
     """一段增量答案文本。"""
 
     text: str
+
+
+class SseStatus(TypedDict, total=False):
+    """实时阶段进度事件：用于前端展示路由、检索、生成与核验状态。"""
+
+    stage: str
+    label: str
+    n_docs: int
+    n_evidence: int
 
 
 class SseError(TypedDict):

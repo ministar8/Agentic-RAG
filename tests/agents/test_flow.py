@@ -228,9 +228,13 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
                 events.append(event)
         tokens = [payload for kind, payload in events if kind == "token"]
         done = next(payload for kind, payload in events if kind == "done")
-        self.assertEqual(tokens, [])
-        self.assertIn("stub 答案", to_response(done)["answer"])
-        self.assertNotIn("AnswerDraft", to_response(done)["answer"])
+        answer = to_response(done)["answer"]
+        streamed = "".join(tokens)
+        self.assertEqual(streamed, answer)
+        self.assertNotIn("claims", streamed)
+        self.assertNotIn("evidence_ranks", streamed)
+        self.assertIn("stub 答案", answer)
+        self.assertNotIn("AnswerDraft", answer)
 
     async def test_model_never_calling_tool_is_visible(self):
         graph = build_graph(NoToolChat())

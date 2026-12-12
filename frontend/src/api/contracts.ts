@@ -25,6 +25,13 @@ export interface ChatStartPayload {
   model?: string;
 }
 
+export interface ChatStatusPayload {
+  stage?: string;
+  label?: string;
+  n_docs?: number;
+  n_evidence?: number;
+}
+
 export interface ModelChannelDto {
   channel_id: string;
   label: string;

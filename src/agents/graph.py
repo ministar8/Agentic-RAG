@@ -56,11 +56,15 @@ def build_policy_agent(model: BaseChatModel) -> tuple[PolicyAgentGraph, BaseChat
     """
     from langchain.agents import create_agent
 
-    tags = list(getattr(model, "tags", None) or [])
-    if "nostream" not in tags:
-        tags.append("nostream")
-    policy_model = model.model_copy(update={"tags": tags})
-    repair_model = policy_model.model_copy(deep=True)
+    base_tags = list(getattr(model, "tags", None) or [])
+    policy_tags = [t for t in base_tags if t != "nostream"]
+    if "policy_structured" not in policy_tags:
+        policy_tags.append("policy_structured")
+    policy_model = model.model_copy(update={"tags": policy_tags})
+    repair_tags = list(base_tags)
+    if "nostream" not in repair_tags:
+        repair_tags.append("nostream")
+    repair_model = model.model_copy(deep=True, update={"tags": repair_tags})
     policy = create_agent(
         model=policy_model,
         # 传工具对象 `rag_search`（StructuredTool），不是裸函数：它挂着异步的

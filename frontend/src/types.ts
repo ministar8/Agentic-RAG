@@ -46,6 +46,7 @@ export type AdditionalInfo = {
 export interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
+  streamStatus?: string;
   additionalInfo?: AdditionalInfo[];
   additional_info?: unknown;
 }

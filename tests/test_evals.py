@@ -10,7 +10,15 @@ import urllib.error
 from pathlib import Path
 from unittest.mock import patch
 
-from evals import decomposition_eval, e2e_probe, graph_eval, group_docs_scan, retrieval_eval
+from evals import (
+    block_eval,
+    decomposition_eval,
+    e2e_probe,
+    graph_eval,
+    group_docs_scan,
+    metrics,
+    retrieval_eval,
+)
 
 
 class _JsonResp:
@@ -128,6 +136,57 @@ class BoundaryGuardTests(unittest.TestCase):
     def test_retrieval_eval_render_report_handles_empty_tiers(self) -> None:
         text = retrieval_eval.render_report({"tiers": []})
         self.assertIn("无评测档位结果", text)
+
+    def test_block_answerability_metrics_and_report(self) -> None:
+        terms = metrics.extract_answer_terms("单笔300万元、日累计1000万元，T+3个工作日可付款。")
+        self.assertIn("300万元", terms)
+        self.assertIn("1000万元", terms)
+        self.assertIn("T+3", terms)
+
+        chunks = [
+            {"chunk_id": "A01#001", "doc_id": "A01", "text": "本规程用于统一对公账户受理。"},
+            {
+                "chunk_id": "A01#003",
+                "doc_id": "A01",
+                "text": "限额控制：单笔300万元、日累计1000万元，T+3个工作日可付款。",
+            },
+        ]
+        chunks_by_id = {c["chunk_id"]: c for c in chunks}
+        case = {
+            "case_id": "BF-001",
+            "qtype": "基础事实",
+            "expected_doc_ids": ["A01"],
+            "expected_answer": "单笔300万元、日累计1000万元，T+3个工作日可付款。",
+        }
+        gold_cid, cov = metrics.locate_gold_chunk(case, chunks)
+        self.assertEqual(gold_cid, "A01#003")
+        self.assertGreater(cov, 0.5)
+
+        miss = metrics.score_block_answerability(["A01#001"], chunks_by_id, case, gold_cid=gold_cid)
+        self.assertEqual(miss["gold_hit"], 0)
+        self.assertEqual(miss["first_chunk_ratio"], 1.0)
+
+        hit = metrics.score_block_answerability(
+            ["A01#001", "A01#003"], chunks_by_id, case, gold_cid=gold_cid
+        )
+        self.assertEqual(hit["gold_hit"], 1)
+        self.assertEqual(hit["gold_mrr"], 0.5)
+        self.assertEqual(hit["first_chunk_ratio"], 0.5)
+        self.assertGreater(hit["term_coverage"], miss["term_coverage"])
+
+        agg = metrics.aggregate_block_answerability([miss, hit], {"基础事实": [miss, hit]})
+        self.assertEqual(agg["n_locatable"], 2)
+        self.assertEqual(agg["gold_hit"], 0.5)
+
+        md = block_eval.render_report(
+            {
+                "n_cases": 2,
+                "n_chunks": 2,
+                "configs": [{"key": "bm25_top5", "label": "BM25", "metrics": agg}],
+            }
+        )
+        self.assertIn("块级可答性评测报告（台账 C3）", md)
+        self.assertIn("0.5000", md)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,278 @@
+{
+  "eval": "block_answerability_c3",
+  "n_cases": 450,
+  "n_chunks": 491,
+  "used_group_scan": true,
+  "configs": [
+    {
+      "key": "bm25_top5",
+      "label": "BM25 top-5（纯关键词未分组）",
+      "metrics": {
+        "n": 450,
+        "n_locatable": 448,
+        "gold_hit": 0.5625,
+        "gold_mrr": 0.4113,
+        "term_coverage": 0.388,
+        "first_chunk_ratio": 0.5794,
+        "by_type": {
+          "基础事实": {
+            "n": 50,
+            "n_locatable": 50,
+            "gold_hit": 0.36,
+            "gold_mrr": 0.219,
+            "term_coverage": 0.4329,
+            "first_chunk_ratio": 0.818
+          },
+          "相似文档": {
+            "n": 100,
+            "n_locatable": 100,
+            "gold_hit": 0.48,
+            "gold_mrr": 0.3062,
+            "term_coverage": 0.3796,
+            "first_chunk_ratio": 0.5888
+          },
+          "版本更新": {
+            "n": 100,
+            "n_locatable": 100,
+            "gold_hit": 0.59,
+            "gold_mrr": 0.4412,
+            "term_coverage": 0.4439,
+            "first_chunk_ratio": 0.5962
+          },
+          "多跳检索": {
+            "n": 100,
+            "n_locatable": 100,
+            "gold_hit": 0.75,
+            "gold_mrr": 0.5807,
+            "term_coverage": 0.3797,
+            "first_chunk_ratio": 0.5103
+          },
+          "逻辑推理与边界": {
+            "n": 100,
+            "n_locatable": 98,
+            "gold_hit": 0.5306,
+            "gold_mrr": 0.4136,
+            "term_coverage": 0.3265,
+            "first_chunk_ratio": 0.503
+          }
+        }
+      }
+    },
+    {
+      "key": "group2",
+      "label": "旧产品 group_docs=2（不补版本族）",
+      "metrics": {
+        "n": 450,
+        "n_locatable": 448,
+        "gold_hit": 0.6205,
+        "gold_mrr": 0.3603,
+        "term_coverage": 0.4346,
+        "first_chunk_ratio": 0.3915,
+        "by_type": {
+          "基础事实": {
+            "n": 50,
+            "n_locatable": 50,
+            "gold_hit": 0.56,
+            "gold_mrr": 0.2767,
+            "term_coverage": 0.5813,
+            "first_chunk_ratio": 0.3337
+          },
+          "相似文档": {
+            "n": 100,
+            "n_locatable": 100,
+            "gold_hit": 0.5,
+            "gold_mrr": 0.2902,
+            "term_coverage": 0.4096,
+            "first_chunk_ratio": 0.3736
+          },
+          "版本更新": {
+            "n": 100,
+            "n_locatable": 100,
+            "gold_hit": 0.62,
+            "gold_mrr": 0.4362,
+            "term_coverage": 0.4725,
+            "first_chunk_ratio": 0.4332
+          },
+          "多跳检索": {
+            "n": 100,
+            "n_locatable": 100,
+            "gold_hit": 0.73,
+            "gold_mrr": 0.4147,
+            "term_coverage": 0.4098,
+            "first_chunk_ratio": 0.3835
+          },
+          "逻辑推理与边界": {
+            "n": 100,
+            "n_locatable": 98,
+            "gold_hit": 0.6633,
+            "gold_mrr": 0.3418,
+            "term_coverage": 0.3731,
+            "first_chunk_ratio": 0.4046
+          }
+        }
+      }
+    },
+    {
+      "key": "group4_no_family",
+      "label": "现行 group_docs=4（含补充通知，不补版本族）",
+      "metrics": {
+        "n": 450,
+        "n_locatable": 448,
+        "gold_hit": 0.7165,
+        "gold_mrr": 0.3721,
+        "term_coverage": 0.4642,
+        "first_chunk_ratio": 0.3496,
+        "by_type": {
+          "基础事实": {
+            "n": 50,
+            "n_locatable": 50,
+            "gold_hit": 0.7,
+            "gold_mrr": 0.2929,
+            "term_coverage": 0.6183,
+            "first_chunk_ratio": 0.3181
+          },
+          "相似文档": {
+            "n": 100,
+            "n_locatable": 100,
+            "gold_hit": 0.67,
+            "gold_mrr": 0.3123,
+            "term_coverage": 0.4529,
+            "first_chunk_ratio": 0.3355
+          },
+          "版本更新": {
+            "n": 100,
+            "n_locatable": 100,
+            "gold_hit": 0.69,
+            "gold_mrr": 0.4442,
+            "term_coverage": 0.5031,
+            "first_chunk_ratio": 0.3627
+          },
+          "多跳检索": {
+            "n": 100,
+            "n_locatable": 100,
+            "gold_hit": 0.74,
+            "gold_mrr": 0.4158,
+            "term_coverage": 0.4232,
+            "first_chunk_ratio": 0.3505
+          },
+          "逻辑推理与边界": {
+            "n": 100,
+            "n_locatable": 98,
+            "gold_hit": 0.7755,
+            "gold_mrr": 0.3552,
+            "term_coverage": 0.4006,
+            "first_chunk_ratio": 0.3657
+          }
+        }
+      }
+    },
+    {
+      "key": "group4_p1",
+      "label": "现行 group_docs=4 + P1 版本族补拉",
+      "metrics": {
+        "n": 450,
+        "n_locatable": 448,
+        "gold_hit": 0.7098,
+        "gold_mrr": 0.3719,
+        "term_coverage": 0.4624,
+        "first_chunk_ratio": 0.3754,
+        "by_type": {
+          "基础事实": {
+            "n": 50,
+            "n_locatable": 50,
+            "gold_hit": 0.7,
+            "gold_mrr": 0.2929,
+            "term_coverage": 0.6183,
+            "first_chunk_ratio": 0.3277
+          },
+          "相似文档": {
+            "n": 100,
+            "n_locatable": 100,
+            "gold_hit": 0.67,
+            "gold_mrr": 0.3172,
+            "term_coverage": 0.4524,
+            "first_chunk_ratio": 0.3484
+          },
+          "版本更新": {
+            "n": 100,
+            "n_locatable": 100,
+            "gold_hit": 0.68,
+            "gold_mrr": 0.4392,
+            "term_coverage": 0.4984,
+            "first_chunk_ratio": 0.4038
+          },
+          "多跳检索": {
+            "n": 100,
+            "n_locatable": 100,
+            "gold_hit": 0.74,
+            "gold_mrr": 0.4158,
+            "term_coverage": 0.4232,
+            "first_chunk_ratio": 0.3728
+          },
+          "逻辑推理与边界": {
+            "n": 100,
+            "n_locatable": 98,
+            "gold_hit": 0.7551,
+            "gold_mrr": 0.3544,
+            "term_coverage": 0.3977,
+            "first_chunk_ratio": 0.4004
+          }
+        }
+      }
+    },
+    {
+      "key": "oracle_expected_docs",
+      "label": "上界对照（全部 expected_doc_ids 切块）",
+      "metrics": {
+        "n": 450,
+        "n_locatable": 448,
+        "gold_hit": 1.0,
+        "gold_mrr": 0.308,
+        "term_coverage": 0.4992,
+        "first_chunk_ratio": 0.2605,
+        "by_type": {
+          "基础事实": {
+            "n": 50,
+            "n_locatable": 50,
+            "gold_hit": 1.0,
+            "gold_mrr": 0.47,
+            "term_coverage": 0.7148,
+            "first_chunk_ratio": 0.2237
+          },
+          "相似文档": {
+            "n": 100,
+            "n_locatable": 100,
+            "gold_hit": 1.0,
+            "gold_mrr": 0.3401,
+            "term_coverage": 0.4716,
+            "first_chunk_ratio": 0.2187
+          },
+          "版本更新": {
+            "n": 100,
+            "n_locatable": 100,
+            "gold_hit": 1.0,
+            "gold_mrr": 0.2113,
+            "term_coverage": 0.5324,
+            "first_chunk_ratio": 0.2888
+          },
+          "多跳检索": {
+            "n": 100,
+            "n_locatable": 100,
+            "gold_hit": 1.0,
+            "gold_mrr": 0.224,
+            "term_coverage": 0.4671,
+            "first_chunk_ratio": 0.2659
+          },
+          "逻辑推理与边界": {
+            "n": 100,
+            "n_locatable": 98,
+            "gold_hit": 1.0,
+            "gold_mrr": 0.377,
+            "term_coverage": 0.4178,
+            "first_chunk_ratio": 0.2869
+          }
+        }
+      }
+    }
+  ]
+}

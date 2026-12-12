@@ -19,7 +19,14 @@ from typing import Any
 
 import numpy as np
 
-from evals.metrics import EVAL_K, aggregate, score_case
+from evals.metrics import (
+    EVAL_K,
+    aggregate,
+    aggregate_block_answerability,
+    locate_gold_chunk,
+    score_block_answerability,
+    score_case,
+)
 from src.infra import settings as C
 from src.infra.vectorstore import reset_async_client
 from src.ingestion.contract import load_chunks
@@ -113,6 +120,24 @@ def render_report(d: dict[str, Any]) -> str:
         c = t["attribution"]
         L.append(f"| {t['tier']} | " + " | ".join(str(c.get(x, 0)) for x in LABELS) + " |")
 
+    if any(t.get("block_metrics") for t in tiers):
+        L += [
+            "",
+            "## 块级可答性指标（台账 C3：gold_hit@5 / gold_mrr / 答案词覆盖率 / 首块占比）",
+            "",
+            "| 档 | 可定位题 | gold_hit@5 | gold_mrr | 答案词覆盖率 | 首块(#001)占比 |",
+            "|---|---:|---:|---:|---:|---:|",
+        ]
+        for t in tiers:
+            bm = t.get("block_metrics")
+            if not bm:
+                continue
+            L.append(
+                f"| {t['tier']} | {bm['n_locatable']}/{bm['n']} | **{bm['gold_hit']:.4f}** "
+                f"| {bm['gold_mrr']:.4f} | {bm['term_coverage']:.4f} "
+                f"| {bm['first_chunk_ratio']:.4f} |"
+            )
+
     # 档间增量
     L += ["", "## 档间增量（recall@5）", ""]
     base = tiers[0]["metrics"]["recall"]
@@ -187,6 +212,7 @@ async def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     _, chunks = load_chunks()
+    chunks_by_id = {c["chunk_id"]: c for c in chunks}
     idx_of = {c["chunk_id"]: i for i, c in enumerate(chunks)}
     status_of = {c["doc_id"]: c["status"] for c in chunks}
     family_of = {c["doc_id"]: c.get("family") or "" for c in chunks}
@@ -194,6 +220,7 @@ async def main(argv: list[str] | None = None) -> int:
     cases: list[dict[str, Any]] = [
         json.loads(x) for x in C.BENCH.read_text(encoding="utf-8").splitlines() if x.strip()
     ]
+    gold_of = {c["case_id"]: locate_gold_chunk(c, chunks)[0] for c in cases}
 
     tier_desc = {
         1: "归一+语义路+打包",
@@ -210,6 +237,8 @@ async def main(argv: list[str] | None = None) -> int:
         for tier in args.tiers:
             rows_by_type: dict[str, list[tuple[float, int, float]]] = defaultdict(list)
             rows: list[tuple[float, int, float]] = []
+            block_rows: list[dict[str, Any]] = []
+            block_by_type: dict[str, list[dict[str, Any]]] = defaultdict(list)
             attr_counter: Counter[str] = Counter()
             final_lists[tier] = []
             for ci, case in enumerate(cases):
@@ -224,6 +253,11 @@ async def main(argv: list[str] | None = None) -> int:
                 r = score_case(order, chunks, case, EVAL_K)
                 rows.append(r)
                 rows_by_type[case["qtype"]].append(r)
+                br = score_block_answerability(
+                    tr["top5"], chunks_by_id, case, gold_cid=gold_of.get(case["case_id"])
+                )
+                block_rows.append(br)
+                block_by_type[case["qtype"]].append(br)
 
                 stages = {
                     "recall": {
@@ -248,16 +282,20 @@ async def main(argv: list[str] | None = None) -> int:
                     print(f"  tier {tier}: {ci + 1}/{len(cases)}", file=sys.stderr)
 
             m = aggregate(rows, rows_by_type)
+            bm = aggregate_block_answerability(block_rows, block_by_type)
             results.append(
                 {
                     "tier": tier,
                     "added": {1: "基线", 2: "关键词路+RRF", 3: "重排", 4: "条件化版本过滤"}[tier],
                     "metrics": m,
+                    "block_metrics": bm,
                     "attribution": dict(attr_counter),
                 }
             )
             print(
-                f"tier {tier} recall={m['recall']:.4f} strict={m['strict']:.4f} mrr={m['mrr']:.4f}",
+                f"tier {tier} recall={m['recall']:.4f} strict={m['strict']:.4f} "
+                f"mrr={m['mrr']:.4f} gold_hit={bm['gold_hit']:.4f} "
+                f"term_cov={bm['term_coverage']:.4f}",
                 file=sys.stderr,
             )
     finally:

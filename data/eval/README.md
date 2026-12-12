@@ -64,6 +64,7 @@ data/eval/reports/
 | 文件 | 说明 |
 |---|---|
 | **`block_level_diagnosis.md`** | 块级可答性诊断（揭示文档级 recall 与金块进 top-5 的落差） |
+| **`block_answerability.{md,json}`** | 台账 C3 块级可答性评测（`python -m evals.block_eval`，零容器 450 题 `gold_hit / gold_mrr / term_coverage / first_chunk_ratio`） |
 | `chunk_attribution.{md,json}` | 块级失败归因明细 |
 | `hard_set_diagnosis.{md,json}` | 100 题难集按扰动类型分层退化与判据灵敏度诊断 |
 | `recall_pool_scan.md` | 召回池宽度放大负结果记录 |

@@ -13,8 +13,24 @@ from typing import Literal, TypedDict
 from src.retrieval.context import RetrievalContext
 from src.retrieval.contracts import EvidencePack, QueryStatus
 
-# 单轮问答允许调用检索工具的最大次数。
+# 单轮问答允许调用 rag_search 的最大次数（保持向后兼容）。
 MAX_TOOL_CALLS = 2
+
+# 业务政策工具名集合（均产出可溯源的 EvidencePack 并接入统一引文校验）。
+ToolNodeName = Literal[
+    "rag_search",
+    "list_policy_catalog",
+    "get_policy_document",
+    "compare_policy_versions",
+]
+POLICY_TOOL_NAMES: frozenset[str] = frozenset(
+    {
+        "rag_search",
+        "list_policy_catalog",
+        "get_policy_document",
+        "compare_policy_versions",
+    }
+)
 
 RouteAction = Literal["policy", "smalltalk", "offtopic"]
 RouteSource = Literal["rule", "model", "fallback"]
@@ -33,7 +49,7 @@ class RouteTrace(TypedDict):
 class ToolSuccessRecord(TypedDict):
     """一次成功工具调用在补轮次前的观测记录。"""
 
-    node: Literal["rag_search"]
+    node: ToolNodeName
     query: str
     ok: Literal[True]
     query_status: QueryStatus
@@ -46,7 +62,7 @@ class ToolSuccessRecord(TypedDict):
 class ToolErrorRecord(TypedDict):
     """一次失败工具调用在补轮次前的观测记录。"""
 
-    node: Literal["rag_search"]
+    node: ToolNodeName
     query: str
     ok: Literal[False]
     error: str

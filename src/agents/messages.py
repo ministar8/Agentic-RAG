@@ -17,6 +17,7 @@ from langchain_core.messages import (
 from src.agents.contracts import HistoryEvidenceItem, HistoryItem, HistoryTurnItem
 from src.infra import settings as C
 from src.retrieval.contracts import EvidencePack
+from src.tools.contracts import POLICY_TOOL_NAMES
 
 MODEL_CONTEXT_TURNS = C.MEMORY_CONTEXT_TURNS
 ROUTER_CONTEXT_TURNS = C.MEMORY_ROUTER_TURNS
@@ -230,7 +231,7 @@ def best_evidence_pack(messages: Sequence[BaseMessage]) -> EvidencePack | None:
     best: EvidencePack | None = None
     best_count = -1
     for message in messages:
-        if not isinstance(message, ToolMessage) or message.name != "rag_search":
+        if not isinstance(message, ToolMessage) or message.name not in POLICY_TOOL_NAMES:
             continue
         if not isinstance(message.artifact, dict):
             continue

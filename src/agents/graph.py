@@ -27,6 +27,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
 from src.tools.agent_tools import rag_search
+from src.tools.policy_tools import EXTRA_POLICY_TOOLS
 
 from .answer import AnswerDraft
 from .finalize_node import make_finalize_node
@@ -67,9 +68,9 @@ def build_policy_agent(model: BaseChatModel) -> tuple[PolicyAgentGraph, BaseChat
     repair_model = model.model_copy(deep=True, update={"tags": repair_tags})
     policy = create_agent(
         model=policy_model,
-        # 传工具对象 `rag_search`（StructuredTool），不是裸函数：它挂着异步的
-        # `apolicy_search`，由工具节点 `await` 调用，检索的网络等待不占线程。
-        tools=[rag_search],
+        # 传工具对象（StructuredTool），挂着原生异步协程：
+        # 含语义/关键词检索 + 结构化目录盘点 + 编号精读 + 版本/制度对比四工具矩阵。
+        tools=[rag_search, *EXTRA_POLICY_TOOLS],
         system_prompt=answer_system_prompt(),
         response_format=AnswerDraft,
         checkpointer=False,

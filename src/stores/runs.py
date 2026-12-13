@@ -21,7 +21,7 @@ from typing import Literal, cast
 from src.agents.schemas import AgentState, Status
 from src.infra import settings as C
 from src.stores.sessions import SqliteStoreBase, _columns, retry_readonly
-from src.tools.contracts import ToolTrace
+from src.tools.contracts import POLICY_TOOL_NAMES, ToolTrace
 
 logger = logging.getLogger(__name__)
 
@@ -90,7 +90,7 @@ def _state_error(status: Status, trace: list[ToolTrace]) -> str | None:
             (
                 str(item.get("error") or "ToolError")
                 for item in trace
-                if item.get("node") == "rag_search" and item.get("ok") is False
+                if item.get("node") in POLICY_TOOL_NAMES and item.get("ok") is False
             ),
             "RetrievalError",
         )
@@ -114,7 +114,7 @@ def record_from_state(
         channel_id=(str(meta["channel_id"]) if meta.get("channel_id") else None),
         prompt_sha=(str(meta["prompt_sha"]) if meta.get("prompt_sha") else None),
         latency_ms=latency_ms,
-        tool_calls=sum(1 for item in trace if item.get("node") == "rag_search"),
+        tool_calls=sum(1 for item in trace if item.get("node") in POLICY_TOOL_NAMES),
         trace=trace,
         created_at=_now(),
         error=_state_error(status, trace),

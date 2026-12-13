@@ -20,6 +20,7 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.graph.state import CompiledStateGraph
 
 from src.prompts.templates import ANSWER_REPAIR, ANSWER_VALIDATION_REPAIR
+from src.tools.contracts import POLICY_TOOL_NAMES
 
 from .answer import AnswerDraft, AnswerValidationError, render_answer
 from .messages import best_evidence_pack, build_policy_context_messages
@@ -29,6 +30,13 @@ from .schemas import AgentState
 from .stream_draft import DraftStreamParser, emit_stream_event
 
 logger = logging.getLogger(__name__)
+
+_TOOL_STATUS_LABELS: dict[str, tuple[str, str]] = {
+    "rag_search": ("retrieving", "正在检索相关制度规程…"),
+    "list_policy_catalog": ("catalog", "正在盘点制度目录与效力状态…"),
+    "get_policy_document": ("reading", "正在精读指定制度原文…"),
+    "compare_policy_versions": ("comparing", "正在比对制度版本与条款差异…"),
+}
 
 PolicyAgentGraph = CompiledStateGraph[
     LangChainAgentState[AnswerDraft], Any, InputAgentState, OutputAgentState[AnswerDraft]
@@ -48,7 +56,7 @@ def _extract_retrieval_messages(
         message.tool_call_id
         for message in new_messages
         if isinstance(message, ToolMessage)
-        and message.name == "rag_search"
+        and message.name in POLICY_TOOL_NAMES
         and message.tool_call_id
     }
     retrieval_messages: list[AIMessage | ToolMessage] = []
@@ -57,7 +65,7 @@ def _extract_retrieval_messages(
             rag_calls = [
                 call
                 for call in message.tool_calls
-                if call.get("name") == "rag_search" and call.get("id") in matched_tool_ids
+                if call.get("name") in POLICY_TOOL_NAMES and call.get("id") in matched_tool_ids
             ]
             if not rag_calls:
                 continue
@@ -69,7 +77,7 @@ def _extract_retrieval_messages(
                 retrieval_messages.append(
                     message.model_copy(update={"tool_calls": rag_calls, "additional_kwargs": extra})
                 )
-        elif isinstance(message, ToolMessage) and message.name == "rag_search":
+        elif isinstance(message, ToolMessage) and message.name in POLICY_TOOL_NAMES:
             retrieval_messages.append(message)
     return retrieval_messages
 
@@ -118,7 +126,7 @@ def make_policy_node(policy: PolicyAgentGraph, repair_model: BaseChatModel) -> A
                 if not isinstance(payload, tuple) or not payload:
                     continue
                 msg = payload[0]
-                if isinstance(msg, ToolMessage) and msg.name == "rag_search":
+                if isinstance(msg, ToolMessage) and msg.name in POLICY_TOOL_NAMES:
                     pack = best_evidence_pack([msg])
                     if pack is not None:
                         ev = pack.get("evidence") or []
@@ -141,6 +149,11 @@ def make_policy_node(policy: PolicyAgentGraph, repair_model: BaseChatModel) -> A
                     for tc in msg.tool_call_chunks:
                         name = tc.get("name")
                         idx = tc.get("index")
+                        if isinstance(name, str) and name in _TOOL_STATUS_LABELS:
+                            stage_name, stage_label = _TOOL_STATUS_LABELS[name]
+                            emit_stream_event(
+                                {"type": "status", "stage": stage_name, "label": stage_label}
+                            )
                         if name == "AnswerDraft":
                             draft_call_index = idx
                             draft_parser = DraftStreamParser(n_evidence=live_n_evidence)

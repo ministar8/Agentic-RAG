@@ -12,7 +12,7 @@ from src.agents.messages import (
 )
 from src.agents.schemas import AgentState, Status
 from src.retrieval.contracts import EvidenceItem
-from src.tools.contracts import RouteSource, RouteTrace, ToolTrace
+from src.tools.contracts import POLICY_TOOL_NAMES, RouteSource, RouteTrace, ToolTrace
 
 
 class Verdict(TypedDict):
@@ -54,9 +54,13 @@ def _response_errors(
     if status == "generate_error":
         return [ResponseError(turn=turn, node="policy", type="EmptyAnswer")]
     errors = [
-        ResponseError(turn=turn, node="rag_search", type=str(item.get("error") or "ToolError"))
+        ResponseError(
+            turn=turn,
+            node=str(item.get("node") or "rag_search"),
+            type=str(item.get("error") or "ToolError"),
+        )
         for item in trace
-        if item.get("node") == "rag_search" and item.get("ok") is False
+        if item.get("node") in POLICY_TOOL_NAMES and item.get("ok") is False
     ]
     if errors:
         return errors

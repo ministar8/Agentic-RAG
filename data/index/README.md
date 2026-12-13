@@ -20,6 +20,7 @@ python -m src.ingestion.indexer
 ```
 
 - 重建只读 `data/corpus/bank/chunks.jsonl`（不读 PDF），保证入库内容与审核过的切块一致。
+- 运行期单篇制度的上传、状态切换（现行有效/已废止）与删除无需全量重建，可直接通过 `/api/knowledge/documents`（前端“知识库管理”抽屉）在线完成 Qdrant 分批写入与 `CorpusStore.reload()` 原子热更新。
 - 若本机 shell 配置了 HTTP 代理，因 `qdrant-client` 默认 `trust_env=True`，运行前须设置 `NO_PROXY=localhost,127.0.0.1`。
 
 ## 新鲜度校验与门禁

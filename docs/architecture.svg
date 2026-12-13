@@ -48,7 +48,7 @@
   <text x="48" y="61" class="font subtitle">对公账户运营制度智能问答系统 · 严格单向分层（infra → stores → services → api）</text>
 
   <rect x="978" y="28" width="190" height="28" rx="14" fill="#eaf2fa" stroke="#c8ddf0" stroke-width="1"/>
-  <text x="1073" y="46" text-anchor="middle" class="font pill" fill="#0f4c81">730 离线单测 · mypy 零错误</text>
+  <text x="1073" y="46" text-anchor="middle" class="font pill" fill="#0f4c81">767 离线单测 · mypy 零错误</text>
 
   <!-- ==================== LAYER 1: 接入与交互层 ==================== -->
   <rect x="32" y="84" width="1136" height="96" rx="12" fill="#f1f6fb" stroke="#d4e2ef" stroke-width="1.2"/>
@@ -58,13 +58,13 @@
   <rect x="50" y="116" width="730" height="52" rx="9" fill="#ffffff" stroke="#bfd6ec" stroke-width="1.4" filter="url(#cardShadow)"/>
   <rect x="50" y="116" width="6" height="52" rx="3" fill="#0f4c81"/>
   <text x="72" y="138" class="font card-title">React + Ant Design 前端（frontend/，同源托管）</text>
-  <text x="72" y="156" class="font card-sub">/ 账户产品首页（6 项业务 + 登录弹窗） · /advisor 制度问答（登录守卫 · SSE 流式 · 条款溯源抽屉 · 离线 Mock）</text>
+  <text x="72" y="156" class="font card-sub">/ 账户首页（6 项业务 + 登录） · /advisor 制度问答（SSE 增量流式 + 阶段进度 · 条款溯源 · 知识库热更新抽屉）</text>
 
   <!-- CLI & Eval -->
   <rect x="802" y="116" width="348" height="52" rx="9" fill="#ffffff" stroke="#d5d0eb" stroke-width="1.4" filter="url(#cardShadow)"/>
   <rect x="802" y="116" width="6" height="52" rx="3" fill="#6d28d9"/>
   <text x="822" y="138" class="font card-title">CLI 与离线评测入口（evals/）</text>
-  <text x="822" y="156" class="font card-sub">agents.run · 450 题检索消融 · 100 题难集 · e2e_probe</text>
+  <text x="822" y="156" class="font card-sub">agents.run · 450 题检索消融 · e2e_probe · RAGAS 评测</text>
 
   <!-- Layer 1 -> Layer 2 Arrows -->
   <line x1="415" y1="180" x2="415" y2="210" stroke="#0f4c81" stroke-width="1.8" marker-end="url(#arrNavy)"/>
@@ -81,15 +81,15 @@
   <text x="68" y="267" class="font card-title">双 Token JWT 鉴权（/api/auth/*）</text>
   <text x="68" y="287" class="font card-sub">HS256 + scrypt · 30m Access + 7d Refresh 轮换吊销</text>
 
-  <!-- Card 2.2: Session & Concurrency -->
+  <!-- Card 2.2: Session & Knowledge -->
   <rect x="424" y="244" width="352" height="60" rx="9" fill="#ffffff" stroke="#b4dfd9" stroke-width="1.3" filter="url(#cardShadow)"/>
-  <text x="442" y="267" class="font card-title">会话管理与隔离（/api/sessions/*）</text>
-  <text x="442" y="287" class="font card-sub">CRUD · 历史分页 · JWT 归属隔离 · 同会话非阻塞互斥</text>
+  <text x="442" y="267" class="font card-title">会话与知识库热更新（/sessions · /knowledge）</text>
+  <text x="442" y="287" class="font card-sub">JWT 隔离 · 会话互斥 · 在线上传/废止/删除 · 原子 reload</text>
 
   <!-- Card 2.3: SSE & Cancel -->
   <rect x="798" y="244" width="352" height="60" rx="9" fill="#ffffff" stroke="#b4dfd9" stroke-width="1.3" filter="url(#cardShadow)"/>
-  <text x="816" y="267" class="font card-title">SSE 流式输出与运维（/runs/cancel · /health）</text>
-  <text x="816" y="287" class="font card-sub">start → delta* → done/error · CancelScope 停止</text>
+  <text x="816" y="267" class="font card-title">SSE 增量流式与运维（/runs/cancel · /health）</text>
+  <text x="816" y="287" class="font card-sub">start → status* → delta* → done · CancelScope 停止</text>
 
   <!-- Layer 2 -> Layer 3 Arrow -->
   <line x1="600" y1="318" x2="600" y2="348" stroke="#0f766e" stroke-width="1.8" marker-end="url(#arrTeal)"/>
@@ -114,7 +114,7 @@
   <rect x="288" y="391" width="60" height="20" rx="10" fill="#ede9fe"/>
   <text x="318" y="405" text-anchor="middle" class="font pill" fill="#6d28d9">policy</text>
   <text x="358" y="405" class="font node-title">create_agent 自主检索与作答（8 轮去冗余 + 摘要）</text>
-  <text x="292" y="427" class="font node-sub">自主决定调 rag_search（≤2 次/轮） · AnswerDraft 结构化引文校验与越界修复</text>
+  <text x="292" y="427" class="font node-sub">调度 4 工具（检索/目录/精读/版本对比，≤2 次/轮） · AnswerDraft 增量流式与引文校验</text>
 
   <!-- Smalltalk + Offtopic secondary branches -->
   <rect x="278" y="446" width="238" height="28" rx="7" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
@@ -147,10 +147,10 @@
   <rect x="32" y="514" width="1136" height="106" rx="12" fill="#eff6ff" stroke="#c5dbf5" stroke-width="1.2"/>
   <text x="50" y="535" class="font band-label" fill="#0f4c81">04  工具与零框架六步检索层（src/tools/ + src/retrieval/ · 13 文件零框架依赖）</text>
 
-  <!-- rag_search tool box -->
+  <!-- 4-tool matrix box -->
   <rect x="50" y="548" width="170" height="58" rx="9" fill="#ffffff" stroke="#fdba74" stroke-width="1.5" filter="url(#cardShadow)"/>
-  <text x="135" y="571" text-anchor="middle" class="font card-title">rag_search 工具</text>
-  <text x="135" y="590" text-anchor="middle" class="font card-sub">仅暴露 query · 记录 trace</text>
+  <text x="135" y="571" text-anchor="middle" class="font card-title">4 工具矩阵（tools/）</text>
+  <text x="135" y="590" text-anchor="middle" class="font card-sub">检索 · 目录 · 精读 · 对比</text>
 
   <line x1="220" y1="577" x2="246" y2="577" stroke="#0f4c81" stroke-width="1.6" marker-end="url(#arrNavy)"/>
 
@@ -200,7 +200,7 @@
     <rect x="760" y="0" width="140" height="58" rx="8" fill="#ffffff" stroke="#93c5fd" stroke-width="1.5"/>
     <circle cx="780" cy="20" r="9" fill="#1d6fa5"/><text x="780" y="24" text-anchor="middle" class="font step-num">6</text>
     <text x="795" y="24" class="font step-text">降权打包</text>
-    <text x="772" y="44" class="font node-sub">模板降权 + 文档分组</text>
+    <text x="772" y="44" class="font node-sub">降权 + 分组 + 版本通告</text>
   </g>
 
   <!-- Layer 4 -> Layer 5 Arrows -->
@@ -223,7 +223,7 @@
   <rect x="330" y="684" width="262" height="62" rx="9" fill="#ffffff" stroke="#bfdbfe" stroke-width="1.4" filter="url(#cardShadow)"/>
   <text x="346" y="707" class="font card-title">Qdrant 向量库（bank_chunks_v1）</text>
   <text x="346" y="725" class="font card-sub">491 块 · 1024 维 Cosine · HNSW</text>
-  <text x="346" y="740" class="font node-sub">← 离线入库 ingestion/（切分→建库）</text>
+  <text x="346" y="740" class="font node-sub">← 离线入库 ingestion/ + 在线热更新</text>
 
   <!-- Storage 3: TEI -->
   <rect x="610" y="684" width="262" height="62" rx="9" fill="#ffffff" stroke="#fcd34d" stroke-width="1.4" filter="url(#cardShadow)"/>

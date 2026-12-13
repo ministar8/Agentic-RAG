@@ -8,7 +8,7 @@
 > 用途：给答辩、论文写作、以及半年后的自己看。**不是进展日志**（那是 `README.md`）。
 >
 > 这份文件回答四个问题：这个项目是什么、凭什么成立、边界在哪、证据在哪。
-> 生成于 2026-11-28，基于代码实测而非文档转述；2026-12-06 复核测试、源文件、JWT 鉴权、前端收口与 `check_deps` 计数。
+> 生成于 2026-11-28，基于代码实测而非文档转述；2026-12-13 复核测试、源文件、4 工具 Agent、增量流式、在线知识库热更新、A10 版本元通告与 40 题全量 RAGAS 评测结果。
 
 ---
 
@@ -40,7 +40,7 @@
 **用了 `create_agent`**：检索决策（调不调工具、调几次、换不换问法）交给模型，因为自纠正
 要观察的正是这个行为本身。可复现性不是靠把决策收回编排层，而是靠三条硬约束：
 
-1. **工具签名只有 `query`**——`top_k` / 档位 / 降权系数是实验条件，封在 `aretrieve()` 默认值里；
+1. **工具边界清晰**——`rag_search` 仅暴露 `query`（`top_k` / 档位 / 降权系数封在 `aretrieve()` 默认值里），新增的 `list_policy_catalog` / `get_policy_document` / `compare_policy_versions` 全部基于内存 `CorpusStore` 输出标准 `EvidencePack`，共享 `tool_call_budget=2`；
 2. **检索链参数冻结**——450 题的检索指标不随编排换代漂移；
 3. **失败形态事后归因**——每次工具调用（查询、耗时、返回的 pack）都进 `trace`，
    不靠模型自述「我觉得证据够了」。
@@ -88,23 +88,24 @@
 
 ---
 
-## 4. 代码分层（src 71 文件 / 9807 行）
+## 4. 代码分层（src 82 文件 / 15,045 行）
 
 | 层 | 文件数 | 关键模块 | 边界 |
 |---|---|---|---|
-| `infra/` | 9 | llm / vectorstore / embeddings / reranker / adapters / checkpointer | 禁 import 上层；`__init__.py` 无 import |
+| `infra/` | 10 | llm / vectorstore / embeddings / reranker / adapters / checkpointer / security | 禁 import 上层；`__init__.py` 无 import |
 | `ingestion/` | 6 | loaders / chunking / contract / checks / indexer | 只用于离线链 |
-| `retrieval/` | 13 | contracts / ports / context / corpus / bootstrap / chain / pipeline / 策略模块 | 零框架；策略不直接 import infra |
-| `tools/` | 3 | agent_tools / contracts | 模型唯一能力面 |
-| `agents/` | 15 | contracts / schemas / messages / answer / router / route_node / policy_node / finalize_node / nodes / graph / response / run / prompt / metrics | 模型自主调工具；路由与最终答案 Structured Output |
-| `api/` | 6 | `__init__` / routes / deps / sse / contracts / errors | 只管 HTTP：端点、依赖、帧映射、状态码、信封 |
-| `services/` | 11 | `__init__` / auth / chat / sessions / access / run_control / health / models / errors / dto / threads | 用例与事务；不 import `api`、不知道状态码 |
+| `retrieval/` | 13 | contracts / ports / context / corpus（含原子 `reload`） / bootstrap / chain / pipeline / 策略模块 | 零框架；策略不直接 import infra |
+| `tools/` | 4 | agent_tools / policy_tools / contracts | 模型 4 工具能力面（检索 / 目录 / 精读 / 版本对比） |
+| `prompts/` | 5 | base / partials / templates / registry | 在线提示词单一真源 + SHA 契约校验 |
+| `agents/` | 17 | contracts / schemas / messages / answer / stream_draft / summarize / router / route_node / policy_node / finalize_node / nodes / graph / response / run / prompt / metrics | 模型自主调 4 工具；路由与答案 Structured Output + 增量流式解析 |
+| `api/` | 6 | `__init__` / routes / deps / sse / contracts / errors | 只管 HTTP：19 个端点、依赖、帧映射、状态码、信封 |
+| `services/` | 12 | `__init__` / auth / chat / sessions / knowledge / access / run_control / health / models / errors / dto / threads | 用例与事务（含知识库热更新）；不 import `api`、不知道状态码 |
 | `stores/` | 4 | `__init__` / sessions / runs / users | 只管 SQL；不 import 上层 |
-| `memory/` | 3 | sessions checkpoint 投影 | 不另建消息索引表 |
+| `memory/` | 2 | sessions checkpoint 投影 | 不另建消息索引表 |
 | `main.py` | 1 | 组合根：选实现、装中间件、生命周期 | 唯一可同时 import 三层的位置 |
 
-测试：45 个 Python 文件 / 723 项 / 约 15 秒；评测脚本 11 个；报告 32 份。
-`check_deps.py` 检查 70 个在线链文件、13 个 retrieval 文件。
+测试：43 个 Python 文件 / **767 项** / 约 12 秒；评测脚本 13 个；`mypy src scripts evals` **98 文件零错误**。
+`check_deps.py` 检查 **74 个在线链文件**、**13 个 retrieval 文件**。
 
 **分层铁律**：`api → services → stores` 单向。服务异常只带 `code` 与默认文案；
 HTTP 状态码只在 `api/errors.py` 的 `_STATUS_BY_ERROR` 出现一次（按 MRO 查，未登记者 500）。
@@ -129,9 +130,9 @@ HTTP 状态码只在 `api/errors.py` 的 `_STATUS_BY_ERROR` 出现一次（按 M
 | ③ RRF 融合 | `1/(60+rank)` 跨路合并 | `RRF_K=60` | — |
 | ④ 混合重排 | `0.6·重排分 + 0.4·融合分`（池内 min-max） | `RERANK_POOL=20`、`ALPHA=0.6` | +0.91pp |
 | ⑤ 条件化版本过滤 | **仅** `time_mode=current` 时施加 | — | +1.94pp |
-| ⑥ 模板降权 + 分组打包 | `dup_group` 非空 ×0.7；按文档分组取 M 份，每文档保底 1 块、单文档 1500 token 上限；补充通知显式引用的主规程额外补齐 | `LAM=0.7`、`GROUP_DOC_LIMIT=4`、`PER_DOC_CAP_TOKENS=1500` | +1.39pp |
+| ⑥ 模板降权 + 分组打包 + 版本通告 | `dup_group` 非空 ×0.7；按文档分组取 M 份，每文档保底 1 块、单文档 1500 token 上限；补充通知显式引用的主规程额外补齐；`version_conflict`/`historical` 动态附带现行版本元通告（A10） | `LAM=0.7`、`GROUP_DOC_LIMIT=4`、`PER_DOC_CAP_TOKENS=1500` | +1.39pp（A10 再 +3.71pp） |
 
-**分档消融（每档只改一处，R02）**：
+**分档消融（每档只改一处，R02 + U05 + A10）**：
 
 | 档 | 配置 | recall@5 | strict@5 | MRR |
 |---|---|---:|---:|---:|
@@ -139,7 +140,8 @@ HTTP 状态码只在 `api/errors.py` 的 `_STATUS_BY_ERROR` 出现一次（按 M
 | 2 | + BM25 + RRF | 0.7919 | 0.5333 | 0.8870 |
 | 3 | + 混合重排 | 0.8021 | 0.5533 | 0.8893 |
 | 4 | + 条件化版本过滤 | 0.8204 | 0.5844 | 0.9059 |
-| **产品** | **+ 模板降权** | **0.8339** | — | — |
+| 产品（U05） | + 模板降权 | 0.8339 | — | — |
+| **最新（U05+A10）** | **+ 分组打包与版本元通告** | **0.8812** | **0.7222** | — |
 
 以上取自当前 `retrieval_eval.md/.json`；历史 0.8335 / 0.9071 等属于更早跑次。
 
@@ -161,9 +163,9 @@ HTTP 状态码只在 `api/errors.py` 的 `_STATUS_BY_ERROR` 出现一次（按 M
 ## 6. 编排（`agents/`，模型驱动）
 
 ```
-START → route ─┬─ policy ──(create_agent: 模型 ⇄ rag_search 循环)──→ finalize → END
-               ├─ smalltalk（固定回复）──────────────────────────────→ finalize → END
-               └─ offtopic（固定拒答）───────────────────────────→ finalize → END
+START → route ─┬─ policy ──(create_agent: 模型 ⇄ 4 工具循环)──→ finalize → END
+               ├─ smalltalk（固定回复）────────────────────────→ finalize → END
+               └─ offtopic（固定拒答）───────────────────────→ finalize → END
 ```
 
 ### 6.1 路由
@@ -172,14 +174,14 @@ START → route ─┬─ policy ──(create_agent: 模型 ⇄ rag_search 循�
 失败方向选「升格」而不是「拒答」：路由错了顶多答得不好，落到拒答则是用户无法解释的失败。
 `route` 的模型调用带 `tags=["nostream"]`，它吐的 JSON 不进答案流。
 
-### 6.2 工具循环
+### 6.2 工具循环与增量流式
 
-- 唯一工具 `rag_search(query)`，输入只有 `query`；输出 `content_and_artifact`，模型看证据文本，应用层拿当前轮累计 `EvidencePack`；
-- 模型自己决定调不调、要不要换问法；`tool_call_budget` 将同一轮检索硬限制为 2 次，框架级 `RECURSION_LIMIT=25` 兜底；
-- 多次检索按 chunk_id 去重，rank 跨调用连续，二次空检索不会丢弃首次有效证据；
-- policy 最终答案使用 `AnswerDraft` 结构化输出，模型只给 claim/rank，程序校验并渲染引用，原始 JSON 不进入 SSE；子图未返回 AnswerDraft 或 rank 校验失败时，仅用已有消息做一次无检索结构化修复；
+- 4 工具矩阵：`rag_search(query)`、`list_policy_catalog(keyword?, status?)`、`get_policy_document(doc_id, section?)`、`compare_policy_versions(target, doc_ids?)`；统一输出 `content_and_artifact`，模型看证据文本，应用层拿当前轮累计 `EvidencePack`；
+- 模型自主决定调哪个工具、要不要换问法；`tool_call_budget` 将同一轮工具调用硬限制为 2 次，框架级 `RECURSION_LIMIT=25` 兜底；
+- 多次调用按 `chunk_id` 去重，`rank` 跨工具连续，二次空结果不会丢弃首次有效证据；
+- policy 最终答案使用 `AnswerDraft` 结构化输出，通过 `stream_draft.py`（`DraftStreamParser`）增量流式推送正文 `delta` 并实时过滤越界 `[n]`，原始 JSON 不进入 SSE；子图未返回 `AnswerDraft` 或 rank 校验失败时，仅用已有消息做一次无检索结构化修复；
 - policy 包装节点通过 `build_policy_context_messages` 仅把最近 8 轮（默认 `MEMORY_CONTEXT_TURNS=8`，剥离历史轮次 `ToolMessage` 检索原文）与超窗早期滚动摘要传给模型，checkpointer 仍保存全部原始消息供历史条款抽屉投影；
-- `create_agent` 是子图，流式必须开 `subgraphs=True`；
+- `create_agent` 是子图，流式开启 `subgraphs=True` 与 `stream_mode=["messages", "custom", "values"]`；
 - 观测走类型化 `AgentConfigurable["trace_recorder"]`，不进 state。
 
 ### 6.3 终态与归因
@@ -203,12 +205,11 @@ START → route ─┬─ policy ──(create_agent: 模型 ⇄ rag_search 循�
 
 ## 7. 服务与前端
 
-15 个路由：认证 5 个（`POST /api/auth/register` · `POST /api/auth/login` · `POST /api/auth/refresh` · `POST /api/auth/logout` · `GET /api/auth/me`，纯标准库 HS256 双 Token JWT + `scrypt` 密码哈希 + HttpOnly Refresh Cookie 轮换）+ 业务 10 个：`POST /api/sessions/{session_id}/messages`（SSE，会话须先登记、归属不符开流前 404）· `GET /api/sessions/{session_id}/messages`（历史分页，游标用 turn）· `POST /api/runs/{run_id}/cancel`（200，幂等）· `GET /api/models` · `/api/health` ·
-`POST /api/sessions`（首次 201 / 幂等命中 200）· `GET /api/sessions` · `GET|PATCH|DELETE /api/sessions/{session_id}`（GET 只回元数据）
+19 个路由：认证 5 个（`POST /api/auth/register` · `POST /api/auth/login` · `POST /api/auth/refresh` · `POST /api/auth/logout` · `GET /api/auth/me`，纯标准库 HS256 双 Token JWT + `scrypt` 密码哈希 + HttpOnly Refresh Cookie 轮换）+ 会话/对话/运维 10 个（`POST/GET /api/sessions/{session_id}/messages` · `POST /api/runs/{run_id}/cancel` · `GET /api/models` · `/api/health` · `POST/GET /api/sessions` · `GET|PATCH|DELETE /api/sessions/{session_id}`）+ **知识库在线热更新 4 个**（`GET /api/knowledge/documents` · `POST /api/knowledge/documents` · `PATCH /api/knowledge/documents/{doc_id}/status` · `DELETE /api/knowledge/documents/{doc_id}`）。
 
 关键实现取舍：
 - 图与 HTTP 跑在**同一个事件循环**（`run.astream` → `graph.astream`），SSE 端点本身是异步生成器
-- SSE 出口 = `EventSourceResponse` + 逐帧 `ServerSentEvent`：`start`（认证与占用成功后）→ `delta*` →
+- SSE 出口 = `EventSourceResponse` + 逐帧 `ServerSentEvent`：`start`（认证与占用成功后）→ `status*`（路由与工具执行阶段进度）→ `delta*`（增量流式正文）→
   恰好一个 `done` 或 `error`；`error` 是 `{code, message, request_id, run_id, retryable}`。
   保活是框架内置的 `: ping` 注释行（空实现即无帧，慢 await 不被取消）
 - 同 `session_id` 用「占用集合 + 短锁」**非阻塞**串行化，占用放在路由依赖里，抢不到响应 409（不开流、无帧）；断连即取消图运行
@@ -226,7 +227,8 @@ START → route ─┬─ policy ──(create_agent: 模型 ⇄ rag_search 循�
   `_STATUS_BY_ERROR` + `status_for()` 按 MRO 映射成 400/404/409/499，未登记者 500。四类 handler
   统一输出 `{"code","message","data","request_id"}`（`data` 空时为 null），
   request_id 由 ASGI 中间件生成并回写响应头；流内仍只能写 `error` 帧
-- **工具层只保留异步入口**：`rag_search` 用 `StructuredTool(coroutine=apolicy_search)`，
+- **知识库零停机热更新**：`KnowledgeService` 使用 event-loop 级 `asyncio.Lock` 串行化写入，支持 `.md`/`.txt` 自动切块、Qdrant 分批 upsert（`batch_size=64`）、状态切换与删除，并触发 `CorpusStore.reload()`（单飞锁局部构建 + 原子指针替换）毫秒级生效
+- **工具层全异步入口**：4 个业务工具统一使用 `StructuredTool(coroutine=...)`，
   输出 `content_and_artifact`；模型 `OpenAICompatibleChat` 使用原生 `_astream` / `_agenerate`，
   异步 token 回调 `await on_llm_new_token`；SSE 行解析统一在 `_parse_sse_line`
 - 校验做成依赖（`_checked`），否则开流之后写不出 400
@@ -236,18 +238,15 @@ START → route ─┬─ policy ──(create_agent: 模型 ⇄ rag_search 循�
 前端：`frontend/` 是 React + Ant Design 源码（Vite MPA），构建产物位于 `frontend/dist/`，由 FastAPI 同源托管在 `/`。
 保留 `/`（对公账户首页，含登录/注册入口与 6 项账户产品卡片）和 `/advisor`（登录后使用的制度问答）两个入口；`mock-api.js` 自动探测 `GET /api/models`：
 后端可用时直连真实 `/api/*` 接口，不可用时回退浏览器内 `localStorage` Mock（支持 `?api=real` / `?api=mock` 强制切换）。
-已接入双 Token JWT 登录拦截与自动刷新、停止生成（`POST /api/runs/{run_id}/cancel`）与刷新后历史条款引用抽屉。
+已接入双 Token JWT 登录拦截与自动刷新、SSE 阶段进度条与增量流式、停止生成（`POST /api/runs/{run_id}/cancel`）、刷新后历史条款引用抽屉，以及在线知识库管理抽屉（`KnowledgeDrawer.tsx`）。
 
 ---
 
 ## 8. 提示词体系
 
-在线只用 `answer.md`（`agents/prompt.py` 取 system 段再拼工具使用规则）+ 2 个共享片段
-（`domain` / `history`）。`answer.md` 只有 system 段，问题与证据由 agent 消息与 ToolMessage 承担；`assess.md` / `rewrite.md` 不在在线路径，仅作历史设计资料。
-`prompt_sha` 进 `meta` 做溯源。
+在线提示词已全部收口于 `src/prompts/templates.py`（`PromptSpec` + 原生 LangChain `ChatPromptTemplate`，见 `src/prompts/README.md`），核心模板包括 `POLICY_ANSWER`、`ROUTE`、`ANSWER_REPAIR`、`ANSWER_VALIDATION_REPAIR`，配合 `partials.py` 中的共享约束片段（`DOMAIN_CONTEXT` / `HISTORY_RULE`）。启动期通过 `registry.validate_all()` 校验变量契约，`prompt_fingerprint()` 写入运行元数据做溯源。
 
-**`answer.md` 的三条硬约束**（这是「证据约束生成」的落地）；工具使用规则不写在提示词文件里，
-由 `agents/prompt.py` 在 system 段后拼接（4 条硬约束）：
+**`POLICY_ANSWER` 的三条硬约束**（SHA-256 锁定，受 `tests/prompts/test_prompts.py` 保护）；工具使用规则由 `agents/prompt.py` 拼接并带版本号：
 1. 只使用证据内容，不足时明确说缺什么，不猜测、不用常识补齐
 2. 每条结论后标 `[编号]`，编号必须是证据序号，无对应证据的结论不写
 3. 版本冲突时先说明适用哪一版及依据，再给结论
@@ -276,15 +275,13 @@ START → route ─┬─ policy ──(create_agent: 模型 ⇄ rag_search 循�
 
 | 维度 | 指标 | 值 | 来源 |
 |---|---|---|---|
-| 检索 | recall@5（450 题，最新报告） | **0.8339** | `retrieval_eval.md` |
-| 检索 | strict@5 / MRR（tier4） | 0.5844 / 0.9059 | 同上 |
-| 检索 | 历史产品跑次 | 0.8335 / MRR 0.9071 | `batch_b_table_ablation.md` 等 |
+| 检索 | recall@5 / strict@5（450 题，U05+A10） | **0.8812 / 0.7222**（`版本更新` strict **0.23 → 0.69**，C3 `gold_hit` **0.7254**） | `version_meta_notice_ab.md` |
+| 检索 | recall@5 / strict@5 / MRR（450 题，tier4 基线） | 0.8204 / 0.5844 / 0.9059（+U05: 0.8339） | `retrieval_eval.md` |
 | 检索 | 难集 recall@5 | 0.7913（原 0.7753） | `decomposition_eval.md` |
 | 检索 | 合并题 recall@5 | 0.6720（原 0.6080） | 同上 |
-| 生成 | 引用合法率（100 题） | 100%（仅该批样本） | `graph_eval_*.json` |
-| 生成 | 引用覆盖率 | 0.553 / 0.617 / 0.600（试点/开发/留出） | 同上 |
-| 端到端 | 40 题真模型（早期跑次） | 零错误、越界 1/40、32.0s、TTFT 13.6s | `graph_eval_end_to_end.md` |
-| 端到端 | 覆盖率 / hedging | 0.622 / 0.50 | 同上 |
+| 端到端 | 40 题真模型（最新 `v2_a10`） | 40/40 零失败、引文合法率 **100.0%**、零重复证据、中位数 26.5s | `graph_eval_e2e_xiaomi_mimo-v2.6-flash_v2_a10.json` |
+| RAGAS | 40 题全量语义评测（独立裁判 `deepseek-flash`） | Faithfulness **0.9707** / Correctness **0.8651**（Recall 0.8229）/ Ctx Recall **0.9039** / 矛盾 3/40 | `ragas_eval_*_v2_a10_*.md` |
+| 论文总表 | 全套实验一页汇总 | 检索消融 + A10 + C3 + 40 题 E2E + 40 题 RAGAS | `overview/thesis_experiment_summary.md` |
 | 历史自纠正 | LLM 判据 cov 口径 | 精确率 0.739 / 召回率 0.773 | `assess_llm.md` |
 | 历史自纠正 | LLM 判据 any 口径 | 0.391 / 1.000 | 同上 |
 | 历史自纠正 | expand 上界 | cov +24.48pp / any +7.00pp | 同上 |
@@ -326,40 +323,30 @@ START → route ─┬─ policy ──(create_agent: 模型 ⇄ rag_search 循�
 
 | 项 | 状态 |
 |---|---|
-| 离线链 / 六步检索 / **模型驱动编排（agents）** / FastAPI+SSE / 前端 / 会话记忆 | 完成 |
-| 单元测试 723 项、`check_deps` exit 0、Ruff / format / mypy（81 文件）全过 | 实测通过 |
-| 真模型三渠道（aliyun / deepseek / xiaomi） | 已打通；HM003/HC006 最终验收通过 |
-| 多意图/多地域分解 | 已接线，合并题 +6.40pp、难集 +1.60pp、450 题零回归；显式多地域按地域并发拆分 |
+| 离线链 / 六步检索（含 A10） / **4 工具 Agent** / 增量流式 + SSE `status` / 在线知识库热更新 / JWT 鉴权 / 8 轮滑窗+滚动摘要 | **全部完成** |
+| 单元测试 **767 项**、`check_deps` exit 0、Ruff / format / mypy（**98 文件**）全过 | 实测通过 |
+| 真模型 40 题全量 E2E（`v2_a10`）+ 40 题独立裁判 RAGAS | **已完成**（引文 100%、Faithfulness 0.9707、Correctness 0.8651、Ctx Recall 0.9039） |
+| 块级可答性指标（C3） | **已并入 `evals/`**（`bench_450` `gold_hit 0.7254`） |
+| 多意图/多地域分解 | 已接线，合并题 +6.40pp、难集 +1.60pp、450 题零回归 |
 | **LLM 判据（ISSUP）** | 已随 workflow 删除；报告结论保留，复现脚本已清理 |
-| 改写干预 / 启发式判据 / hedging 判据 | 均已否证 |
-| 长期记忆 | 未实现 |
-| **块级可答性指标（C3）** | 缺失：76 题金块可定位，进 top-5 仅 36 |
-| 真实改写挽回率（C7） | 未测（现有是 oracle 上界） |
-| 前端渲染 | 已完成桌面 Chrome 验收（账户首页 / 制度问答 / 引用 / 会话 CRUD / `/advisor` 直达刷新） |
-| mypy | **零错误** |
-| 产品化缺口 | 细粒度 RBAC、分布式限流、异步任务队列、OTel 可观测、计费配额、管理后台均未实现；基础 HS256 双 Token JWT 登录鉴权已落地 |
-| `docs/` 设计稿 | 已 gitignore、内容滞后、**不可作为事实依据** |
+| 改写干预 / 启发式判据 / hedging 判据 / 补充通知共现召回（B26） | 均已否证 |
+| 长期记忆（跨会话） | 未实现（同会话已实现 8 轮去冗余滑窗 + 超窗增量滚动摘要） |
+| 前端渲染与构建 | 已接入 SSE 进度条与知识库热更新抽屉（交付前在本地运行 `npm run build` 生成 `frontend/dist/`） |
+| 产品化缺口 | 细粒度 RBAC、分布式限流、多 worker 锁/Postgres、OTel 可观测、计费配额未实现；单机生产化核心能力（双 Token JWT、热更新、流式取消）已落地 |
 
 ---
 
-## 11. 毕设改造路线图
+## 11. 毕设与工程收口清单
 
-### P0（决定分数）
+### 已闭环项（可写入论文与简历）
+1. **可归因检索与否证体系**：63.1% 近重复语料下的 22+ 条否证台账、A10 版本元通告（版本更新 strict `0.23 → 0.69`）、C3 块级可答性评测。
+2. **完整 40 题端到端与 RAGAS 评测**：独立裁判 `deepseek-flash`，严格逐块 `evidence` 口径，Faithfulness `0.9707` / Correctness `0.8651` / Context Recall `0.9039`。
+3. **工程化三大亮点**：4 工具 Policy Agent、增量 `AnswerDraft` 流式解析 + SSE `status` 进度条、在线知识库管理与原子零停机热更新。
 
-1. **论文叙事重构**：从「我构建了一个 Agentic RAG 系统」改为「我建立了一套可归因的
-   评测方法，并用它证伪了 Corrective RAG 中被默认有效的机制」。
-2. **最近契约变更后的真模型回归**：messages 裁剪、Tool artifact、异步回调修复后，重跑小规模端到端并核对 trace / SSE / API。
-
-### P1（堵漏洞）
-
-3. **C3 块级可答性指标**：当前 `doc_recall@5 = 0.8339` 是文档级，块级支撑不足。
-4. **移动端 / 跨浏览器适配**：桌面 Chrome 已验收，答辩前仍需过一遍小屏和刷新路径。
-5. **多 worker 会话与 PostgreSQL checkpointer**：当前锁与单进程 SQLite checkpointer 仅适合单进程。
-
-### P2（提升）
-
-6. **路由 Structured Output 真模型回归**：契约已接入，需用真实模型核对工具调用、解析失败兜底与 `nostream` 流式行为。
-7. 长期记忆与真实身份认证。
+### 剩余边界（如实交代即可，不必为毕设过度扩展）
+- **单进程边界**：会话占用锁与 SQLite checkpointer 面向单进程部署；多 worker 需切换分布式锁与 PostgreSQL。
+- **跨会话长期记忆**：当前仅支持同会话长记忆（滑窗 + 滚动摘要），未做跨会话用户画像。
+- **前端构建验收**：部署/演示前运行 `cd frontend && npm run build`，由 `src/main.py` 同源托管在 `http://127.0.0.1:8000`。
 
 ### 明确不做
 
@@ -381,7 +368,7 @@ START → route ─┬─ policy ──(create_agent: 模型 ⇄ rag_search 循�
 | `data/eval/reports/*.md` | **高** | 实测报告；引用时注明跑次、口径与重跑命令 |
 | `docs/ARCHITECTURE-AGENT.md` | **高** | 在线编排与服务层架构说明 |
 | `README.md` | 高 | 进展、目录与启动方式 |
-| 本文件 | 高 | 全景地图与答辩档案（2026-12-06 核对） |
+| 本文件 | 高 | 全景地图与答辩档案（2026-12-13 核对） |
 
 ---
 

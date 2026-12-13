@@ -10,7 +10,7 @@
 | LangGraph | 图拓扑、状态归并、checkpointer、子图执行 | 检索算法、HTTP 映射 |
 | LangChain | `BaseChatModel`、Message、`StructuredTool`、Tool Schema | 业务编排 |
 | `agents/` | 路由、policy 包装、终态派生、执行入口 | Qdrant / TEI 传输细节 |
-| `tools/` | 模型唯一能力面 `rag_search` | 暴露检索实验参数 |
+| `tools/` | 模型 4 工具能力面（检索 / 目录 / 原文精读 / 版本对比） | 暴露检索实验参数 |
 | `retrieval/` | 零框架检索策略与 `EvidencePack` | 模型决策、会话状态 |
 | `api/` | 路由、请求体模型、SSE 帧、状态码映射、信封 | 写 SQL、跑图 |
 | `services/` | 会话用例、事务边界、运行取消、领域异常 | 任何 HTTP 概念（状态码、Header、帧） |
@@ -26,7 +26,7 @@ START → route ─┬─ policy（8 轮去冗余滑窗 + 滚动摘要 → creat
 ```
 
 - `route`：规则寒暄短路 → 带最近对话上下文的结构化判定（`RouteResult`）→ 原始 JSON 回退 → 失败升格到 `policy`。
-- `policy`：`create_agent` 子图，模型自主决定是否调用 `rag_search`；工具侧硬限制同一轮最多 2 次。
+- `policy`：`create_agent` 子图，模型自主调度 4 工具矩阵（`rag_search`、`list_policy_catalog`、`get_policy_document`、`compare_policy_versions`）；工具侧硬限制同一轮最多 2 次。
 - `finalize`：派生 `status` / `trace` / `history`，不写重复的答案或证据字段。
 - `RECURSION_LIMIT=25`：框架级工具循环刹车。
 
@@ -39,29 +39,33 @@ START → route ─┬─ policy（8 轮去冗余滑窗 + 滚动摘要 → creat
 | `src/agents/messages.py` | 轮次选择、文本读取、当前轮证据 artifact 投影 |
 | `src/agents/answer.py` | `AnswerDraft` / `AnswerClaim` 结构化答案与 rank 校验渲染 |
 | `src/agents/router.py` | 规则 + Structured Output + 原始 JSON 回退 + 兜底升格 |
-| `src/agents/prompt.py` | `answer.md` system 段 + 带版本号的工具使用规则 |
-| `src/agents/route_node.py` | 路由 trace 与模型溯源 |
-| `src/agents/policy_node.py` | 8 轮去冗余滑窗 + 滚动摘要注入、结构化校验与回写 |
+| `src/agents/prompt.py` | `POLICY_ANSWER` 模板 + 带版本号的工具使用规则 |
+| `src/agents/route_node.py` | 路由 trace、SSE `status` 进度推送与模型溯源 |
+| `src/agents/policy_node.py` | 8 轮去冗余滑窗 + 滚动摘要注入、增量流式解析、结构化校验与回写 |
+| `src/agents/stream_draft.py` | `DraftStreamParser` 增量 JSON 状态机与 `emit_stream_event` 自定义流事件 |
 | `src/agents/summarize.py` | 超窗早期轮次增量滚动摘要（`nostream` + 规则降级） |
 | `src/agents/finalize_node.py` | status / trace / history / turns 收尾与按需滚动摘要 |
 | `src/agents/nodes.py` | 共享 `AgentNode` 协议与固定回复节点 |
-| `src/agents/graph.py` | 外层图 + `create_agent` 子图 + 参数化 Graph 类型 |
+| `src/agents/graph.py` | 外层图 + 4 工具 `create_agent` 子图 + 参数化 Graph 类型 |
 | `src/agents/response.py` | `ChatResponse` 与 `AgentState` 投影 |
-| `src/agents/run.py` | `astream` / `arun`、运行配置、判别式事件类型、token 过滤 |
+| `src/agents/run.py` | `astream` / `arun`、运行配置、判别式事件类型（`token`/`status`/`done`）、token 过滤 |
 | `src/agents/metrics.py` | 评测共享的引用与无据断言指标 |
-| `src/tools/agent_tools.py` | 唯一工具 `rag_search(query)` |
-| `src/tools/contracts.py` | ToolTrace 三类契约与 `ToolConfigurable` |
+| `src/tools/agent_tools.py` | 语义混合检索工具 `rag_search(query)` |
+| `src/tools/policy_tools.py` | 制度目录 `list_policy_catalog`、全文/章节精读 `get_policy_document`、版本对比 `compare_policy_versions` |
+| `src/tools/contracts.py` | `POLICY_TOOL_NAMES`、ToolTrace 三类契约与 `ToolConfigurable` |
 
-   4. Tool 契约
+   4. Tool 契约（4 工具矩阵）
 
-- 输入 Schema：Pydantic `RagSearchInput`，只有 `query: str`。
-- 执行入口：只挂异步 `apolicy_search`，内部 `await aretrieve(...)`。
-- 输出：`response_format="content_and_artifact"`。
+- 工具清单（`POLICY_TOOL_NAMES`，共享同一轮 `tool_call_budget=2` 与 `evidence_recorder`）：
+  1. `rag_search(query)`：走六步检索链（`await aretrieve(...)`），仅暴露 `query: str`，不暴露 `top_k` / 档位 / 降权系数；
+  2. `list_policy_catalog(keyword?, status?)`：基于内存 `CorpusStore` 聚合制度目录与生效状态；
+  3. `get_policy_document(doc_id, section?)`：按编号精准读取整篇制度或指定章节；
+  4. `compare_policy_versions(target, doc_ids?)`：按版本族或指定文档编号并排对比版本差异。
+- 所有工具统一异步执行，输出 `response_format="content_and_artifact"`：
   - `content`：`query_status=...` + 编号证据文本，供模型阅读与引用；
-  - `artifact`：当前轮累计 `EvidencePack`，供应用层溯源、响应与审计；按 chunk_id 去重，rank 跨检索连续。
+  - `artifact`：当前轮累计 `EvidencePack`，供应用层溯源、响应与审计；按 `chunk_id` 去重，`rank` 跨工具调用连续递增。
 - `RunnableConfig` 携带观测、检索依赖与轮级控制器：`trace_recorder` / `retrieval_context` /
   `evidence_recorder` / `tool_call_budget`。
-- `top_k` / `group_docs` / 档位 / 降权系数不进入模型可见参数。
 
    5. State 与消息所有权
 
@@ -80,7 +84,7 @@ summary / summarized_turn
 - `history` 只服务兼容旧侧栏的 3 轮滑窗，不喂模型；长会话记忆由 `build_policy_context_messages` 与 `summary` 承担。
 - 问题：最近一条 HumanMessage。
 - 答案：当前轮最后一条非工具调用 AIMessage。
-- 证据：当前轮最后一个 `rag_search` ToolMessage artifact，其内容为累计证据包。
+- 证据：当前轮最后一个业务工具（`POLICY_TOOL_NAMES`）`ToolMessage` artifact，其内容为累计证据包。
 - `question` / `answer` / `last_pack` / `route_reason` / `errors` 不再进 state。
 
    6. 观测与配置契约
@@ -102,23 +106,24 @@ summary / summarized_turn
 
    7. 执行与 SSE
 
-- `astream(...)` 产出 `("token", str)` 与 `("done", AgentState)`。
+- `astream(...)` 产出 `("status", StreamStatusPayload)`、`("token", str)` 与 `("done", AgentState)`。
 - `arun(...)` 通过 `to_response` 返回 `ChatResponse`。
 - 服务层 `ChatService` 把 `astream` 的原始终态投影为 `ChatResponse`，再附 `session_id`。
-- 路由模型调用带 `tags=["nostream"]`；路由 JSON 不进入答案流。
-- policy 模型副本带 `nostream`；最终答案通过 AnswerDraft 结构化生成，rank 校验前不产 token，校验后从 done 返回完整文本。子图未返回 AnswerDraft 或 rank 校验失败时，仅用已有消息做一次无检索结构化修复，不重新检索。
-- `graph.astream(..., stream_mode=["messages", "values"], subgraphs=True)`。
+- 路由模型与摘要模型调用带 `tags=["nostream"]`；路由 JSON 与摘要文本不进入答案流。
+- policy 模型副本带 `tags=["policy_structured"]`（而非禁用流式的 `nostream`）：在 `policy_node.py` 内通过 `DraftStreamParser` 增量解析 `AnswerDraft` JSON 流（兼容跨块转义与任意键序），一边做实时 rank 范围过滤一边通过 LangGraph `get_stream_writer` 推送正文 `delta`（零原始 JSON 泄漏），同时在路由与工具执行阶段推送中文 `status` 进度帧。子图未返回合法 `AnswerDraft` 或 rank 校验失败时，仅用已有消息做一次无检索结构化修复，不重新检索。
+- `graph.astream(..., stream_mode=["messages", "custom", "values"], subgraphs=True)`。
 - SSE 协议（`PROTOCOL_VERSION = 2`，载荷契约见 `api/contracts.py`）：
 
   | 事件 | 次数 | data |
   |---|---|---|
   | `start` | 1，认证与占用成功后 | `protocol_version` / `request_id` / `session_id` / `run_id` / `user_message_id` / `assistant_message_id` / `model` |
+  | `status` | 0～N | `{stage, label, detail?}`（如路由、检索/目录/精读/对比、生成中） |
   | `delta` | 0～N | `{text}` |
   | `done` | 1 | `ChatResponse` + `session_id` + `run_id` |
   | `error` | 1 | `{code, message, request_id, run_id, retryable}`；用户主动停止时为 `code=CANCELLED` |
   | `: ping` | 任意 | 无 data；SSE 注释行，前端 `parseBlock` 因无 `event` 键自动忽略 |
 
-  帧序 `start → delta* → (done | error)`，之后关流；`run_id` 与 `runs` 表主键同值，
+  帧序 `start → status* → delta* → (done | error)`，之后关流；`run_id` 与 `runs` 表主键同值，
   占用失败时无 `start`、error 的 `run_id` 为 null。`start` 之前失败只可能是占用/
   归属类错误，参数类错误在开流前就以 HTTP 4xx 结束。
 
@@ -137,12 +142,14 @@ summary / summarized_turn
 
    9. 服务与组合根
 
-`service.main` lifespan 组装：
+`src/main.py` lifespan 组装：
 
-- `build_retrieval_context()`
+- `build_retrieval_context()`（内含支持原子 `reload()` 的 `CorpusStore`）
 - `build_chat_model` 作为 `ChatModelFactory`
 - checkpointer + `SessionStore`
-- `ChatService` + `SessionService` + `RunStore`（`runs` 表，与 `sessions` 同库）
+- `ChatService` + `SessionService` + `KnowledgeService` + `RunStore`（`runs` 表，与 `sessions` 同库）
+
+知识库在线热更新（`GET/POST/PATCH/DELETE /api/knowledge/documents`）经 `KnowledgeService` 串行写锁（event-loop 级 `asyncio.Lock`）执行：`.md`/`.txt` 切块 → 分批向量化写入 Qdrant（`batch_size=64`）→ 同步 `chunks.jsonl` → `CorpusStore.reload()` 单飞锁局部构建并原子替换内存索引与 BM25，零停机生效。
 
 路由只做边界校验和 SSE / HTTP 映射；会话归属裁决在 `session_access.authorize_session`。
 `ChatService` 在发 `start` **之前**先向 `runs` 表插一行 `status="running"` 的占位（`run_id` /
@@ -172,11 +179,11 @@ checkpointer 无删除能力时整次删除失败。
    10. 验证
 
 ```bash
-python -m unittest discover -s tests -t tests     # 744 项
+python -m unittest discover -s tests -t tests     # 767 项
 ruff check .
 ruff format --check .
 python scripts/check_deps.py
-mypy src scripts evals                           # 93 文件零错误
+mypy src scripts evals                           # 98 文件零错误
 ```
 
 stub 编排验证：
@@ -194,5 +201,5 @@ LLM_PROVIDER=stub python -m src.agents.run "企业开立基本存款账户需要
 - 会话占用锁只在单进程有效；多 worker 需分布式锁或数据库约束。
 - checkpointer 生产服务固定使用 `sqlite`（WAL 模式）；`memory` 仅测试显式使用。
 - 模型上下文按 8 轮去冗余滑窗 + 早期滚动摘要压缩（支持通过 `MEMORY_*` 环境变量调节），但 checkpoint 仍保存完整消息供历史条款溯源，单会话存储会随轮次增长。
-- 最近类型整理、消息裁剪与回调修复后，尚未重跑付费真模型端到端评测。
-- 前端源码与构建产物统一收口在 `frontend/`（React + Ant Design + Vite MPA，输出到 `frontend/dist/`），由 FastAPI 同源托管在 `/`；`mock-api.js` 自动探测 `GET /api/models`，后端在线时直连 `/api/*`，离线时回退本地 `localStorage` Mock。已接入双 Token JWT 登录拦截与自动刷新、停止生成与刷新后历史条款原文抽屉。
+- 已完成 `v2_a10` 40 题真模型全链路与 40 题独立裁判 RAGAS 评测（`0.9707 / 0.8651 / 0.9039`），详见 `data/eval/reports/overview/thesis_experiment_summary.md`；4 工具与在线知识库热更新已完成单测与端到端实测验证。
+- 前端源码与构建产物统一收口在 `frontend/`（React + Ant Design + Vite MPA，输出到 `frontend/dist/`），由 FastAPI 同源托管在 `/`；支持双 Token JWT 登录拦截与自动刷新、SSE 阶段进度条与增量流式、停止生成、刷新后历史条款原文抽屉、以及在线知识库管理抽屉。

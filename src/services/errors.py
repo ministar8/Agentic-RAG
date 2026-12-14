@@ -33,6 +33,13 @@ class Unauthorized(ServiceError):
     default_message = "请先登录"
 
 
+class Forbidden(ServiceError):
+    """已认证但缺少目标操作所需权限（如非管理员操作知识库写入接口）。"""
+
+    code = "FORBIDDEN"
+    default_message = "需要管理员权限"
+
+
 class SessionNotFound(ServiceError):
     """会话不存在，或不属于当前调用方。"""
 

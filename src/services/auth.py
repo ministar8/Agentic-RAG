@@ -10,8 +10,10 @@ import logging
 import re
 import time
 import uuid
+from collections.abc import Collection
 from datetime import UTC, datetime
 
+from src.infra import settings as C
 from src.infra.security import (
     JwtError,
     JwtExpiredError,
@@ -24,7 +26,7 @@ from src.infra.security import (
 from src.services.dto import AuthTokenResponse, UserPublicResponse
 from src.services.errors import BadRequest, Conflict, Unauthorized
 from src.services.threads import run_db
-from src.stores.users import UserRecord, UserStore
+from src.stores.users import UserRecord, UserRole, UserStore
 
 logger = logging.getLogger(__name__)
 
@@ -67,20 +69,25 @@ class AuthService:
         secret: str,
         access_ttl_seconds: int = 1800,
         refresh_ttl_seconds: int = 7 * 86400,
+        admin_usernames: Collection[str] | None = None,
     ) -> None:
-        """注入用户仓储、签名密钥与双 Token 有效期。"""
+        """注入用户仓储、签名密钥、双 Token 有效期与管理员用户名白名单。"""
         if not secret:
             raise ValueError("JWT 密钥不能为空")
         self.users = users
         self.secret = secret
         self.access_ttl_seconds = access_ttl_seconds
         self.refresh_ttl_seconds = refresh_ttl_seconds
+        raw_admins = C.AUTH_ADMIN_USERNAMES if admin_usernames is None else admin_usernames
+        self.admin_usernames = frozenset(
+            name.strip().lower() for name in raw_admins if name.strip()
+        )
 
     async def _issue_pair(self, user: UserRecord) -> tuple[AuthTokenResponse, str]:
-        """签发短效 Access Token 与持久化长效 Refresh Token。"""
+        """签发短效 Access Token（含角色声明）与持久化长效 Refresh Token。"""
         now = int(time.time())
         access_token = encode_jwt(
-            {"sub": user.user_id, "username": user.username},
+            {"sub": user.user_id, "username": user.username, "role": user.role},
             self.secret,
             ttl_seconds=self.access_ttl_seconds,
             token_type="access",
@@ -110,12 +117,15 @@ class AuthService:
         return payload, refresh_token
 
     async def register(self, username: str, password: str) -> tuple[AuthTokenResponse, str]:
-        """注册新账号并直接签发双 Token。"""
+        """注册新账号并直接签发双 Token（命中管理员白名单或首个账号自动获得 `admin`）。"""
         clean_name = _validate_username(username)
         clean_pwd = _validate_password(password)
         pwd_hash = await run_db(hash_password, clean_pwd)
+        forced_role: UserRole | None = (
+            "admin" if clean_name.lower() in self.admin_usernames else None
+        )
         try:
-            user = await run_db(self.users.create_user, clean_name, pwd_hash)
+            user = await run_db(self.users.create_user, clean_name, pwd_hash, role=forced_role)
         except ValueError as exc:
             if "已存在" in str(exc):
                 raise Conflict("用户名已存在") from exc
@@ -186,8 +196,8 @@ class AuthService:
         if isinstance(jti, str) and jti:
             await run_db(self.users.revoke_refresh_token, jti)
 
-    def verify_access_token(self, access_token: str) -> str:
-        """无状态校验 Access Token 并返回 `user_id`（`sub`），供请求级归属裁决使用。"""
+    def verify_access_claims(self, access_token: str) -> tuple[str, UserRole]:
+        """无状态校验 Access Token 并返回 `(user_id, role)`；旧令牌缺 `role` 时按 `user` 处理。"""
         try:
             claims = decode_jwt(access_token, self.secret, expected_type="access")
         except JwtExpiredError as exc:
@@ -197,7 +207,14 @@ class AuthService:
         sub = claims.get("sub")
         if not isinstance(sub, str) or not sub.strip():
             raise Unauthorized("认证凭证缺少用户标识")
-        return sub.strip()
+        raw_role = claims.get("role")
+        role: UserRole = "admin" if raw_role == "admin" else "user"
+        return sub.strip(), role
+
+    def verify_access_token(self, access_token: str) -> str:
+        """无状态校验 Access Token 并返回 `user_id`（`sub`），供请求级归属裁决使用。"""
+        user_id, _ = self.verify_access_claims(access_token)
+        return user_id
 
     async def current_user(self, access_token: str) -> UserPublicResponse:
         """校验 Access Token 并读取最新用户公开信息。"""

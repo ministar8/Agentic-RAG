@@ -11,16 +11,20 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 from src.infra import settings as C
 from src.stores.sessions import SqliteStoreBase, retry_readonly
+
+UserRole = Literal["user", "admin"]
+VALID_ROLES: frozenset[str] = frozenset({"user", "admin"})
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
     user_id       TEXT PRIMARY KEY,
     username      TEXT NOT NULL UNIQUE COLLATE NOCASE,
     password_hash TEXT NOT NULL,
+    role          TEXT NOT NULL DEFAULT 'user',
     created_at    TEXT NOT NULL,
     updated_at    TEXT NOT NULL
 );
@@ -49,6 +53,7 @@ class UserPublicResponse(TypedDict):
 
     user_id: str
     username: str
+    role: UserRole
     created_at: str
 
 
@@ -61,12 +66,14 @@ class UserRecord:
     password_hash: str
     created_at: str
     updated_at: str
+    role: UserRole = "user"
 
     def as_public(self) -> UserPublicResponse:
         """投影为对外公开字典，剔除 `password_hash`。"""
         return {
             "user_id": self.user_id,
             "username": self.username,
+            "role": self.role,
             "created_at": self.created_at,
         }
 
@@ -93,22 +100,31 @@ class UserStore(SqliteStoreBase):
 
     @retry_readonly
     def _setup(self) -> None:
-        """幂等建表与索引。"""
+        """幂等建表与索引；旧版库缺少 `role` 列时自动平滑迁移。"""
         with self._conn() as conn:
             if self._mem is None:
                 conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(_SCHEMA)
+            cols = {row["name"] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
+            if "role" not in cols:
+                conn.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'")
 
     @staticmethod
-    def _user_row(row: sqlite3.Row | None) -> UserRecord | None:
+    def _normalize_role(raw: object) -> UserRole:
+        return "admin" if str(raw or "").strip().lower() == "admin" else "user"
+
+    @classmethod
+    def _user_row(cls, row: sqlite3.Row | None) -> UserRecord | None:
         if row is None:
             return None
+        role_val = row["role"] if "role" in row.keys() else "user"
         return UserRecord(
             user_id=row["user_id"],
             username=row["username"],
             password_hash=row["password_hash"],
             created_at=row["created_at"],
             updated_at=row["updated_at"],
+            role=cls._normalize_role(role_val),
         )
 
     @staticmethod
@@ -126,9 +142,14 @@ class UserStore(SqliteStoreBase):
 
     @retry_readonly
     def create_user(
-        self, username: str, password_hash: str, *, user_id: str | None = None
+        self,
+        username: str,
+        password_hash: str,
+        *,
+        user_id: str | None = None,
+        role: UserRole | None = None,
     ) -> UserRecord:
-        """插入新用户；用户名大小写不敏感唯一冲突时抛出 `ValueError`。"""
+        """插入新用户；未指定角色时首个注册用户自动设为 `admin`，其余为 `user`。"""
         clean_name = (username or "").strip()
         if not clean_name:
             raise ValueError("用户名不能为空")
@@ -137,17 +158,43 @@ class UserStore(SqliteStoreBase):
         uid = (user_id or str(uuid.uuid4())).strip()
         if not uid:
             raise ValueError("user_id 不能为空")
+        if role is not None and role not in VALID_ROLES:
+            raise ValueError(f"非法角色：{role!r}")
         ts = _now()
         try:
             with self._conn() as conn:
+                assigned_role: UserRole
+                if role is not None:
+                    assigned_role = role
+                else:
+                    row = conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()
+                    assigned_role = (
+                        "admin" if (row is not None and int(row["cnt"]) == 0) else "user"
+                    )
                 conn.execute(
-                    "INSERT INTO users(user_id, username, password_hash, created_at, updated_at)"
-                    " VALUES(?, ?, ?, ?, ?)",
-                    (uid, clean_name, password_hash, ts, ts),
+                    "INSERT INTO users"
+                    "(user_id, username, password_hash, role, created_at, updated_at)"
+                    " VALUES(?, ?, ?, ?, ?, ?)",
+                    (uid, clean_name, password_hash, assigned_role, ts, ts),
                 )
         except sqlite3.IntegrityError as exc:
             raise ValueError("用户名已存在") from exc
-        return UserRecord(uid, clean_name, password_hash, ts, ts)
+        return UserRecord(uid, clean_name, password_hash, ts, ts, role=assigned_role)
+
+    @retry_readonly
+    def set_role(self, user_id: str, role: UserRole) -> bool:
+        """修改指定用户的角色；用户不存在时返回 `False`。"""
+        if role not in VALID_ROLES:
+            raise ValueError(f"非法角色：{role!r}")
+        uid = (user_id or "").strip()
+        if not uid:
+            return False
+        with self._conn() as conn:
+            cur = conn.execute(
+                "UPDATE users SET role = ?, updated_at = ? WHERE user_id = ?",
+                (role, _now(), uid),
+            )
+            return cur.rowcount == 1
 
     def get_by_username(self, username: str) -> UserRecord | None:
         """按用户名（忽略大小写）查询用户。"""

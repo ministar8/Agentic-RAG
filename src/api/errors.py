@@ -20,6 +20,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from src.services.errors import (
     BadRequest,
     Conflict,
+    Forbidden,
     KnowledgeBackendError,
     NotFound,
     RunCancelled,
@@ -43,6 +44,7 @@ GENERIC_500_MESSAGE = "服务器内部错误"
 _STATUS_BY_ERROR: dict[type[ServiceError], int] = {
     BadRequest: 400,
     Unauthorized: 401,
+    Forbidden: 403,
     SessionNotFound: 404,
     NotFound: 404,
     SessionBusy: 409,

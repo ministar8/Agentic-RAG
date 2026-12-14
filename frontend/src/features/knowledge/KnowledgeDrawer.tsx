@@ -33,6 +33,7 @@ import {
 
 interface KnowledgeDrawerProps {
   open: boolean;
+  canManage?: boolean;
   onClose: () => void;
 }
 
@@ -45,7 +46,7 @@ interface UploadFormValues {
   content: string;
 }
 
-export function KnowledgeDrawer({ open, onClose }: KnowledgeDrawerProps) {
+export function KnowledgeDrawer({ open, canManage = false, onClose }: KnowledgeDrawerProps) {
   const [data, setData] = useState<KnowledgeListDto | null>(null);
   const [loading, setLoading] = useState(false);
   const [statusFilter, setStatusFilter] = useState<string>('');
@@ -153,23 +154,32 @@ export function KnowledgeDrawer({ open, onClose }: KnowledgeDrawerProps) {
       <Drawer
         open={open}
         onClose={onClose}
-        title="知识库在线管理（无停机热更新）"
+        title={
+          <Space size={8}>
+            <span>{canManage ? '知识库在线管理（无停机热更新）' : '制度知识库目录'}</span>
+            <Tag color={canManage ? 'blue' : 'default'}>
+              {canManage ? '管理员' : '只读浏览'}
+            </Tag>
+          </Space>
+        }
         width={840}
         extra={
           <Space>
             <Button icon={<ReloadOutlined />} onClick={() => void load()} loading={loading}>
               刷新
             </Button>
-            <Button
-              type="primary"
-              icon={<PlusOutlined />}
-              onClick={() => {
-                form.setFieldsValue({ status: '现行有效', version: 'V1.0' });
-                setUploadOpen(true);
-              }}
-            >
-              上传新制度
-            </Button>
+            {canManage ? (
+              <Button
+                type="primary"
+                icon={<PlusOutlined />}
+                onClick={() => {
+                  form.setFieldsValue({ status: '现行有效', version: 'V1.0' });
+                  setUploadOpen(true);
+                }}
+              >
+                上传新制度
+              </Button>
+            ) : null}
           </Space>
         }
       >
@@ -236,41 +246,45 @@ export function KnowledgeDrawer({ open, onClose }: KnowledgeDrawerProps) {
                 <Tag color={status === '现行有效' ? 'green' : 'default'}>{status || '未知'}</Tag>
               ),
             },
-            {
-              title: '操作',
-              key: 'actions',
-              width: 170,
-              render: (_value, record) => (
-                <Space size={4}>
-                  <Button
-                    size="small"
-                    type="link"
-                    icon={<SwapOutlined />}
-                    loading={mutatingId === record.doc_id}
-                    onClick={() => void handleToggleStatus(record)}
-                  >
-                    {record.status === '现行有效' ? '废止' : '启用'}
-                  </Button>
-                  <Popconfirm
-                    title={`确认删除 ${record.doc_id}？`}
-                    description="删除后将立刻从向量库与内存索引移除。"
-                    okText="删除"
-                    cancelText="取消"
-                    onConfirm={() => void handleDelete(record)}
-                  >
-                    <Button
-                      size="small"
-                      type="link"
-                      danger
-                      icon={<DeleteOutlined />}
-                      loading={mutatingId === record.doc_id}
-                    >
-                      删除
-                    </Button>
-                  </Popconfirm>
-                </Space>
-              ),
-            },
+            ...(canManage
+              ? [
+                  {
+                    title: '操作',
+                    key: 'actions',
+                    width: 170,
+                    render: (_value: unknown, record: KnowledgeDocumentDto) => (
+                      <Space size={4}>
+                        <Button
+                          size="small"
+                          type="link"
+                          icon={<SwapOutlined />}
+                          loading={mutatingId === record.doc_id}
+                          onClick={() => void handleToggleStatus(record)}
+                        >
+                          {record.status === '现行有效' ? '废止' : '启用'}
+                        </Button>
+                        <Popconfirm
+                          title={`确认删除 ${record.doc_id}？`}
+                          description="删除后将立刻从向量库与内存索引移除。"
+                          okText="删除"
+                          cancelText="取消"
+                          onConfirm={() => void handleDelete(record)}
+                        >
+                          <Button
+                            size="small"
+                            type="link"
+                            danger
+                            icon={<DeleteOutlined />}
+                            loading={mutatingId === record.doc_id}
+                          >
+                            删除
+                          </Button>
+                        </Popconfirm>
+                      </Space>
+                    ),
+                  },
+                ]
+              : []),
           ]}
         />
       </Drawer>

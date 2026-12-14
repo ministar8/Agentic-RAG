@@ -105,6 +105,7 @@ export default function App() {
     return (
       <AdvisorPage
         key={user?.user_id ?? 'anon'}
+        canManageKnowledge={!authEnabled || user?.role === 'admin'}
         onBack={() => navigate('/')}
       />
     );

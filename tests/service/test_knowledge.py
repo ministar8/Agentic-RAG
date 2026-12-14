@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
+import tempfile
 import unittest
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any, cast
 
 import numpy as np
@@ -15,8 +18,10 @@ from src.api.errors import install as install_errors
 from src.api.routes import register
 from src.retrieval.contracts import ChunkRow
 from src.retrieval.corpus import CorpusStore
+from src.services.auth import AuthService
 from src.services.errors import BadRequest, NotFound
 from src.services.knowledge import KnowledgeService, chunk_markdown
+from src.stores.users import UserStore
 
 
 class _InMemoryScanner:
@@ -185,6 +190,125 @@ class KnowledgeServiceTests(unittest.TestCase):
 
         r_404 = client.delete("/api/knowledge/documents/A999")
         self.assertEqual(r_404.status_code, 404)
+
+
+class KnowledgeRbacTests(unittest.TestCase):
+    def _make_app(self, admin_usernames: tuple[str, ...] = ()) -> tuple[TestClient, UserStore]:
+        svc, _, _ = KnowledgeServiceTests()._make_service()
+        users = UserStore(":memory:")
+        auth = AuthService(
+            users=users,
+            secret="test-rbac-secret-key",
+            admin_usernames=admin_usernames,
+        )
+        app = FastAPI()
+        install_errors(app)
+        register(app)
+        app.state.auth_enabled = True
+        app.state.auth_service = auth
+        app.state.knowledge_service = svc
+        return TestClient(app), users
+
+    def test_first_user_is_admin_and_second_user_is_forbidden_from_mutations(self):
+        client, _ = self._make_app()
+
+        # 首个注册用户自动成为 admin
+        r1 = client.post("/api/auth/register", json={"username": "boss", "password": "password123"})
+        self.assertEqual(r1.status_code, 201)
+        self.assertEqual(r1.json()["user"]["role"], "admin")
+        admin_hdr = {"Authorization": f"Bearer {r1.json()['access_token']}"}
+
+        # 第二个注册用户默认为普通 user
+        r2 = client.post(
+            "/api/auth/register", json={"username": "staff", "password": "password123"}
+        )
+        self.assertEqual(r2.status_code, 201)
+        self.assertEqual(r2.json()["user"]["role"], "user")
+        user_hdr = {"Authorization": f"Bearer {r2.json()['access_token']}"}
+
+        # 普通用户可以只读查看知识库列表
+        self.assertEqual(client.get("/api/knowledge/documents", headers=user_hdr).status_code, 200)
+
+        # 普通用户执行写操作全部返回 403 FORBIDDEN
+        payload = {
+            "doc_id": "A901",
+            "doc_title": "普通用户尝试上传",
+            "content": "## 一、总则\n无权限写入。",
+            "status": "现行有效",
+            "version": "V1.0",
+        }
+        r_forbid_post = client.post("/api/knowledge/documents", json=payload, headers=user_hdr)
+        self.assertEqual(r_forbid_post.status_code, 403)
+        self.assertEqual(r_forbid_post.json()["code"], "FORBIDDEN")
+
+        r_forbid_patch = client.patch(
+            "/api/knowledge/documents/A01/status",
+            json={"status": "已废止"},
+            headers=user_hdr,
+        )
+        self.assertEqual(r_forbid_patch.status_code, 403)
+        self.assertEqual(r_forbid_patch.json()["code"], "FORBIDDEN")
+
+        r_forbid_del = client.delete("/api/knowledge/documents/A01", headers=user_hdr)
+        self.assertEqual(r_forbid_del.status_code, 403)
+        self.assertEqual(r_forbid_del.json()["code"], "FORBIDDEN")
+
+        # 管理员执行写操作全部放行
+        self.assertEqual(
+            client.post("/api/knowledge/documents", json=payload, headers=admin_hdr).status_code,
+            201,
+        )
+        self.assertEqual(
+            client.patch(
+                "/api/knowledge/documents/A901/status",
+                json={"status": "已废止"},
+                headers=admin_hdr,
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            client.delete("/api/knowledge/documents/A901", headers=admin_hdr).status_code,
+            200,
+        )
+
+    def test_admin_whitelist_and_legacy_db_migration(self):
+        client, users = self._make_app(admin_usernames=("OpsAdmin",))
+        r1 = client.post(
+            "/api/auth/register", json={"username": "first", "password": "password123"}
+        )
+        self.assertEqual(r1.json()["user"]["role"], "admin")
+        # 第二位命中白名单（忽略大小写）同样获得 admin
+        r2 = client.post(
+            "/api/auth/register", json={"username": "opsadmin", "password": "password123"}
+        )
+        self.assertEqual(r2.json()["user"]["role"], "admin")
+        # 手动降权生效
+        self.assertTrue(users.set_role(r2.json()["user"]["user_id"], "user"))
+        updated = users.get_by_username("opsadmin")
+        self.assertIsNotNone(updated)
+        assert updated is not None
+        self.assertEqual(updated.role, "user")
+
+        # 模拟旧版无 role 列的 SQLite 库自动迁移
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "legacy.db"
+            conn = sqlite3.connect(db_path)
+            conn.execute(
+                "CREATE TABLE users ("
+                "user_id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE, "
+                "password_hash TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"
+            )
+            conn.execute(
+                "INSERT INTO users VALUES('u1', 'olduser', 'hash', '2026-01-01', '2026-01-01')"
+            )
+            conn.commit()
+            conn.close()
+
+            migrated = UserStore(db_path)
+            rec = migrated.get_by_id("u1")
+            self.assertIsNotNone(rec)
+            assert rec is not None
+            self.assertEqual(rec.role, "user")
 
 
 if __name__ == "__main__":

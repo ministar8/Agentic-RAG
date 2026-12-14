@@ -42,6 +42,7 @@ from src.api.deps import (
     claimed_session,
     extract_bearer_token,
     owner_of,
+    require_admin,
 )
 from src.api.errors import request_id_of
 from src.api.sse import stream_frames
@@ -377,9 +378,9 @@ async def list_knowledge_documents(
 async def upload_knowledge_document(
     body: KnowledgeDocumentUpsert,
     request: Request,
-    _owner: Annotated[str, Depends(owner_of)],
+    _admin: Annotated[str, Depends(require_admin)],
 ) -> KnowledgeMutationResponse:
-    """在线切分、向量化并增量写入 Qdrant，随后原子热刷新内存 BM25 与元数据。"""
+    """在线切分、向量化并增量写入 Qdrant，随后原子热刷新内存 BM25 与元数据（仅管理员）。"""
     return await _knowledge_service(request).upload_document(
         doc_id=body.doc_id,
         doc_title=body.doc_title,
@@ -396,9 +397,9 @@ async def update_knowledge_document_status(
     doc_id: str,
     body: KnowledgeStatusUpdate,
     request: Request,
-    _owner: Annotated[str, Depends(owner_of)],
+    _admin: Annotated[str, Depends(require_admin)],
 ) -> KnowledgeMutationResponse:
-    """在线切换制度文档状态（现行有效 / 已废止）并原子热刷新内存索引。"""
+    """在线切换制度文档状态（现行有效 / 已废止）并原子热刷新内存索引（仅管理员）。"""
     return await _knowledge_service(request).update_status(doc_id, body.status)
 
 
@@ -406,9 +407,9 @@ async def update_knowledge_document_status(
 async def delete_knowledge_document(
     doc_id: str,
     request: Request,
-    _owner: Annotated[str, Depends(owner_of)],
+    _admin: Annotated[str, Depends(require_admin)],
 ) -> KnowledgeMutationResponse:
-    """在线删除制度文档并原子热刷新内存索引。"""
+    """在线删除制度文档并原子热刷新内存索引（仅管理员）。"""
     return await _knowledge_service(request).delete_document(doc_id)
 
 

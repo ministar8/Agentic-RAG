@@ -105,7 +105,7 @@ export function HomePage({
                     items: [
                       {
                         key: 'account',
-                        label: `当前账号：${user.username}`,
+                        label: `当前账号：${user.username}（${user.role === 'admin' ? '管理员' : '普通用户'}）`,
                         disabled: true,
                       },
                       { type: 'divider' },

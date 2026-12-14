@@ -48,9 +48,12 @@ export interface ModelsResponseDto {
   default: ModelDefaultsDto;
 }
 
+export type UserRole = 'user' | 'admin';
+
 export interface UserPublicDto {
   user_id: string;
   username: string;
+  role?: UserRole;
   created_at: string;
 }
 

@@ -173,6 +173,8 @@ CORS_ORIGINS = _strs("CORS_ORIGINS")
 
 # JWT 登录鉴权：默认启用；本地无登录调试可设 AUTH_ENABLED=false 退回 X-User-Id。
 AUTH_ENABLED = _bool("AUTH_ENABLED", True)
+# 管理员用户名白名单（逗号分隔，忽略大小写）；注册命中或首个注册账号将获得 admin 角色。
+AUTH_ADMIN_USERNAMES = tuple(name.lower() for name in _strs("AUTH_ADMIN_USERNAMES"))
 # 生产环境建议通过环境变量或 .env.local 注入高熵密钥；留空时由 security.resolve_jwt_secret
 # 自动生成并持久化到 data/.jwt_secret。
 JWT_SECRET = _str("JWT_SECRET", "")

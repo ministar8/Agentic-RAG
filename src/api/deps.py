@@ -17,7 +17,7 @@ from src.api.contracts import MessageCreate
 from src.services.access import DEFAULT_OWNER, release, try_claim
 from src.services.auth import AuthService
 from src.services.chat import validate_model_choice
-from src.services.errors import BadRequest, SessionBusy, Unauthorized
+from src.services.errors import BadRequest, Forbidden, SessionBusy, Unauthorized
 
 MAX_QUESTION = 2000
 _MAX_OWNER = 64
@@ -62,6 +62,36 @@ def owner_of(
     if not _OWNER_PATTERN.fullmatch(raw):
         raise BadRequest(f"X-User-Id 不合法（1–{_MAX_OWNER} 位字母、数字或 . _ : @ + -）")
     return raw
+
+
+def require_admin(
+    request: Request,
+    authorization: Annotated[str | None, Header(alias="Authorization")] = None,
+    x_user_id: Annotated[str | None, Header(alias="X-User-Id")] = None,
+) -> str:
+    """管理员权限守卫：鉴权启用时强制要求 `role == "admin"`，否则抛出 403 `Forbidden`。
+
+    本地免登录调试模式（`auth_enabled=False`）下放行并返回调用方标识，
+    但若显式携带了 Bearer JWT 则依然校验其管理员角色。
+    """
+    auth_enabled = bool(getattr(request.app.state, "auth_enabled", True))
+    auth_service: AuthService | None = getattr(request.app.state, "auth_service", None)
+    token = extract_bearer_token(authorization)
+    if auth_enabled:
+        if not token:
+            raise Unauthorized("请先登录")
+        if auth_service is None:
+            raise Unauthorized("认证服务未初始化")
+        user_id, role = auth_service.verify_access_claims(token)
+        if role != "admin":
+            raise Forbidden("仅管理员可执行此操作")
+        return user_id
+    if token is not None and auth_service is not None:
+        user_id, role = auth_service.verify_access_claims(token)
+        if role != "admin":
+            raise Forbidden("仅管理员可执行此操作")
+        return user_id
+    return owner_of(request, authorization=None, x_user_id=x_user_id)
 
 
 def checked_uuid(value: str, field: str = "session_id") -> str:

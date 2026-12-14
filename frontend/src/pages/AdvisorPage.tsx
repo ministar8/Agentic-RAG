@@ -30,10 +30,11 @@ import {
 import type { ChatMessage, ChatThread } from '../types';
 
 interface AdvisorPageProps {
+  canManageKnowledge?: boolean;
   onBack: () => void;
 }
 
-export function AdvisorPage({ onBack }: AdvisorPageProps) {
+export function AdvisorPage({ canManageKnowledge = false, onBack }: AdvisorPageProps) {
   const [threads, setThreads] = useState<ChatThread[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -377,7 +378,7 @@ export function AdvisorPage({ onBack }: AdvisorPageProps) {
             disabled={sending}
             onClick={() => setKnowledgeOpen(true)}
           >
-            知识库管理
+            {canManageKnowledge ? '知识库管理' : '知识库目录'}
           </Button>
           <Button
             type="text"
@@ -470,7 +471,11 @@ export function AdvisorPage({ onBack }: AdvisorPageProps) {
         />
       </Modal>
 
-      <KnowledgeDrawer open={knowledgeOpen} onClose={() => setKnowledgeOpen(false)} />
+      <KnowledgeDrawer
+        open={knowledgeOpen}
+        canManage={canManageKnowledge}
+        onClose={() => setKnowledgeOpen(false)}
+      />
 
       <SourceDrawer
         selected={selectedSource}

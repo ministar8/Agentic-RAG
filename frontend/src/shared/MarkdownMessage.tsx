@@ -238,10 +238,13 @@ function renderInline(
 ): ReactNode[] {
   const nodes: ReactNode[] = [];
   const sourcePattern = sourceRefs.length
-    ? sourceRefs.map((item) => escapeRegExp(item.sourceId)).join('|')
+    ? [...sourceRefs]
+        .sort((a, b) => b.sourceId.length - a.sourceId.length)
+        .map((item) => escapeRegExp(item.sourceId))
+        .join('|')
     : '';
   const pattern = new RegExp(
-    `(\\[[^\\]]+\\]\\([^)]+\\)|\\*\\*[^*]+\\*\\*|\`[^\`]+\`${sourcePattern ? `|\\[?(?:${sourcePattern})\\]?` : ''})`,
+    `(\\[[^\\]]+\\]\\([^)]+\\)|\\*\\*[^*]+\\*\\*|\`[^\`]+\`${sourcePattern ? `|\\[(?:${sourcePattern})\\]` : ''})`,
     'g',
   );
   let lastIndex = 0;

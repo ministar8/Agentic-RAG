@@ -2,7 +2,6 @@ import {
   ArrowRightOutlined,
   BankOutlined,
   FilePdfOutlined,
-  UserOutlined,
 } from '@ant-design/icons';
 import { Spin } from 'antd';
 
@@ -68,9 +67,6 @@ export function MessageList({
           className={`chat-message chat-message--${message.role}`}
           key={`${message.role}-${index}`}
         >
-          <span className={`chat-avatar chat-avatar--${message.role}`} aria-hidden="true">
-            {message.role === 'assistant' ? <BankOutlined /> : <UserOutlined />}
-          </span>
           <div className="chat-bubble">
             {message.content ? (
               <>

@@ -13,8 +13,8 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
       button={{ autoInsertSpace: false }}
       theme={{
         token: {
-          colorPrimary: '#0f4c81',
-          colorInfo: '#0f4c81',
+          colorPrimary: '#4d6bfe',
+          colorInfo: '#4d6bfe',
           borderRadius: 8,
           fontFamily: 'Inter, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif',
         },

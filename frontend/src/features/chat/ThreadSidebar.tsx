@@ -1,7 +1,6 @@
 import {
   DeleteOutlined,
   EditOutlined,
-  MessageOutlined,
   PlusOutlined,
 } from '@ant-design/icons';
 import { Button, Popconfirm, Spin } from 'antd';
@@ -64,7 +63,6 @@ export function ThreadSidebar({
                 aria-current={thread.id === activeThreadId ? 'true' : undefined}
                 onClick={() => onSelect(thread.id)}
               >
-                <MessageOutlined />
                 <span className="thread-text">
                   <strong>{thread.title}</strong>
                   <small>{formatThreadTime(thread.updated_at)}</small>

@@ -84,7 +84,7 @@ export function KnowledgeDrawer({ open, canManage = false, onClose }: KnowledgeD
     try {
       const res = await updateKnowledgeStatus(doc.doc_id, nextStatus);
       message.success(
-        `${doc.doc_id} 已切换为「${nextStatus}」（无停机热更新 ${res.reload_ms}ms）`,
+        `${doc.doc_id} 已切换为「${nextStatus}」（索引已刷新 ${res.reload_ms}ms）`,
       );
       await load();
     } catch (reason) {
@@ -156,7 +156,7 @@ export function KnowledgeDrawer({ open, canManage = false, onClose }: KnowledgeD
         onClose={onClose}
         title={
           <Space size={8}>
-            <span>{canManage ? '知识库在线管理（无停机热更新）' : '制度知识库目录'}</span>
+            <span>{canManage ? '知识库在线管理' : '制度知识库目录'}</span>
             <Tag color={canManage ? 'blue' : 'default'}>
               {canManage ? '管理员' : '只读浏览'}
             </Tag>

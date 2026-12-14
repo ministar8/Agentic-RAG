@@ -21,7 +21,7 @@ from typing import Any
 
 from langgraph.config import get_stream_writer
 
-from .answer import _MODEL_CITE_RE
+from .answer import _MODEL_CITE_RE, format_claim_prefix
 
 
 def emit_stream_event(event: dict[str, Any]) -> None:
@@ -65,11 +65,14 @@ class DraftStreamParser:
         self._emitted_any = False
 
         # 当前 claim 内部状态
+        self._claim_kind = "point"
+        self._claim_heading = ""
         self._claim_started_output = False
         self._claim_text_done = False
         self._claim_ranks: list[int] | None = None
         self._claim_ranks_emitted = False
         self._claim_leading_ws = True
+        self._note_probe_buf = ""
 
         # JSON 字符串增量解码缓冲（用于跨分片转义与方括号引用拦截）
         self._pending_cite = ""
@@ -141,21 +144,18 @@ class DraftStreamParser:
                 self._str_acc.append(decoded)
         return False
 
-    def _emit_claim_text_piece(self, piece: str, out: list[str]) -> None:
-        """将解码出的 claim.text 增量过滤并推入输出缓冲。"""
-        if not piece:
-            return
-        if self._claim_leading_ws:
-            piece = piece.lstrip()
-            if not piece:
-                return
-            self._claim_leading_ws = False
-            if self._emitted_any and not self._claim_started_output:
-                out.append("\n\n")
-            self._claim_started_output = True
-            self._emitted_any = True
+    def _start_claim_output(self, preview: str, out: list[str]) -> None:
+        if self._emitted_any and not self._claim_started_output:
+            out.append("\n\n")
+        self._claim_started_output = True
+        self._emitted_any = True
+        prefix = format_claim_prefix(self._claim_kind, self._claim_heading, preview)
+        if prefix:
+            out.append(prefix)
 
-        for ch in piece:
+    def _emit_body_chars(self, text: str, out: list[str]) -> None:
+        is_note = self._claim_kind == "note"
+        for ch in text:
             if self._pending_cite:
                 self._pending_cite += ch
                 if ch in _BRACKET_CLOSE:
@@ -169,10 +169,47 @@ class DraftStreamParser:
                     self._pending_cite = ""
             elif ch in _BRACKET_OPEN:
                 self._pending_cite = ch
+            elif is_note and ch == "\n":
+                out.append("\n> ")
             else:
                 out.append(ch)
 
+    def _emit_claim_text_piece(self, piece: str, out: list[str]) -> None:
+        """将解码出的 claim.text 增量过滤并推入输出缓冲。"""
+        if not piece:
+            return
+        if self._claim_leading_ws:
+            piece = piece.lstrip()
+            if not piece:
+                return
+            self._claim_leading_ws = False
+            if self._claim_kind == "note" and not self._claim_heading:
+                self._note_probe_buf = piece
+                if len(self._note_probe_buf) >= 7 or any(
+                    c in "：:\n" for c in self._note_probe_buf
+                ):
+                    self._flush_note_probe(out)
+                return
+            self._start_claim_output(piece, out)
+
+        if self._note_probe_buf:
+            self._note_probe_buf += piece
+            if len(self._note_probe_buf) >= 7 or any(c in "：:\n" for c in self._note_probe_buf):
+                self._flush_note_probe(out)
+            return
+
+        self._emit_body_chars(piece, out)
+
+    def _flush_note_probe(self, out: list[str]) -> None:
+        if not self._note_probe_buf:
+            return
+        buffered = self._note_probe_buf
+        self._note_probe_buf = ""
+        self._start_claim_output(buffered, out)
+        self._emit_body_chars(buffered, out)
+
     def _flush_pending_cite(self, out: list[str]) -> None:
+        self._flush_note_probe(out)
         if self._pending_cite:
             if not _MODEL_CITE_RE.fullmatch(self._pending_cite):
                 out.append(self._pending_cite)
@@ -189,11 +226,14 @@ class DraftStreamParser:
                 out.append("".join(f"[{r}]" for r in self._claim_ranks))
 
     def _reset_claim(self) -> None:
+        self._claim_kind = "point"
+        self._claim_heading = ""
         self._claim_started_output = False
         self._claim_text_done = False
         self._claim_ranks = None
         self._claim_ranks_emitted = False
         self._claim_leading_ws = True
+        self._note_probe_buf = ""
         self._pending_cite = ""
 
     def _parse_ranks_array(self, raw: str) -> list[int]:
@@ -300,6 +340,14 @@ class DraftStreamParser:
                 if self._cur_key == "text" and ch == '"':
                     self._pos += 1
                     self._state = "READ_TEXT_VAL"
+                elif self._cur_key == "kind" and ch == '"':
+                    self._pos += 1
+                    self._str_acc = []
+                    self._state = "READ_KIND_VAL"
+                elif self._cur_key == "heading" and ch == '"':
+                    self._pos += 1
+                    self._str_acc = []
+                    self._state = "READ_HEADING_VAL"
                 elif self._cur_key == "evidence_ranks" and ch == "[":
                     self._pos += 1
                     self._ranks_buf = ["["]
@@ -309,6 +357,19 @@ class DraftStreamParser:
                     self._skip_in_str = False
                     self._skip_escape = False
                     self._state = "SKIP_VALUE"
+
+            elif self._state == "READ_KIND_VAL":
+                if not self._read_json_string_incremental(on_piece=None):
+                    return
+                raw_kind = "".join(self._str_acc).strip().lower()
+                self._claim_kind = raw_kind if raw_kind in ("summary", "point", "note") else "point"
+                self._state = "IN_CLAIM_OBJ"
+
+            elif self._state == "READ_HEADING_VAL":
+                if not self._read_json_string_incremental(on_piece=None):
+                    return
+                self._claim_heading = "".join(self._str_acc).strip().lstrip("#").strip()
+                self._state = "IN_CLAIM_OBJ"
 
             elif self._state == "READ_TEXT_VAL":
                 pieces: list[str] = []

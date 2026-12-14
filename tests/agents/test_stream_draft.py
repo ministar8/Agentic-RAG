@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from langchain_core.messages import AIMessageChunk, HumanMessage, ToolMessage
 
-from src.agents.answer import AnswerClaim, AnswerDraft
+from src.agents.answer import AnswerClaim, AnswerDraft, render_answer
 from src.agents.policy_node import PolicyAgentGraph, make_policy_node
 from src.agents.stream_draft import DraftStreamParser
 from src.api.sse import stream_frames
@@ -63,6 +63,46 @@ class DraftStreamParserTests(unittest.TestCase):
         parser = DraftStreamParser(n_evidence=2)
         self.assertEqual(parser.feed('{"claims": not_an_array'), "")
         self.assertEqual(parser.feed("more garbage"), "")
+
+    def test_structured_summary_heading_and_note_match_render_answer_exactly(self):
+        draft = AnswerDraft(
+            claims=[
+                AnswerClaim(
+                    kind="summary",
+                    heading="",
+                    text="**不能先开户**，需先完成环保备案回执更名。",
+                    evidence_ranks=[1],
+                ),
+                AnswerClaim(
+                    kind="point",
+                    heading="苏州制造业场景（A15）",
+                    text="- 环保备案回执为必备材料。\n- 回执企业名称须与开户主体一致。",
+                    evidence_ranks=[1, 2],
+                ),
+                AnswerClaim(
+                    kind="note",
+                    heading="",
+                    text="说明：若不属于苏州制造业场景，适用全国通用规程 A14。",
+                    evidence_ranks=[3],
+                ),
+                AnswerClaim(
+                    kind="note",
+                    heading="边界提示",
+                    text="单笔 500 万元、日累计 2000 万元。\n拆分交易不重置额度。",
+                    evidence_ranks=[4],
+                ),
+            ]
+        )
+        expected = render_answer(draft, n_evidence=4)
+        self.assertIn("#### 苏州制造业场景（A15）", expected)
+        self.assertIn("> 说明：若不属于苏州制造业场景", expected)
+        self.assertIn(
+            "> **边界提示**：单笔 500 万元、日累计 2000 万元。\n> 拆分交易不重置额度。[4]", expected
+        )
+
+        raw = draft.model_dump_json()
+        _, streamed = self._stream_chunks(raw, n_evidence=4, step=2)
+        self.assertEqual(streamed, expected)
 
 
 class PolicyAndSseStreamingTests(unittest.TestCase):

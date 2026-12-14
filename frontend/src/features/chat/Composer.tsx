@@ -1,4 +1,4 @@
-import { SendOutlined, StopOutlined } from '@ant-design/icons';
+import { ArrowUpOutlined, PauseOutlined } from '@ant-design/icons';
 import { Button, Input } from 'antd';
 
 interface ComposerProps {
@@ -31,7 +31,7 @@ export function Composer({
           <Input.TextArea
             value={value}
             variant="borderless"
-            autoSize={{ minRows: 1, maxRows: 4 }}
+            autoSize={{ minRows: 2, maxRows: 5 }}
             maxLength={MAX_LENGTH}
             aria-label="输入你的制度问题"
             placeholder={
@@ -48,30 +48,34 @@ export function Composer({
               }
             }}
           />
-          {sending && onStop ? (
-            <Button
-              danger
-              className="chat-composer__btn"
-              icon={<StopOutlined />}
-              loading={stopping}
-              onClick={onStop}
-            >
-              {stopping ? '停止中' : '停止'}
-            </Button>
-          ) : (
-            <Button
-              type="primary"
-              className="chat-composer__btn"
-              icon={<SendOutlined />}
-              loading={sending}
-              disabled={!canSend}
-              onClick={() => {
-                if (canSend) onSend();
-              }}
-            >
-              发送
-            </Button>
-          )}
+          <div className="chat-composer__bar">
+            {sending && onStop ? (
+              <Button
+                danger
+                shape="circle"
+                className="chat-composer__circle-btn"
+                icon={<PauseOutlined />}
+                loading={stopping}
+                aria-label="停止生成"
+                title={stopping ? '停止中' : '停止生成'}
+                onClick={onStop}
+              />
+            ) : (
+              <Button
+                type="primary"
+                shape="circle"
+                className="chat-composer__circle-btn"
+                icon={<ArrowUpOutlined />}
+                loading={sending}
+                disabled={!canSend}
+                aria-label="发送消息"
+                title="发送"
+                onClick={() => {
+                  if (canSend) onSend();
+                }}
+              />
+            )}
+          </div>
         </div>
       </div>
     </div>

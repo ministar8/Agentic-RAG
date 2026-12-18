@@ -555,6 +555,63 @@ class GuardTests(unittest.IsolatedAsyncioTestCase):
         await CH.arun_chain(QUERY, tier=3, cache=cache, context=ctx)
         self.assertEqual(rerank_calls, 2)
 
+    async def test_single_candidate_rerank_scores_one_while_multi_tie_stays_zero(self):
+        """单候选重排池归一为 1.0，避免误报 0 分；多候选全同分仍保持 0.0。"""
+        from src.retrieval import fuse as F
+
+        single = [{"chunk_id": "A01#001", "doc_id": "A01", "score": 0.016, "hit_by": ["semantic"]}]
+        blended_single = F._blend([x.copy() for x in single], [5.0], 0.6)
+        self.assertAlmostEqual(blended_single[0]["score"], 1.0)
+
+        tied = [
+            {"chunk_id": "A01#001", "doc_id": "A01", "score": 0.016, "hit_by": ["semantic"]},
+            {"chunk_id": "A02#001", "doc_id": "A02", "score": 0.016, "hit_by": ["semantic"]},
+        ]
+        blended_tied = F._blend([x.copy() for x in tied], [5.0, 5.0], 0.6)
+        self.assertEqual([x["score"] for x in blended_tied], [0.0, 0.0])
+
+    async def test_measure_trace_rerank_keeps_pre_downweight_scores(self):
+        """开启降权与 measure=True 时，trace['rerank'] 应保留降权前重排分数。"""
+        rows = [
+            {**ROWS[0], "dup_group": "D01"},
+            {**ROWS[1], "dup_group": ""},
+        ]
+
+        class TwoHitVectorStore(FakeVectorStore):
+            async def search(self, query_vec, *, exact, top_k, query_filter=None):
+                return [
+                    {
+                        "chunk_id": rows[0]["chunk_id"],
+                        "doc_id": rows[0]["doc_id"],
+                        "score": 0.95,
+                        "rank": 1,
+                    },
+                    {
+                        "chunk_id": rows[1]["chunk_id"],
+                        "doc_id": rows[1]["doc_id"],
+                        "score": 0.80,
+                        "rank": 2,
+                    },
+                ]
+
+        class TwoScoreReranker:
+            async def rerank(self, query, texts):
+                return [0.95, 0.60][: len(texts)]
+
+        ctx = RetrievalContext(
+            store=PC.CorpusStore(rows),
+            embedder=FakeEmbedder(),
+            vectorstore=TwoHitVectorStore(),
+            reranker=TwoScoreReranker(),
+        )
+        base = await CH.arun_chain(QUERY, tier=4, downweight_lam=0.0, measure=True, context=ctx)
+        down = await CH.arun_chain(QUERY, tier=4, downweight_lam=0.7, measure=True, context=ctx)
+        self.assertEqual(down["trace"]["rerank"], base["trace"]["rerank"])
+        self.assertNotEqual(
+            [e["score"] for e in down["evidence"]],
+            [e["score"] for e in base["evidence"]],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

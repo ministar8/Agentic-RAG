@@ -72,6 +72,8 @@ def _blend(pool_items: list[FusedCandidate], rr: list[float], alpha: float) -> l
     rf = [it["score"] for it in pool_items]
 
     def minmax(vals: list[float]) -> list[float]:
+        if len(vals) == 1:
+            return [1.0]
         lo, hi = min(vals), max(vals)
         span = hi - lo
         return [(v - lo) / span if span > 0 else 0.0 for v in vals]

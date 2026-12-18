@@ -231,6 +231,111 @@ class RetrieveIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(pack["query_status"], "empty_query")
         self.assertEqual(pack["evidence"], [])
 
+    def test_merge_packs_intersects_filters_and_keeps_obsolete_family_sibling(self):
+        """混合「现行 + 旧版」子查询合并时过滤条件取交集，不得误滤同族已废止兄弟文档。"""
+        rows = [
+            {
+                "chunk_id": "A01#001",
+                "doc_id": "A01",
+                "doc_title": "现行规程",
+                "version": "V2.0",
+                "status": "现行有效",
+                "section": "一、目的",
+                "text": "基本户现行规定正文。" * 4,
+                "page_start": 1,
+                "dup_group": "",
+                "family": "F1",
+                "char_len": 40,
+            },
+            {
+                "chunk_id": "A02#001",
+                "doc_id": "A02",
+                "doc_title": "旧版规程",
+                "version": "V1.0",
+                "status": "已废止",
+                "section": "一、目的",
+                "text": "基本户旧版规定正文。" * 4,
+                "page_start": 1,
+                "dup_group": "",
+                "family": "F1",
+                "char_len": 40,
+            },
+        ]
+        store = PC.CorpusStore(rows)
+        sub_current = {
+            "query": {
+                "raw": "基本户现行材料",
+                "normalized": "基本存款账户现行材料",
+                "clues": {"time_mode": "current"},
+                "filters_applied": {"status": "现行有效"},
+            },
+            "query_status": "ok",
+            "evidence": [
+                {
+                    "chunk_id": "A01#001",
+                    "doc_id": "A01",
+                    "score": 0.9,
+                    "rank": 1,
+                    "hit_by": ["semantic"],
+                }
+            ],
+            "sources": ["A01"],
+            "stats": {
+                "tier": 4,
+                "n_candidates": 1,
+                "n_evidence": 1,
+                "top_score": 0.9,
+                "elapsed_ms": 1.0,
+            },
+        }
+        sub_hist = {
+            "query": {
+                "raw": "旧版规程怎么规定",
+                "normalized": "旧版规程怎么规定",
+                "clues": {"time_mode": "version_conflict"},
+                "filters_applied": {},
+            },
+            "query_status": "ok",
+            "evidence": [
+                {
+                    "chunk_id": "A01#001",
+                    "doc_id": "A01",
+                    "score": 0.8,
+                    "rank": 1,
+                    "hit_by": ["semantic"],
+                }
+            ],
+            "sources": ["A01"],
+            "stats": {
+                "tier": 4,
+                "n_candidates": 1,
+                "n_evidence": 1,
+                "top_score": 0.8,
+                "elapsed_ms": 1.0,
+            },
+        }
+        merged = CH._merge_packs(
+            "基本户现行材料，另外旧版规程怎么规定",
+            ["基本户现行材料", "旧版规程怎么规定"],
+            [sub_current, sub_hist],
+            5,
+            2,
+            store=store,
+        )
+        self.assertEqual(merged["query"]["filters_applied"], {})
+        self.assertIn("A02", merged["sources"])
+
+        merged_both_current = CH._merge_packs(
+            "基本户材料，另外一般户材料",
+            ["基本户材料", "一般户材料"],
+            [sub_current, sub_current],
+            5,
+            2,
+            store=store,
+        )
+        self.assertEqual(merged_both_current["query"]["filters_applied"], {"status": "现行有效"})
+        self.assertNotIn("A02", merged_both_current["sources"])
+
 
 if __name__ == "__main__":
     unittest.main()

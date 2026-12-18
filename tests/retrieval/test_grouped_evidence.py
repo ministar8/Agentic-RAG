@@ -178,6 +178,51 @@ class GroupedEvidenceTests(unittest.TestCase):
             all(e["hit_by"] == ["grouped"] for e in out["evidence"] if e["doc_id"] == "A02")
         )
 
+    def test_supplement_notification_hit_on_non_first_chunk_still_inserts_primary(self):
+        """补充通知命中非首块细则时，仍应从首块声明补入关联主规程。"""
+        meta = self.meta
+        meta["A22#001"] = {
+            "chunk_id": "A22#001",
+            "doc_id": "A22",
+            "doc_title": "成都工程款专用账户补充通知",
+            "version": "V1.0",
+            "status": "现行有效",
+            "section": "一、适用范围",
+            "page_start": 1,
+            "text": "本通知只补充A02，不替代A02。回答时必须合并A02基础要求。",
+        }
+        meta["A22#002"] = {
+            "chunk_id": "A22#002",
+            "doc_id": "A22",
+            "doc_title": "成都工程款专用账户补充通知",
+            "version": "V1.0",
+            "status": "现行有效",
+            "section": "二、补充材料",
+            "page_start": 2,
+            "text": "经办网点须额外核验施工许可证原件与项目备案回执。",
+        }
+        store = CorpusStore(list(meta.values()))
+        pack = _pack()
+        pack["evidence"] = [
+            {
+                "chunk_id": "A22#002",
+                "doc_id": "A22",
+                "score": 0.9,
+                "rank": 1,
+                "hit_by": ["semantic"],
+            },
+            {
+                "chunk_id": "A03#001",
+                "doc_id": "A03",
+                "score": 0.8,
+                "rank": 2,
+                "hit_by": ["semantic"],
+            },
+        ]
+        out = P._group_by_docs(pack, 2, store=store)
+        self.assertEqual(out["stats"]["grouped_docs"], ["A22", "A02", "A03"])
+        self.assertIn("A02", out["sources"])
+
     def test_ordinary_doc_reference_does_not_expand_primary(self):
         meta = self.meta
         meta["A03#001"]["text"] = "办理时应同时核对A02规程。"
@@ -394,6 +439,35 @@ class OrderedCidsTests(unittest.TestCase):
         ids = [e["chunk_id"] for e in out["evidence"]]
         # 命中块 #002 应排在第一位，预算只够一个块时只保留它
         self.assertEqual(ids[0], "A01#002", "命中块应排在文档展开的第一位")
+
+    def test_zero_score_stage1_hit_still_comes_first(self):
+        """即使 Stage 1 命中块 score==0.0，也不应被误判为未命中而丢失首位优先级。"""
+        meta = _meta()
+        pack = {
+            "query": {"raw": "q", "normalized": "q", "clues": {}, "filters_applied": {}},
+            "query_status": "ok",
+            "evidence": [
+                {
+                    "chunk_id": "A01#003",
+                    "doc_id": "A01",
+                    "score": 0.0,
+                    "rank": 1,
+                    "hit_by": ["semantic"],
+                },
+            ],
+            "sources": ["A01"],
+            "stats": {
+                "tier": 4,
+                "n_candidates": 1,
+                "n_evidence": 1,
+                "top_score": 0.0,
+                "elapsed_ms": 1.0,
+            },
+        }
+        budget = est_tokens(meta["A01#003"]["text"])
+        out = _group(pack, 1, budget=budget)
+        ids = [e["chunk_id"] for e in out["evidence"]]
+        self.assertEqual(ids, ["A01#003"])
 
 
 class RouteVisibilityTests(unittest.TestCase):

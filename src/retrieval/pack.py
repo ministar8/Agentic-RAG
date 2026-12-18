@@ -37,32 +37,48 @@ _SUPPLEMENT_PRIMARY_RE = re.compile(r"(?:只|仅)补充\s*(A\d{2,3})")
 _VERSION_META_TIME_MODES = frozenset({"version_conflict", "historical"})
 
 
-def _with_referenced_primaries(
-    docs: list[str], evidence: list[EvidenceItem], *, store: CorpusStore
-) -> list[str]:
-    """当补充通知入选时，将其正文声明的主规程 `doc_id` 紧随其后补入文档列表。
+def _with_referenced_primaries(docs: list[str], *, store: CorpusStore) -> list[str]:
+    """当补充通知入选时，将其全篇正文声明的主规程 `doc_id` 紧随其后补入文档列表。
+
+    遍历入选补充通知在语料中的全部块（而非仅 Stage 1 命中的单块），避免命中非首块
+    细则时漏掉开篇的主规程声明。
 
     Args:
         docs: Stage 1 选出的文档 ID 列表。
-        evidence: Stage 1 证据列表，用于回查命中的补充通知正文。
-        store: 已预热的语料存储，用于校验主规程是否存在。
+        store: 已预热的语料存储，用于扫描补充通知全篇并校验主规程是否存在。
 
     Returns:
         去重并补入关联主规程后的文档 ID 列表（保持原有相对顺序）。
     """
     meta = store.metadata()
-    available = {row["doc_id"] for row in meta.values()}
+    target_docs = set(docs)
+    available: set[str] = set()
+    rows_by_doc: dict[str, list[tuple[str, str, str]]] = {}
+    for cid, row in meta.items():
+        doc_id = row["doc_id"]
+        available.add(doc_id)
+        if doc_id in target_docs:
+            rows_by_doc.setdefault(doc_id, []).append((cid, row["doc_title"], row["text"]))
+
     referenced: dict[str, list[str]] = {}
-    for item in evidence:
-        doc_id = item["doc_id"]
+    for doc_id in docs:
         if doc_id in referenced:
             continue
-        row = meta[item["chunk_id"]]
-        if "补充通知" not in row["doc_title"]:
+        doc_rows = rows_by_doc.get(doc_id)
+        if not doc_rows:
             continue
-        match = _SUPPLEMENT_PRIMARY_RE.search(row["text"])
-        if match and match.group(1) in available:
-            referenced[doc_id] = [match.group(1)]
+        doc_rows.sort(key=lambda item: item[0])
+        if not any("补充通知" in title for _, title, _ in doc_rows):
+            continue
+        primaries: list[str] = []
+        for _, _, text in doc_rows:
+            for match in _SUPPLEMENT_PRIMARY_RE.finditer(text):
+                primary = match.group(1)
+                if primary != doc_id and primary in available and primary not in primaries:
+                    primaries.append(primary)
+        if primaries:
+            referenced[doc_id] = primaries
+
     out: list[str] = []
     for doc_id in docs:
         if doc_id not in out:
@@ -279,7 +295,7 @@ def _ordered_cids_for_doc(all_cids: list[str], hit_cids: set[str]) -> list[str]:
 
     Args:
         all_cids: 该文档全部 `chunk_id`（已按文档位置升序排列）。
-        hit_cids: Stage 1 中 `score > 0` 且属于该文档的 `chunk_id` 集合。
+        hit_cids: Stage 1 命中且属于该文档的 `chunk_id` 集合。
 
     Returns:
         按优先级重排后的 `chunk_id` 列表，长度与 `all_cids` 相同。
@@ -347,7 +363,7 @@ def _group_by_docs(
 
     # 1. 选取待展开文档（含补充通知关联主规程与版本族兄弟文档），并按文档聚合块序
     candidate_docs = list(dict.fromkeys(e["doc_id"] for e in pack["evidence"]))
-    docs = _with_referenced_primaries(candidate_docs[:limit], pack["evidence"], store=store)
+    docs = _with_referenced_primaries(candidate_docs[:limit], store=store)
     if expand_family:
         docs = _with_family_siblings(
             docs,
@@ -376,7 +392,11 @@ def _group_by_docs(
     doc_used: dict[str, int] = {}
     for d in docs:
         all_cids = by_doc.get(d, [])
-        hit_cids = {e["chunk_id"] for e in pack["evidence"] if e["doc_id"] == d and e["score"] > 0}
+        hit_cids = {
+            e["chunk_id"]
+            for e in pack["evidence"]
+            if e["doc_id"] == d and e.get("hit_by") != ["grouped"]
+        }
         ordered_by_doc[d] = _ordered_cids_for_doc(all_cids, hit_cids)
         items_by_doc[d] = []
         doc_used[d] = 0

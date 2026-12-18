@@ -108,6 +108,7 @@ def _finish(
     纯 CPU 同步计算（无 I/O）：统一维护降权、截断、预算装包、确定性排序与
     阶段快照口径（文档分组展开在产品入口 `aretrieve` 经 `_group_by_docs` 完成）。
     """
+    reranked = final
     if downweight_lam > 0:
         final = downweight(final, downweight_lam, store=store)
 
@@ -128,7 +129,7 @@ def _finish(
         }
     )
     if measure:
-        result["trace"] = _trace(sem, kw, fused, final, packed, selected, use_rerank=use_rerank)
+        result["trace"] = _trace(sem, kw, fused, reranked, packed, selected, use_rerank=use_rerank)
     return result
 
 
@@ -405,9 +406,10 @@ def _merge_packs(
         return _group_by_docs(empty, group_limit, store=store)
 
     evidence = merge_evidence(live, top_k)
-    filters: dict[str, str] = {}
-    for p in live:
-        filters.update(p["query"].get("filters_applied") or {})
+    sub_filters = [p["query"].get("filters_applied") or {} for p in live]
+    filters: dict[str, str] = {
+        k: v for k, v in sub_filters[0].items() if all(sf.get(k) == v for sf in sub_filters[1:])
+    }
     result = _skeleton(norm, tier=PRODUCT_TIER, filters_applied=filters)
     result["query"]["sub_queries"] = subs
     result["evidence"] = evidence

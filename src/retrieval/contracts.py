@@ -50,6 +50,8 @@ class ChunkRow(TypedDict):
     page_start: int
     text: str
     dup_group: str
+    family: str
+    char_len: int
 
 
 class ScoredCandidate(TypedDict):

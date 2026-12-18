@@ -66,7 +66,7 @@ class ChatStart:
     model: str
 
 
-# 与传输无关的事件；`start` 恰好一次，`token` 零到多次，`done` / `error` 恰好一次收尾。
+# 与传输无关的事件；`start` 恰好一次，`status` / `token` 零到多次，`done` / `error` 恰好一次收尾。
 # 注意别名在 ChatStart 之后定义：类型别名是运行时表达式，前向引用不存在。
 ChatEvent = (
     tuple[Literal["start"], ChatStart]

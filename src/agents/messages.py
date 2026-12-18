@@ -20,7 +20,6 @@ from src.retrieval.contracts import EvidencePack
 from src.tools.contracts import POLICY_TOOL_NAMES
 
 MODEL_CONTEXT_TURNS = C.MEMORY_CONTEXT_TURNS
-ROUTER_CONTEXT_TURNS = C.MEMORY_ROUTER_TURNS
 ROUTER_CONTEXT_MAX_CHARS = 2400
 
 _SUMMARY_HEADER = "【更早对话摘要（仅作指代与背景参考，制度结论仍须以本轮检索证据为准）】"
@@ -70,20 +69,6 @@ def _fit_turn_block(
                 f"{_truncate_line(assistant_line, assistant_budget)}"
             )
     return _truncate_line(lines[0], budget)
-
-
-def recent_turn_messages(
-    messages: Sequence[BaseMessage], n: int | None = None
-) -> list[BaseMessage]:
-    """保留最近 n 个用户起始轮次（含原始工具消息）；整轮切片以维持工具消息配对。"""
-    window = C.MEMORY_CONTEXT_TURNS if n is None else n
-    if isinstance(window, bool) or window < 1:
-        raise ValueError("轮次窗口必须大于 0")
-    starts = [index for index, message in enumerate(messages) if _is_human(message)]
-    if not starts:
-        raise ValueError("消息上下文缺少用户轮次边界")
-    start = starts[max(0, len(starts) - window)]
-    return list(messages[start:])
 
 
 def build_policy_context_messages(
@@ -223,7 +208,7 @@ def last_answer_text(messages: Sequence[BaseMessage]) -> str:
 
 
 def best_evidence_pack(messages: Sequence[BaseMessage]) -> EvidencePack | None:
-    """从消息切片中选取证据最完整的 `rag_search` 累计证据包。
+    """从消息切片中选取证据最完整的政策工具（`POLICY_TOOL_NAMES`）累计证据包。
 
     按证据条数取最大，条数相同时取后落盘的 `ToolMessage`；串行场景下等价于取最后一条，
     并发多工具调用返回交错时可避免被证据更少的旧包或空包覆盖。
@@ -245,7 +230,7 @@ def best_evidence_pack(messages: Sequence[BaseMessage]) -> EvidencePack | None:
 
 
 def latest_evidence_pack(messages: Sequence[BaseMessage]) -> EvidencePack | None:
-    """从当前轮 `rag_search` ToolMessage 取证据最完整的累计证据包。"""
+    """从当前轮政策工具（`POLICY_TOOL_NAMES`）`ToolMessage` 取证据最完整的累计证据包。"""
     return best_evidence_pack(current_turn_messages(messages))
 
 
@@ -315,7 +300,7 @@ def _match_slice_index(
 def project_turn_evidence(
     messages: Sequence[BaseMessage], turns: Sequence[HistoryItem]
 ) -> list[HistoryTurnItem]:
-    """把 checkpoint `messages` 中每轮的 `rag_search` 证据投影回历史轮次列表。
+    """把 checkpoint `messages` 中每轮政策工具的证据投影回历史轮次列表。
 
     只在读路径按需投影，不把证据副本写进 `AgentState.turns`；返回新字典列表，
     不原地修改 checkpoint 里的状态对象。优先按 1 起始轮次对齐，若前面存在中断未落

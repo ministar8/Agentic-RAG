@@ -1,4 +1,4 @@
-"""制度检索工具（`rag_search`）：Agent 可见的唯一检索能力面。
+"""制度混合检索工具（`rag_search`）：与结构化制度工具组成 Agent 四工具矩阵。
 
 设计要点：
 - 参数面仅暴露 `query`，检索档位、降权与分组参数全部收口在 `retrieval.chain.aretrieve()`；

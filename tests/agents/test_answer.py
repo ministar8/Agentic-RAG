@@ -6,7 +6,13 @@ import unittest
 
 from pydantic import ValidationError
 
-from src.agents.answer import AnswerClaim, AnswerDraft, AnswerValidationError, render_answer
+from src.agents.answer import (
+    AnswerClaim,
+    AnswerDraft,
+    AnswerValidationError,
+    bad_citations,
+    render_answer,
+)
 
 
 class RenderAnswerTests(unittest.TestCase):
@@ -82,6 +88,17 @@ class SchemaTests(unittest.TestCase):
         self.assertTrue(claims["description"])
         self.assertTrue(claim_fields["text"]["description"])
         self.assertTrue(claim_fields["evidence_ranks"]["description"])
+
+
+class BadCitationsTests(unittest.TestCase):
+    def test_bad_citations_rejects_four_digit_rank(self):
+        self.assertEqual(bad_citations("结论 [1000]。", 491), [1000])
+
+    def test_bad_citations_deduplicates_and_sorts(self):
+        self.assertEqual(bad_citations("[9] [2] [9] [0]", 2), [0, 9])
+
+    def test_bad_citations_accepts_valid_range(self):
+        self.assertEqual(bad_citations("[1] [2]", 2), [])
 
 
 if __name__ == "__main__":

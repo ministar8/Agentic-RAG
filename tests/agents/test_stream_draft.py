@@ -104,6 +104,37 @@ class DraftStreamParserTests(unittest.TestCase):
         _, streamed = self._stream_chunks(raw, n_evidence=4, step=2)
         self.assertEqual(streamed, expected)
 
+    def test_note_bold_prefix_not_duplicated_while_streaming(self):
+        """`**风险提示**：` 等 9 字符加粗前缀流式探测不得提前刷出并叠出重复 `**说明**：`。"""
+        draft = AnswerDraft(
+            claims=[
+                AnswerClaim(
+                    kind="note",
+                    text="**风险提示**：未完成尽调前不得启用非柜面支付。",
+                    evidence_ranks=[1],
+                )
+            ]
+        )
+        expected = render_answer(draft, n_evidence=1)
+        _, streamed = self._stream_chunks(draft.model_dump_json(), n_evidence=1, step=1)
+        self.assertEqual(streamed, expected)
+        self.assertEqual(streamed, "> **风险提示**：未完成尽调前不得启用非柜面支付。[1]")
+
+    def test_surrogate_pair_escape_decoded_across_chunks(self):
+        """跨分片截断的 UTF-16 代理对（如 \\uD83D\\uDE00）应合并为合法 Unicode 且可 UTF-8 编码。"""
+        raw = '{"claims":[{"text":"注意\\uD83D\\uDE00核验","evidence_ranks":[1]}]}'
+        _, streamed = self._stream_chunks(raw, n_evidence=1, step=2)
+        self.assertEqual(streamed, "注意😀核验[1]")
+        # 必须能合法 UTF-8 编码，绝不产出孤立代理码点
+        self.assertTrue(streamed.encode("utf-8"))
+
+    def test_lone_high_surrogate_before_newline_does_not_stall(self):
+        """孤立高代理后紧跟 `\\n` 且末尾不足 12 字节时，应立刻降级为替换符而不卡死。"""
+        raw = '{"claims":[{"text":"甲\\uD83D\\n乙","evidence_ranks":[1]}]}'
+        _, streamed = self._stream_chunks(raw, n_evidence=1, step=2)
+        self.assertEqual(streamed, "甲\ufffd\n乙[1]")
+        self.assertTrue(streamed.encode("utf-8"))
+
 
 class PolicyAndSseStreamingTests(unittest.TestCase):
     def test_policy_node_emits_retrieved_status_and_incremental_tokens(self):
@@ -162,6 +193,108 @@ class PolicyAndSseStreamingTests(unittest.TestCase):
         )
         self.assertGreater(len(tokens), 2)
         self.assertEqual("".join(tokens), "需提供营业执照。[1][2]")
+
+    def test_policy_node_keeps_parser_when_provider_repeats_tool_name_each_chunk(self):
+        """兼容每个 tool_call_chunk 都重复携带 name='AnswerDraft' 的模型网关，不重置解析器。"""
+        evidence_pack = {
+            "query_status": "ok",
+            "sources": ["A01"],
+            "evidence": [
+                {"chunk_id": "A01#001", "doc_id": "A01", "rank": 1, "content": "条款1"},
+            ],
+        }
+        tool_msg = ToolMessage(
+            content="evidence",
+            name="rag_search",
+            tool_call_id="tc-1",
+            artifact=evidence_pack,
+        )
+        draft = AnswerDraft(claims=[AnswerClaim(text="需提供营业执照。", evidence_ranks=[1])])
+        raw_json = json.dumps(
+            {"claims": [{"text": "需提供营业执照。", "evidence_ranks": [1]}]},
+            ensure_ascii=False,
+        )
+
+        class RepeatingNameStub:
+            async def astream(self, policy_input: Any, config: Any, stream_mode: Any = None):
+                yield ("messages", (tool_msg, {}))
+                for i in range(0, len(raw_json), 5):
+                    tc = {
+                        "name": "AnswerDraft",
+                        "args": raw_json[i : i + 5],
+                        "id": "call-draft" if i == 0 else None,
+                        "index": 0,
+                    }
+                    yield ("messages", (AIMessageChunk(content="", tool_call_chunks=[tc]), {}))
+                yield (
+                    "values",
+                    {
+                        "messages": [*policy_input["messages"], tool_msg],
+                        "structured_response": draft,
+                    },
+                )
+
+        emitted: list[dict[str, Any]] = []
+
+        async def _run() -> dict[str, Any]:
+            node = make_policy_node(cast(PolicyAgentGraph, RepeatingNameStub()), cast(Any, None))
+            with patch("src.agents.policy_node.emit_stream_event", side_effect=emitted.append):
+                return await node({"messages": [HumanMessage(content="基本户材料？")]}, {})
+
+        out = asyncio.run(_run())
+        tokens = [e["text"] for e in emitted if e.get("type") == "token"]
+        self.assertEqual(out["messages"][-1].content, "需提供营业执照。[1]")
+        self.assertEqual("".join(tokens), "需提供营业执照。[1]")
+
+    def test_policy_node_resets_content_parser_after_tool_message(self):
+        """调工具前若有纯文本过渡，工具返回后必须用新证据数重建正文流式解析器。"""
+        evidence_pack = {
+            "query_status": "ok",
+            "sources": ["A01"],
+            "evidence": [
+                {"chunk_id": "A01#001", "doc_id": "A01", "rank": 1, "content": "条款1"},
+            ],
+        }
+        tool_msg = ToolMessage(
+            content="evidence",
+            name="rag_search",
+            tool_call_id="tc-1",
+            artifact=evidence_pack,
+        )
+        draft = AnswerDraft(claims=[AnswerClaim(text="需提供营业执照。", evidence_ranks=[1])])
+        raw_json = json.dumps(
+            {"claims": [{"text": "需提供营业执照。", "evidence_ranks": [1]}]},
+            ensure_ascii=False,
+        )
+
+        class NativeStructuredAfterPreludeStub:
+            async def astream(self, policy_input: Any, config: Any, stream_mode: Any = None):
+                # 检索前模型先吐了一句过渡文本（此时 live_n_evidence == 0）
+                yield ("messages", (AIMessageChunk(content="我先为您检索制度。"), {}))
+                yield ("messages", (tool_msg, {}))
+                for i in range(0, len(raw_json), 6):
+                    yield ("messages", (AIMessageChunk(content=raw_json[i : i + 6]), {}))
+                yield (
+                    "values",
+                    {
+                        "messages": [*policy_input["messages"], tool_msg],
+                        "structured_response": draft,
+                    },
+                )
+
+        emitted: list[dict[str, Any]] = []
+
+        async def _run() -> dict[str, Any]:
+            node = make_policy_node(
+                cast(PolicyAgentGraph, NativeStructuredAfterPreludeStub()), cast(Any, None)
+            )
+            with patch("src.agents.policy_node.emit_stream_event", side_effect=emitted.append):
+                return await node({"messages": [HumanMessage(content="基本户材料？")]}, {})
+
+        out = asyncio.run(_run())
+        tokens = [e["text"] for e in emitted if e.get("type") == "token"]
+        self.assertEqual(out["messages"][-1].content, "需提供营业执照。[1]")
+        self.assertEqual("".join(tokens), "需提供营业执照。[1]")
 
     def test_sse_stream_frames_maps_status_events(self):
         class FakeChatService:

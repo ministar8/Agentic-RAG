@@ -1,7 +1,8 @@
 """Qdrant 向量库异步客户端：连接复用、检索过滤、全量扫描与集合重建。
 
 约定：
-- 点 ID 为 `chunks.jsonl` 的 0-based 行序，业务标识见 `payload.chunk_id`；
+- 离线重建点 ID 为 `chunks.jsonl` 的 0-based 行序，在线增量写入使用
+  `stable_point_id`（`>= 1_000_000`），业务标识统一见 `payload.chunk_id`；
 - 检索必须显式传入 `exact`（无默认值），产品与评测默认走 `True`，ANN 仅用于规模化实验；
 - 固定走异步 REST（`AsyncQdrantClient(prefer_grpc=False)`），离线建库与在线检索共用；
 - qdrant-client 底层 httpx 默认 `trust_env=True`，若 shell 配了代理须在 `NO_PROXY` 中排除本机。

@@ -1,4 +1,4 @@
-"""HTTP 端点：聊天（SSE）、会话 CRUD、模型列表、健康检查。
+"""HTTP 端点：认证、聊天（SSE）、会话 CRUD、知识库管理、模型列表、健康检查。
 
 本文件仅负责声明路由、状态码、依赖注入与响应映射；业务规则在 `src.services`，
 异常翻译在 `src.api.errors`，SSE 帧映射在 `src.api.sse`。成功响应直接返回类型化
@@ -319,7 +319,7 @@ async def session_messages(
 ) -> SessionMessagesResponse:
     """历史消息分页：默认返回最新一页，传 `before=<next_cursor>` 按轮次严格往前翻页。
 
-    读取全量 `turns` 日志并按需回填条款证据，与模型输入的 3 轮 `messages` 滑窗无关。
+    读取全量 `turns` 日志并按需回填条款证据，与模型输入的 8 轮去冗余滑窗无关。
     """
     service: SessionService = request.app.state.session_service
     tid = checked_uuid(session_id)

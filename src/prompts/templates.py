@@ -1,6 +1,6 @@
-"""全项目在线提示词模板定义（单一真源）。
+"""全项目在线提示词模板定义、启动校验与全局指纹（单一真源）。
 
-集中收口所有在线调用点的结构化 `PromptSpec`，统一通过 `ChatPromptTemplate.from_messages()` 构造：
+集中收口所有 5 个在线提示词：
 - `POLICY_ANSWER`: 制度问答 Agent 系统提示词（事实护栏 + 工具规则 + 结构化输出）；
 - `ROUTE`: 意图路由分类提示词（`policy` / `smalltalk` / `offtopic`）；
 - `ANSWER_REPAIR`: 结构化答案缺失时的无检索修复指令；
@@ -10,12 +10,18 @@
 
 from __future__ import annotations
 
+import hashlib
 import inspect
 
 from langchain_core.prompts import ChatPromptTemplate
 
 from src.prompts.base import PromptSpec
-from src.prompts.partials import DOMAIN_CONTEXT, HISTORY_RULE
+
+# 领域范围与历史防污染约束片段。
+DOMAIN_CONTEXT = "领域为对公账户运营制度（单领域），知识库由银行制度文档构成。"
+HISTORY_RULE = (
+    "【对话历史】只用于理解指代与上下文，不得作为事实来源；历史与本轮证据冲突时，以证据为准。"
+)
 
 _POLICY_ANSWER_SYSTEM = inspect.cleandoc(
     f"""
@@ -33,7 +39,11 @@ _POLICY_ANSWER_SYSTEM = inspect.cleandoc(
     用中文回答：先给结论，再给依据，最后给适用条件（如有）。
 
     【工具使用】
-    你可以调用 `rag_search` 在制度知识库中检索证据。
+    你可以调用以下工具从制度知识库获取证据：
+    - `rag_search`：通用混合检索（查条款、材料、流程、时限、审批权限，默认首选）；
+    - `list_policy_catalog`：盘点制度目录与效力状态（查“有哪些制度/已废止清单/共几份”）；
+    - `get_policy_document`：按制度编号（如 `A21`）精读完整原文或指定章节；
+    - `compare_policy_versions`：并列拉取新旧版本或指定多份制度进行逐条对比。
 
     1. 问题涉及制度条款、账户类型、办理材料、流程、时限、审批权限时，**必须先检索再回答**；
        不得凭记忆或常识作答。
@@ -49,7 +59,7 @@ _POLICY_ANSWER_SYSTEM = inspect.cleandoc(
        并说明还需要什么信息，不得编造条款。
 
     【最终答案输出】
-    完成检索后必须调用 `AnswerDraft` 结构化工具返回最终答案，不要在主消息文本中输出答案。
+    完成检索后必须按 `AnswerDraft` 结构化格式返回最终答案，不要输出散文或自由格式正文。
     `claims[].text` 写不带引用标记的结论；`claims[].evidence_ranks` 填对应证据 rank。
     程序会校验 rank 并负责把引用渲染到结论末尾；证据不足时也要通过 AnswerDraft 说明。
     """
@@ -105,66 +115,44 @@ _MEMORY_SUMMARY_HUMAN = inspect.cleandoc(
     """
 )
 
-# 制度问答 Agent 系统提示词（核心事实护栏 + 工具使用规则 + AnswerDraft 输出规范）。
 POLICY_ANSWER = PromptSpec(
     id="policy_answer",
-    version="2026-12-06.1",
-    description="制度问答 Agent 系统提示词（含事实护栏、工具规则与结构化输出规范）",
+    version="2026-12-18.1",
     template=ChatPromptTemplate.from_messages([("system", _POLICY_ANSWER_SYSTEM)]),
     required_vars=("max_tool_calls",),
-    example_vars={"max_tool_calls": 2},
 )
 
-# 意图路由提示词：将用户输入归类为 policy / smalltalk / offtopic。
 ROUTE = PromptSpec(
     id="route",
     version="2026-12-06.1",
-    description="意图路由三分类提示词（输出 RouteResult 结构化对象）",
     template=ChatPromptTemplate.from_messages(
         [("system", _ROUTE_SYSTEM), ("human", "{route_input}")]
     ),
     required_vars=("route_input",),
-    example_vars={"route_input": "企业开立基本存款账户需要什么材料？"},
 )
 
-# 结构化答案缺失时的无检索修复提示词。
 ANSWER_REPAIR = PromptSpec(
     id="answer_repair",
     version="2026-12-06.1",
-    description="policy 节点未返回 AnswerDraft 时的无检索修复指令",
     template=ChatPromptTemplate.from_messages([("human", _ANSWER_REPAIR_HUMAN)]),
 )
 
-# 结构化答案引用校验失败时的修正提示词。
 ANSWER_VALIDATION_REPAIR = PromptSpec(
     id="answer_validation_repair",
     version="2026-12-06.1",
-    description="AnswerDraft 引用 rank 校验失败时的无检索修正指令",
     template=ChatPromptTemplate.from_messages([("human", _ANSWER_VALIDATION_REPAIR_HUMAN)]),
     required_vars=("error", "valid_range"),
-    example_vars={"error": "第 1 条 claim 引用越界：[3]，合法范围 1..2", "valid_range": "1..2"},
 )
 
-# 超出滑窗的早期对话增量滚动摘要提示词。
 MEMORY_SUMMARY = PromptSpec(
     id="memory_summary",
     version="2026-12-06.1",
-    description="同会话超窗早期轮次的增量滚动摘要提示词",
     template=ChatPromptTemplate.from_messages(
         [("system", _MEMORY_SUMMARY_SYSTEM), ("human", _MEMORY_SUMMARY_HUMAN)]
     ),
     required_vars=("max_chars", "existing_summary", "new_turns"),
-    example_vars={
-        "max_chars": 800,
-        "existing_summary": "（无）",
-        "new_turns": (
-            "第 1 轮\n用户：基本存款账户开户要什么材料？\n"
-            "助手：需提供营业执照、法人身份证件与预留印鉴。"
-        ),
-    },
 )
 
-# 全部在线提示词集合（供注册表自动装配）。
 ALL_SPECS: tuple[PromptSpec, ...] = (
     POLICY_ANSWER,
     ROUTE,
@@ -172,3 +160,24 @@ ALL_SPECS: tuple[PromptSpec, ...] = (
     ANSWER_VALIDATION_REPAIR,
     MEMORY_SUMMARY,
 )
+
+
+def validate_all() -> None:
+    """启动期校验全部在线提示词的变量契约、唯一标识与文本卫生。"""
+    seen: set[str] = set()
+    for spec in ALL_SPECS:
+        if spec.id in seen:
+            raise ValueError(f"重复定义的提示词 id：{spec.id!r}")
+        seen.add(spec.id)
+        spec.validate()
+
+
+def prompt_fingerprint() -> str:
+    """计算全套在线提示词的单一真源组合指纹，供写入运行元数据与日志追踪。"""
+    digest = hashlib.sha256()
+    segments: list[str] = []
+    for spec in sorted(ALL_SPECS, key=lambda s: s.id):
+        digest.update(f"{spec.id}\x00{spec.version}\x00{spec.sha}\x00".encode())
+        segments.append(f"{spec.id}:{spec.sha}")
+    overall = digest.hexdigest()[:8]
+    return "|".join([overall, *segments])

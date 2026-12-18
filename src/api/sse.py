@@ -1,9 +1,9 @@
-"""SSE 帧映射：把服务层的聊天事件翻成 `start → delta* → (done | error)`。
+"""SSE 帧映射：把服务层的聊天事件翻成 `start → (status | delta)* → (done | error)`。
 
 放独立文件而不是塞在路由里，是因为这层映射会被两处复用（HTTP 端点、测试的
 帧级断言），而且它不该知道 `Request`、依赖或状态码——只吃 `ChatCommand` 与异常对象。
 
-帧的内容契约在 `contracts.py`（`SseStart` / `SseDelta` / `SseError`）；本模块只负责
+帧的内容契约在 `contracts.py`（`SseStart` / `SseStatus` / `SseDelta` / `SseError`）；本模块只负责
 「哪类异常给哪个 code、文案要不要脱敏」这一层判断。
 """
 

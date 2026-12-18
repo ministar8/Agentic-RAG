@@ -1,8 +1,8 @@
 """会话读投影：从 checkpoint 单一真源投影会话列表与单会话历史。
 
 只读不写状态，不另建独立索引表，避免与 checkpoint 漂移。
-`state.history` 保存最近 3 轮摘要（服务旧快照兜底与侧栏），`state.turns` 保存
-全量轮次记录（供历史分页接口消费）；长期记忆模块见 `long_term/` 占位包。
+`state.turns` 保存全量轮次记录（供历史分页接口消费）；读取时仍保留对旧快照
+`state.history` 字段的只读回退。
 """
 
 from __future__ import annotations
@@ -58,8 +58,8 @@ async def list_sessions(
 
     持久化后端（如 `AsyncSqliteSaver`）按 `checkpoint_id` 全局降序枚举，集满 `limit` 个
     不同会话即早停；`InMemorySaver` 按线程插入序枚举，不早停以免丢掉最新活跃会话。
-    全路径均使用 `aclosing` 关闭异步生成器，确保提前退出或异常时立即释放底层锁与游标；
-    仅统计根图（跳过带 `checkpoint_ns` 的子图快照）。
+    全路径均在 `finally` 中显式调用 `aclose()` 关闭异步生成器，确保提前退出或异常时
+    立即释放底层锁与游标；仅统计根图（跳过带 `checkpoint_ns` 的子图快照）。
 
     Args:
         cp: LangGraph checkpointer 实例。
@@ -120,7 +120,7 @@ def snapshot_from_tuple(
 
     Args:
         tup: 已读取的 checkpoint tuple；为 `None` 时返回空快照。
-        include_evidence: 为 `True` 时从 `messages` 中的 `rag_search` artifact
+        include_evidence: 为 `True` 时从 `messages` 中的政策工具 artifact
             按需回填每轮条款证据；元信息接口保持 `False` 以减少开销。
 
     Returns:

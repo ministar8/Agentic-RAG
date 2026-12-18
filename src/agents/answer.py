@@ -14,7 +14,15 @@ ClaimKind = Literal["summary", "point", "note"]
 _MODEL_CITE_RE = re.compile(
     r"(?:\[\s*\d+(?:\s*[,，、\-~～]\s*\d+)*\s*\]|【\s*\d+(?:\s*[,，、\-~～]\s*\d+)*\s*】)"
 )
-_NOTE_PREFIX_RE = re.compile(r"^(?:\*\*)?(?:说明|注意|提示|风险提示|补充说明|边界说明)\s*[：:]")
+CITE_RE = re.compile(r"\[(\d+)\]")
+_NOTE_PREFIX_RE = re.compile(
+    r"^(?:\*\*)?(?:说明|注意|提示|风险提示|补充说明|边界说明)\s*(?:\*\*)?\s*[：:]"
+)
+
+
+def bad_citations(answer: str, n_evidence: int) -> list[int]:
+    """返回答案中超出 `1..n_evidence` 合法范围的引用编号（升序去重）。"""
+    return sorted({int(x) for x in CITE_RE.findall(answer or "") if not 1 <= int(x) <= n_evidence})
 
 
 class AnswerClaim(BaseModel):

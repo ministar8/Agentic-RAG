@@ -10,7 +10,7 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.runnables import RunnableConfig
 
 from src.agents.contracts import AgentConfigurable, AgentMeta
-from src.prompts.registry import prompt_fingerprint
+from src.prompts.templates import prompt_fingerprint
 from src.retrieval.chain import PRODUCT_TIER
 from src.tools.contracts import RouteTrace
 

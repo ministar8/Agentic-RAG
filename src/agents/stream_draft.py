@@ -1,7 +1,7 @@
 r"""`AnswerDraft` 增量 JSON 流式解析器（纯 Python 状态机，零外部依赖）。
 
 用于在不破坏 `render_answer()` 终态强校验的前提下，从模型流式吐出的
-`AnswerDraft` 工具调用 JSON 片段中增量提取每条 `claim.text` 与合法
+`AnswerDraft` JSON 片段（兼容工具调用与原生结构化正文）中增量提取每条 `claim.text` 与合法
 `evidence_ranks`，将首字延迟（TTFT）从「等待完整 JSON 结束」压缩至
 「首条结论的首个字符到达」。
 
@@ -47,6 +47,8 @@ _SIMPLE_ESCAPES: dict[str, str] = {
 _BRACKET_OPEN = frozenset({"[", "【"})
 _BRACKET_CLOSE = frozenset({"]", "】"})
 _CITE_CHAR_RE = re.compile(r"^[\d\s,，、\-~～]*$")
+# 覆盖 _NOTE_PREFIX_RE 中最长前缀（如「**风险提示**：」共 9 字符）
+_NOTE_PROBE_LIMIT = 10
 
 
 class DraftStreamParser:
@@ -129,8 +131,42 @@ class DraftStreamParser:
                     except ValueError:
                         self._aborted = True
                         return False
-                    decoded = chr(code)
-                    self._pos += 6
+                    if 0xD800 <= code <= 0xDBFF:
+                        # UTF-16 高代理：尝试与紧随的低代理 \uXXXX 合并为单个 Unicode 字符
+                        if self._pos + 7 > n:
+                            return False
+                        if self._buf[self._pos + 6] == "\\":
+                            if self._pos + 8 > n:
+                                return False
+                            if self._buf[self._pos + 7] == "u":
+                                if self._pos + 12 > n:
+                                    return False
+                                low_hex = self._buf[self._pos + 8 : self._pos + 12]
+                                try:
+                                    low = int(low_hex, 16)
+                                except ValueError:
+                                    self._aborted = True
+                                    return False
+                                if 0xDC00 <= low <= 0xDFFF:
+                                    decoded = chr(
+                                        0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)
+                                    )
+                                    self._pos += 12
+                                else:
+                                    decoded = "\ufffd"
+                                    self._pos += 6
+                            else:
+                                decoded = "\ufffd"
+                                self._pos += 6
+                        else:
+                            decoded = "\ufffd"
+                            self._pos += 6
+                    elif 0xDC00 <= code <= 0xDFFF:
+                        decoded = "\ufffd"
+                        self._pos += 6
+                    else:
+                        decoded = chr(code)
+                        self._pos += 6
                 else:
                     decoded = nxt
                     self._pos += 2
@@ -185,7 +221,7 @@ class DraftStreamParser:
             self._claim_leading_ws = False
             if self._claim_kind == "note" and not self._claim_heading:
                 self._note_probe_buf = piece
-                if len(self._note_probe_buf) >= 7 or any(
+                if len(self._note_probe_buf) >= _NOTE_PROBE_LIMIT or any(
                     c in "：:\n" for c in self._note_probe_buf
                 ):
                     self._flush_note_probe(out)
@@ -194,7 +230,9 @@ class DraftStreamParser:
 
         if self._note_probe_buf:
             self._note_probe_buf += piece
-            if len(self._note_probe_buf) >= 7 or any(c in "：:\n" for c in self._note_probe_buf):
+            if len(self._note_probe_buf) >= _NOTE_PROBE_LIMIT or any(
+                c in "：:\n" for c in self._note_probe_buf
+            ):
                 self._flush_note_probe(out)
             return
 

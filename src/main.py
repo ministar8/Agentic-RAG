@@ -27,7 +27,7 @@ from src.infra.llm import build_chat_model
 from src.infra.logging import setup_logging
 from src.infra.security import resolve_jwt_secret
 from src.infra.vectorstore import reset_async_client
-from src.prompts.registry import validate_all as validate_prompts
+from src.prompts.templates import validate_all as validate_prompts
 from src.retrieval.bootstrap import build_retrieval_context
 from src.retrieval.context import RetrievalContext
 from src.services.auth import AuthService

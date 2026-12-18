@@ -3,7 +3,7 @@
 拓扑（模型驱动的部分只有一格）：
 
 ```
-START → route ─┬─ policy（最近 3 轮 → create_agent）→ finalize → END
+START → route ─┬─ policy（8 轮去冗余滑窗 + 滚动摘要 → create_agent）→ finalize → END
                ├─ smalltalk（固定回复）────────────────────────→ finalize → END
                └─ offtopic（固定拒答）────────────────────→ finalize → END
 ```
@@ -12,7 +12,8 @@ START → route ─┬─ policy（最近 3 轮 → create_agent）→ finalize 
 
 1. 子图不挂 checkpointer：外层图已挂，`messages` 由外层全量持久化。policy 包装
    节点只裁剪模型输入，不删除历史；给子图再挂一层会出现两份会话状态。
-2. `finalize` 单独成节点：三条分支都要写 history / status，散在分支里迟早不一致。
+2. `finalize` 单独成节点：三条分支都要写 `turns` / `status`（及超窗滚动摘要），
+   散在分支里迟早不一致。
 3. `recursion_limit` 单列：工具循环是模型驱动的，没有业务级上限时框架级上限
    就是唯一刹车。给一个“最多两轮检索 + 一轮收尾”都够用的值，超了直接抛错。
 """
@@ -32,8 +33,7 @@ from src.tools.policy_tools import EXTRA_POLICY_TOOLS
 from .answer import AnswerDraft
 from .finalize_node import make_finalize_node
 from .nodes import offtopic_node, smalltalk_node
-from .policy_node import PolicyAgentGraph, make_policy_node
-from .prompt import answer_system_prompt
+from .policy_node import PolicyAgentGraph, answer_system_prompt, make_policy_node
 from .route_node import make_route_node
 from .schemas import AgentState, Intent
 
@@ -53,7 +53,7 @@ def build_policy_agent(model: BaseChatModel) -> tuple[PolicyAgentGraph, BaseChat
 
     `create_agent` 只在 langchain 1.x 提供（`langchain.agents`）。缺失时直接报错，
     不做「自研 ReAct 兜底」——两套循环混用会让「谁调了工具」无法归因。
-    policy 模型副本统一带 `nostream`，AnswerDraft 校验前不向上游推送 token。
+    policy 模型副本带 `policy_structured` 支持增量流式解析，修复模型带 `nostream`。
     """
     from langchain.agents import create_agent
 

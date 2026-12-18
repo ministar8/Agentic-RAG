@@ -296,6 +296,55 @@ class PolicyStructuredAnswerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("合法 rank 范围为 1..2", repair.inputs[1][-1].content)
         self.assertEqual(out["messages"][-1].content, "二次修复合法。[2]")
 
+    async def test_repair_still_prepends_system_prompt_when_summary_present(self):
+        """长对话带滚动摘要 SystemMessage 时，修复调用仍必须注入主系统提示词。"""
+        from src.agents.policy_node import answer_system_prompt
+
+        window = [HumanMessage(content="问题")]
+
+        class Policy:
+            async def ainvoke(self, state, config):
+                return {
+                    "messages": [
+                        *state["messages"],
+                        AIMessage(
+                            content="",
+                            tool_calls=[
+                                {"name": "rag_search", "args": {"query": "问题"}, "id": "r1"}
+                            ],
+                        ),
+                        ToolMessage(
+                            content="证据", tool_call_id="r1", name="rag_search", artifact=PACK
+                        ),
+                        AIMessage(content="未走结构化"),
+                    ]
+                }
+
+        class Repair:
+            def __init__(self):
+                self.seen_messages = []
+
+            def with_structured_output(self, schema):
+                parent = self
+
+                class Structured:
+                    async def ainvoke(self, messages, config):
+                        parent.seen_messages = list(messages)
+                        return AnswerDraft(
+                            claims=[AnswerClaim(text="修复后结论。", evidence_ranks=[1])]
+                        )
+
+                return Structured()
+
+        repair = Repair()
+        node = make_policy_node(Policy(), repair)  # type: ignore[arg-type]
+        out = await node({"messages": window, "summary": "前八轮讨论了北京基本户。"}, {})
+        self.assertEqual(out["messages"][-1].content, "修复后结论。[1]")
+        sys_msgs = [m for m in repair.seen_messages if m.type == "system"]
+        self.assertEqual(len(sys_msgs), 2)
+        self.assertEqual(sys_msgs[0].content, answer_system_prompt())
+        self.assertIn("北京基本户", sys_msgs[1].content)
+
 
 if __name__ == "__main__":
     unittest.main()

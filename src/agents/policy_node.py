@@ -19,17 +19,22 @@ from langchain_core.messages import (
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph.state import CompiledStateGraph
 
-from src.prompts.templates import ANSWER_REPAIR, ANSWER_VALIDATION_REPAIR
-from src.tools.contracts import POLICY_TOOL_NAMES
+from src.prompts.templates import ANSWER_REPAIR, ANSWER_VALIDATION_REPAIR, POLICY_ANSWER
+from src.tools.contracts import MAX_TOOL_CALLS, POLICY_TOOL_NAMES
 
 from .answer import AnswerDraft, AnswerValidationError, render_answer
 from .messages import best_evidence_pack, build_policy_context_messages
 from .nodes import AgentNode
-from .prompt import answer_system_prompt
 from .schemas import AgentState
 from .stream_draft import DraftStreamParser, emit_stream_event
 
 logger = logging.getLogger(__name__)
+
+
+def answer_system_prompt() -> str:
+    """渲染并返回制度问答 Agent 的 system prompt。"""
+    return POLICY_ANSWER.render_system(max_tool_calls=MAX_TOOL_CALLS)
+
 
 _TOOL_STATUS_LABELS: dict[str, tuple[str, str]] = {
     "rag_search": ("retrieving", "正在检索相关制度规程…"),
@@ -46,9 +51,9 @@ PolicyAgentGraph = CompiledStateGraph[
 def _extract_retrieval_messages(
     new_messages: list[BaseMessage],
 ) -> list[AIMessage | ToolMessage]:
-    """提取本轮 `rag_search` 检索消息，并裁剪掉未配对或非检索工具调用。
+    """提取本轮政策工具（`POLICY_TOOL_NAMES`）消息，并裁剪掉未配对或非业务工具调用。
 
-    当模型在同一条 `AIMessage` 中同时发起 `rag_search` 与其他工具（如结构化输出
+    当模型在同一条 `AIMessage` 中同时发起政策工具与其他工具（如结构化输出
     `AnswerDraft`）调用时，直接保留原始 `AIMessage` 会在外层历史中留下无对应
     `ToolMessage` 的孤立 `tool_call_id`，导致后续轮次被 OpenAI 兼容接口拒绝。
     """
@@ -88,9 +93,13 @@ async def _repair_draft(
     config: RunnableConfig,
     instruction: str,
 ) -> AnswerDraft:
+    sys_prompt = answer_system_prompt()
     repair_messages = list(messages)
-    if not any(message.type == "system" for message in repair_messages):
-        repair_messages.insert(0, SystemMessage(content=answer_system_prompt()))
+    if not any(
+        message.type == "system" and getattr(message, "content", None) == sys_prompt
+        for message in repair_messages
+    ):
+        repair_messages.insert(0, SystemMessage(content=sys_prompt))
     draft = await repair_model.with_structured_output(AnswerDraft).ainvoke(
         [*repair_messages, HumanMessage(content=instruction)], config
     )
@@ -127,6 +136,10 @@ def make_policy_node(policy: PolicyAgentGraph, repair_model: BaseChatModel) -> A
                     continue
                 msg = payload[0]
                 if isinstance(msg, ToolMessage) and msg.name in POLICY_TOOL_NAMES:
+                    # 收到新工具结果代表下一轮生成开始，清空旧解析器以免沿用过期 live_n_evidence
+                    content_parser = None
+                    draft_parser = None
+                    draft_call_index = None
                     pack = best_evidence_pack([msg])
                     if pack is not None:
                         ev = pack.get("evidence") or []
@@ -154,7 +167,9 @@ def make_policy_node(policy: PolicyAgentGraph, repair_model: BaseChatModel) -> A
                             emit_stream_event(
                                 {"type": "status", "stage": stage_name, "label": stage_label}
                             )
-                        if name == "AnswerDraft":
+                        if name == "AnswerDraft" and (
+                            draft_parser is None or idx != draft_call_index
+                        ):
                             draft_call_index = idx
                             draft_parser = DraftStreamParser(n_evidence=live_n_evidence)
                             if not emitted_generating:

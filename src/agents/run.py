@@ -1,8 +1,9 @@
-"""执行入口：一次问答 → 事件流（token / done）或最终响应。
+"""执行入口：一次问答 → 事件流（status / token / done）或最终响应。
 
-流式过滤规则只有一条：带 `nostream` 标签的模型调用（意图路由与 `policy` 结构化答案）
-不产 token。policy 最终答案使用 AnswerDraft 结构化输出，rank 校验前不推送 token；
-校验后以完整 AIMessage 进入 done，避免用户先看到未校验的结构化 JSON 或错误引用。
+流式过滤规则：带 `nostream` 或 `policy_structured` 标签的模型调用不直接透传原始模型
+chunk。`policy` 最终答案采用 `AnswerDraft` 结构化输出，在生成期间由 `DraftStreamParser`
+通过 LangGraph `custom` 通道实时提取正文与已核验范围的引用编号推送 `token` / `status`，
+终态再经 `render_answer()` 强校验后以完整 `AIMessage` 进入 `done`。
 
 图按调用现场装配：`channel_id` / `model` 是请求级参数，装配一次约毫秒级，
 换来的是“换模型不重建会话状态”——checkpointer 由外部持有，与图实例解耦。
@@ -101,10 +102,10 @@ async def astream(
     retrieval_context: RetrievalContext | None = None,
     model_factory: ChatModelFactory | None = None,
 ) -> AsyncIterator[AgentStreamEvent]:
-    """产出 `("token", str)` 与末尾 `("done", AgentState)` 的异步事件流。
+    """产出 `("status", ...)`、`("token", str)` 与末尾 `("done", AgentState)` 的异步事件流。
 
-    路由与答案共用 `_answer_piece` 的 token 过滤规则；当前 policy 结构化答案在校验前
-    不产 token，校验后从 done 返回。模型和工具链均为原生异步路径，不依赖同步回退。
+    `policy` 结构化答案由 `DraftStreamParser` 经 `custom` 通道增量推送安全 `token` 与进度，
+    终态校验后随 `done` 返回完整状态。模型和工具链均为原生异步路径，不依赖同步回退。
     """
     text = (question or "").strip()
     if not text:
@@ -213,7 +214,11 @@ async def _main() -> int:
         async for kind, payload in astream(args.query, **kwargs):
             if kind == "token":
                 print(payload, end="", flush=True)
-            else:
+            elif kind == "status":
+                label = payload.get("label") if isinstance(payload, dict) else None
+                if label:
+                    print(f"\n[status] {label}", flush=True)
+            elif kind == "done":
                 print("\n---")
                 response = to_response(cast(AgentState, payload))
                 print(json.dumps(response, ensure_ascii=False, indent=2, default=str))

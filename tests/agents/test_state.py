@@ -33,9 +33,8 @@ from src.agents.messages import (
     latest_evidence_pack,
     project_turn_evidence,
     recent_dialogue_context,
-    recent_turn_messages,
 )
-from src.agents.schemas import HISTORY_TURNS, AgentState, keep_recent_turns, merge_turns
+from src.agents.schemas import AgentState, merge_turns
 from src.tools.contracts import ToolConfigurable
 
 
@@ -110,7 +109,6 @@ class StateProjectionTests(unittest.TestCase):
                 "status",
                 "trace",
                 "meta",
-                "history",
                 "turns",
                 "summary",
                 "summarized_turn",
@@ -293,23 +291,14 @@ class ModelContextTests(unittest.TestCase):
     def test_default_window_keeps_last_model_context_turns(self):
         total = MODEL_CONTEXT_TURNS + 2
         messages = self._turns(total)
-        window = recent_turn_messages(messages)
+        window = build_policy_context_messages(messages)
         self.assertEqual(
             [message.text for message in window if isinstance(message, HumanMessage)],
             [f"q{i}" for i in range(total - MODEL_CONTEXT_TURNS, total)],
         )
-        self.assertEqual(len(window), MODEL_CONTEXT_TURNS * 4)
-        self.assertEqual(window[1].tool_calls[0]["id"], window[2].tool_call_id)
+        # 历史轮次已剥离旧检索块，仅最后一轮保留完整工具消息
+        self.assertEqual(len([m for m in window if isinstance(m, ToolMessage)]), 1)
         self.assertEqual(len(messages), total * 4)
-
-    def test_explicit_window_keeps_last_three_complete_turns(self):
-        messages = self._turns(5)
-        window = recent_turn_messages(messages, 3)
-        self.assertEqual(
-            [message.text for message in window if isinstance(message, HumanMessage)],
-            ["q2", "q3", "q4"],
-        )
-        self.assertEqual(len(window), 12)
 
     def test_build_policy_context_strips_prior_tools_and_injects_summary(self):
         messages = self._turns(4)
@@ -344,55 +333,21 @@ class ModelContextTests(unittest.TestCase):
             build_policy_context_messages(self._turns(1), n=0)
         with self.assertRaises(ValueError):
             build_policy_context_messages(self._turns(1), n=True)  # type: ignore[arg-type]
-        with self.assertRaises(ValueError):
-            build_policy_context_messages([AIMessage(content="无用户消息")])
+        for bad_messages in ([], [AIMessage(content="无用户消息")]):
+            with self.subTest(messages=bad_messages), self.assertRaises(ValueError):
+                build_policy_context_messages(bad_messages)
 
-    def test_short_context_is_not_padded_or_truncated(self):
+    def test_short_context_keeps_all_turns(self):
         messages = self._turns(2)
-        self.assertEqual(recent_turn_messages(messages, 3), messages)
-
-    def test_missing_human_boundary_is_rejected(self):
-        for messages in ([], [AIMessage(content="只有答案")]):
-            with self.subTest(messages=messages), self.assertRaises(ValueError):
-                recent_turn_messages(messages)
-
-    def test_non_positive_window_is_rejected(self):
-        with self.assertRaises(ValueError):
-            recent_turn_messages(self._turns(1), 0)
+        built = build_policy_context_messages(messages, n=3)
+        self.assertEqual(
+            [m.text for m in built if isinstance(m, HumanMessage)],
+            ["q0", "q1"],
+        )
 
 
 class RecentTurnsTests(unittest.TestCase):
-    """按轮去重 + 窗口截断的边界行为。"""
-
-    def test_same_turn_later_write_wins(self):
-        out = keep_recent_turns([{"turn": 1, "answer": "旧"}], [{"turn": 1, "answer": "新"}])
-        self.assertEqual(out, [{"turn": 1, "answer": "新"}])
-
-    def test_keeps_latest_window(self):
-        out = keep_recent_turns([{"turn": i} for i in range(1, 6)], [{"turn": 6}])
-        self.assertEqual([h["turn"] for h in out], [4, 5, 6])
-
-    def test_untagged_never_evicts_tagged(self):
-        """回归：旧实现把 untagged 拼在尾部统一截断，有效轮次会被整体挤掉。"""
-        untagged = [{"question": "无 turn"}] * 5
-        tagged = [{"turn": 1}, {"turn": 2}, {"turn": 3}]
-        out = keep_recent_turns(untagged + tagged, [])
-        self.assertEqual([h.get("turn") for h in out], [1, 2, 3])
-
-    def test_untagged_fills_only_spare_slots(self):
-        untagged = [{"question": "旧"}, {"question": "更旧"}]
-        out = keep_recent_turns(untagged + [{"turn": 5}], [])
-        self.assertEqual(len(out), HISTORY_TURNS)
-        self.assertEqual(out[-1]["turn"], 5)
-        self.assertEqual(out[0]["question"], "旧")
-
-    def test_bool_is_not_a_turn(self):
-        """`bool` 是 `int` 子类：若被当成轮次，两条会挤进同一个 by_turn[1]。"""
-        out = keep_recent_turns([], [{"turn": True, "answer": "a"}, {"turn": True, "answer": "b"}])
-        self.assertEqual(len(out), 2)
-
-    def test_none_inputs(self):
-        self.assertEqual(keep_recent_turns(None, None), [])
+    """按轮去重合并的边界行为。"""
 
     def test_merge_turns_keeps_all_and_deduplicates_same_turn(self):
         out = merge_turns(
@@ -405,6 +360,14 @@ class RecentTurnsTests(unittest.TestCase):
         )
         self.assertEqual([item["turn"] for item in out], [1, 2, 3, 4])
         self.assertEqual(out[0]["answer"], "新1")
+
+    def test_merge_turns_bool_is_not_a_turn(self):
+        """`bool` 是 `int` 子类：若被当成轮次，两条会挤进同一个 by_turn[1]。"""
+        out = merge_turns([], [{"turn": True, "answer": "a"}, {"turn": True, "answer": "b"}])
+        self.assertEqual(len(out), 2)
+
+    def test_merge_turns_none_inputs(self):
+        self.assertEqual(merge_turns(None, None), [])
 
     def test_project_turn_evidence_isolates_nested_hit_by(self):
         ev = [{"chunk_id": "A01#001", "rank": 1, "doc_id": "A01", "hit_by": ["semantic"]}]

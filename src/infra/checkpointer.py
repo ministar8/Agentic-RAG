@@ -2,7 +2,7 @@
 
 与 `memory/` 分工：`memory/` 定义记忆投影语义，本模块负责存储后端选型与连接关闭。
 仅提供异步 saver（`AsyncSqliteSaver` / `InMemorySaver`）；评测与单题 CLI 默认不注入
-checkpointer，避免跨题累积 `messages`/`turn`/`history` 污染评测结果。
+checkpointer，避免跨题累积 `messages`/`turn`/`turns` 污染评测结果。
 """
 
 from __future__ import annotations

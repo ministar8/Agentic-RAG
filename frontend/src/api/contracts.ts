@@ -32,22 +32,6 @@ export interface ChatStatusPayload {
   n_evidence?: number;
 }
 
-export interface ModelChannelDto {
-  channel_id: string;
-  label: string;
-  models: string[];
-}
-
-export interface ModelDefaultsDto {
-  is_stub: boolean;
-  model: string | null;
-}
-
-export interface ModelsResponseDto {
-  channels: ModelChannelDto[];
-  default: ModelDefaultsDto;
-}
-
 export type UserRole = 'user' | 'admin';
 
 export interface UserPublicDto {

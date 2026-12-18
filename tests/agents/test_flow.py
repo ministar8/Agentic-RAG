@@ -168,7 +168,7 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
         response = to_response(out)
         self.assertEqual(response["answer"], f"回答：{questions[-1]}[1]")
         self.assertEqual(response["evidence"], PACK["evidence"])
-        self.assertEqual([item["question"] for item in out["history"]], questions[-3:])
+        self.assertEqual([item["question"] for item in out["turns"]], questions)
         self.assertEqual([item["node"] for item in response["trace"]], ["route", "rag_search"])
         sessions = await list_sessions(checkpointer)
         self.assertEqual(sessions[0]["last_question"], questions[-1])
@@ -405,7 +405,7 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
                 {"configurable": {"trace_recorder": records}},
             )
         self.assertIn("证据=2", "\n".join(logs.output))
-        self.assertEqual(out["history"][0]["sources"], ["A09"])
+        self.assertEqual(out["turns"][0]["sources"], ["A09"])
 
     async def test_tool_trace_contract_keys_are_frozen(self):
         self.assertEqual(set(get_args(ToolTrace)), {RouteTrace, ToolSuccessTrace, ToolErrorTrace})

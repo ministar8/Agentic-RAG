@@ -7,7 +7,7 @@
 本脚本扫描多个上限取值，用**同一批候选表**离线降权评分，隔离标签效应。
 标签由生产函数 `mark_duplicates` 直接产出，不另写一份算法。
 
-用法：python -m evals.dup_cap_scan
+用法：python -m evals.scans.dup_cap_scan
 产出：data/eval/reports/dup_cap_scan.md / .json
 前置：Qdrant 与 TEI 在跑（约 2 分钟，450 题跑一次链）
 """

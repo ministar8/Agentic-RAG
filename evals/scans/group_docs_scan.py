@@ -1,7 +1,7 @@
 """group_docs 2/3/4/5 文档覆盖扫描。
 
 固定 tier=4、top_k=5、无 top-5 配额、降权 λ=0.7，只调用检索链。
-用法：python -m evals.group_docs_scan [--limit N]
+用法：python -m evals.scans.group_docs_scan [--limit N]
 """
 
 from __future__ import annotations

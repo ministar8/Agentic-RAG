@@ -10,12 +10,12 @@ from langchain_core.messages import (
     ToolMessage,
 )
 
-from src.agents.metrics import render_evidence as render_metric_evidence
 from src.tools.agent_tools import (
     apolicy_search,
     merge_evidence_packs,
     rag_search,
     render_evidence,
+    render_evidence_items,
 )
 from src.tools.contracts import (
     TraceRecorder,
@@ -203,10 +203,11 @@ class ToolContractTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("检索次数已达上限", str(message.content))
         self.assertEqual(len(message.artifact["evidence"]), 2)
 
-    async def test_metric_renderer_matches_tool_header(self):
+    async def test_render_evidence_items_matches_tool_header(self):
+        self.assertEqual(render_evidence_items([]), "（无）")
         tool_lines = render_evidence(PACK).splitlines()
-        metric_lines = render_metric_evidence(PACK["evidence"]).splitlines()
-        self.assertEqual(tool_lines[2], metric_lines[0])
+        item_lines = render_evidence_items(PACK["evidence"]).splitlines()
+        self.assertEqual(tool_lines[2], item_lines[0])
 
     async def test_failed_call_record_shape_is_frozen(self):
         recorder: TraceRecorder = []

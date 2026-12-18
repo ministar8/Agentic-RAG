@@ -98,6 +98,16 @@ class KnowledgeServiceTests(unittest.TestCase):
         self.assertTrue(chunks[0]["text"].startswith("# 科创企业专项开户细则"))
         self.assertEqual(chunks[1]["section"], "二、办理材料")
 
+        # 单行超长无换行段落可自动安全折行切块，不抛出 HARD_MAX 异常
+        long_md = "## 一、细则\n" + ("对公账户核验条款。" * 120)
+        long_chunks = chunk_markdown(
+            doc_id="A201",
+            doc_title="超长段落测试细则",
+            content=long_md,
+        )
+        self.assertGreaterEqual(len(long_chunks), 2)
+        self.assertTrue(all(c["section"] == "一、细则" for c in long_chunks))
+
     def test_full_hot_reload_lifecycle_upload_status_delete(self):
         svc, store, _ = self._make_service()
 

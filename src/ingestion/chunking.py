@@ -19,6 +19,21 @@ from datetime import datetime
 from pathlib import Path
 
 from src.infra import settings as C
+from src.infra.chunker import (
+    HARD_MAX,
+    MAX_CHARS,
+    MIN_CHARS,
+    SECTION_PREFIX,
+    TARGET_CHARS,
+    merge_short,
+    sections_in,
+    span_chars,
+    split_sections,
+    trim,
+)
+from src.infra.chunker import (
+    build_blocks as build,
+)
 from src.ingestion.contract import (
     ChunkRecord,
     doc_sort_key,
@@ -27,16 +42,26 @@ from src.ingestion.contract import (
     validate_chunks,
 )
 
-# 块长阈值：TARGET 为封块目标，MAX 为装箱上限，HARD_MAX（留 30 字缓冲避免单节微超即拆）
-# 为硬切天花板，低于 MIN 视为碎块向前合并。
-TARGET_CHARS = 400
-MAX_CHARS = 600
-HARD_MAX = 630
-MIN_CHARS = 150
-# 仅认 `## ` 为节边界：一级为文档名，三级以下为条目细分。
-SECTION_PREFIX = "## "
 # loaders 写入的页码标记，用于回溯块起始页码。
 PAGE_RE = re.compile(r"^<!-- page:(\d+) -->$")
+
+__all__ = [
+    "HARD_MAX",
+    "MAX_CHARS",
+    "MIN_CHARS",
+    "PAGE_RE",
+    "SECTION_PREFIX",
+    "TARGET_CHARS",
+    "build",
+    "make_chunks",
+    "mark_duplicates",
+    "merge_short",
+    "read_md",
+    "sections_in",
+    "span_chars",
+    "split_sections",
+    "trim",
+]
 
 
 def read_md(path: Path) -> tuple[dict[str, str], list[str], list[int], list[int]]:
@@ -80,170 +105,6 @@ def read_md(path: Path) -> tuple[dict[str, str], list[str], list[int], list[int]
         pages.append(current)
         line_nums.append(abs_no)
     return meta, body, pages, line_nums
-
-
-def split_sections(body: list[str]) -> list[tuple[str, int, int]]:
-    """将正文划分为 `(节名, 起始行, 结束行)` 左闭右开区间。
-
-    首个 `## ` 前的前言并入第一节；全文无 `## ` 时返回覆盖全文的空名区间。
-
-    Args:
-        body: 正文行列表。
-
-    Returns:
-        节区间列表（节名不含 `## ` 前缀）。
-    """
-    marks: list[tuple[int, str]] = []
-    for i, line in enumerate(body):
-        s = line.strip()
-        if s.startswith(SECTION_PREFIX):
-            marks.append((i, s[len(SECTION_PREFIX) :].strip()))
-
-    if not marks:
-        return [("", 0, len(body))]
-
-    sections: list[tuple[str, int, int]] = []
-    if marks[0][0] > 0:
-        sections.append(("", 0, marks[0][0]))
-    for k, (i, name) in enumerate(marks):
-        end = marks[k + 1][0] if k + 1 < len(marks) else len(body)
-        sections.append((name, i, end))
-
-    if len(sections) > 1 and sections[0][0] == "":
-        first_name, _, first_end = sections[1]
-        sections = [(first_name, 0, first_end)] + sections[2:]
-    return sections
-
-
-def span_chars(body: list[str], start: int, end: int) -> int:
-    r"""返回 `body[start:end]` 用换行拼接后的字符数，与 `char_len` 计算口径一致。
-
-    Args:
-        body: 正文行列表。
-        start: 起始行下标（含）。
-        end: 结束行下标（不含）。
-
-    Returns:
-        区间字符数。
-    """
-    return len("\n".join(body[start:end]))
-
-
-def trim(body: list[str], start: int, end: int) -> tuple[int, int]:
-    """裁剪区间首尾的空白行；全为空白时返回 `start >= end`。
-
-    Args:
-        body: 正文行列表。
-        start: 起始行下标（含）。
-        end: 结束行下标（不含）。
-
-    Returns:
-        裁剪后的 `(start, end)`。
-    """
-    while start < end and not body[start].strip():
-        start += 1
-    while end > start and not body[end - 1].strip():
-        end -= 1
-    return start, end
-
-
-def build(body: list[str]) -> list[tuple[int, int]]:
-    """按节贪心装箱生成块行区间，超 `HARD_MAX` 时按行硬切。
-
-    Args:
-        body: 正文行列表。
-
-    Returns:
-        有序的左闭右开行区间列表。
-
-    Raises:
-        ValueError: 单行自身超过 `HARD_MAX`（拒绝静默截断以保正文完整）。
-    """
-    blocks: list[tuple[int, int]] = []
-    cur: tuple[int, int] | None = None
-    n = 0
-
-    for _, s, e in split_sections(body):
-        s, e = trim(body, s, e)
-        if s >= e:
-            continue
-        size = span_chars(body, s, e)
-
-        # 达到 TARGET_CHARS 即封块，兼顾上下文完整度与语义聚焦。
-        if cur and (n + size > MAX_CHARS or n >= TARGET_CHARS):
-            blocks.append(cur)
-            cur, n = None, 0
-
-        if cur is None:
-            cur, n = (s, e), size
-        else:
-            cur, n = (cur[0], e), n + size
-
-    if cur:
-        blocks.append(cur)
-
-    out: list[tuple[int, int]] = []
-    for s, e in blocks:
-        if span_chars(body, s, e) <= HARD_MAX:
-            out.append((s, e))
-            continue
-        a = s
-        while a < e:
-            if span_chars(body, a, a + 1) > HARD_MAX:
-                raise ValueError(f"正文第 {a} 行超过 {HARD_MAX} 字，无法按行硬切")
-            b = a + 1
-            # 硬切续块按 MAX_CHARS 收口，保持与普通块一致的块长分布。
-            while b < e and span_chars(body, a, b + 1) <= MAX_CHARS:
-                b += 1
-            out.append((a, b))
-            a = b
-    return out
-
-
-def merge_short(body: list[str], blocks: list[tuple[int, int]]) -> list[tuple[int, int]]:
-    """将短于 `MIN_CHARS` 的块向前并入前一块（仅当合并后 ≤ `MAX_CHARS`）。
-
-    Args:
-        body: 正文行列表。
-        blocks: `build` 产出的行区间列表。
-
-    Returns:
-        合并后的行区间列表；合并会越界的碎块原样保留（由 C3c 断言监控）。
-    """
-    out: list[tuple[int, int]] = []
-    for s, e in blocks:
-        if out and span_chars(body, s, e) < MIN_CHARS:
-            ps, _ = out[-1]
-            if span_chars(body, ps, e) <= MAX_CHARS:
-                out[-1] = (ps, e)
-                continue
-        out.append((s, e))
-    return out
-
-
-def sections_in(body: list[str], start: int, end: int) -> list[str]:
-    """提取区间覆盖的节名列表；块内无标题（硬切续块）时向上继承最近的 `## ` 节名。
-
-    Args:
-        body: 正文行列表。
-        start: 起始行下标（含）。
-        end: 结束行下标（不含）。
-
-    Returns:
-        至少含一个元素的节名列表；全文无节时返回 `[""]`。
-    """
-    names = [
-        body[i].strip()[len(SECTION_PREFIX) :].strip()
-        for i in range(start, end)
-        if body[i].strip().startswith(SECTION_PREFIX)
-    ]
-    if names:
-        return names
-    for i in range(start - 1, -1, -1):
-        s = body[i].strip()
-        if s.startswith(SECTION_PREFIX):
-            return [s[len(SECTION_PREFIX) :].strip()]
-    return [""]
 
 
 def make_chunks(

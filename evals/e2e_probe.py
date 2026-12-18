@@ -1,8 +1,7 @@
 """端到端真模型探针：经 FastAPI + SSE 走完整图，采集答案、时序与引用质量。
 
-与 `evals/graph_eval.py` 的分工：那个脚本**不跑图**，直接调模型以隔离生成质量；
-本脚本走 `POST /api/sessions/{session_id}/messages` 全链路，测的是**真实产品路径**，因此额外覆盖
-LangGraph 节点装配、提示词 history、判据分支、SSE 帧序列与首字延迟（TTFT）。
+本脚本走 `POST /api/sessions/{session_id}/messages` 全链路，测的是**真实产品路径**，覆盖
+LangGraph 节点装配、提示词上下文、4 工具路由、SSE 帧序列与首字延迟（TTFT）。
 
 前置：服务已启动（`python -m src.main`），Qdrant / TEI 在跑。
 
@@ -31,8 +30,8 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from evals.graph_eval import gen_signals
-from src.agents.metrics import bad_citations
+from evals.metrics import gen_signals
+from src.agents.answer import bad_citations
 from src.infra import settings as C
 
 BASE = "http://127.0.0.1:8000"

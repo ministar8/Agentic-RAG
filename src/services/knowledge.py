@@ -1,7 +1,7 @@
 """知识库在线管理服务：文档列表、在线分块入库、版本状态切换与无停机热更新。
 
 设计原则：
-- 在线链不依赖离线 `src.ingestion`，在此提供轻量同口径 Markdown 切分；
+- 复用 `src.infra.chunker` 与离线入库共享同一套按 `## ` 节切分与块长阈值口径；
 - 每次写入/状态变更/删除均先持久化至 Qdrant，再调用 `CorpusStore.reload()`
   原子切换内存回查表与 BM25 索引，并发问答零中断、零半成品窗口。
 """
@@ -16,6 +16,7 @@ from typing import Any, TypedDict
 
 import numpy as np
 
+from src.infra.chunker import MAX_CHARS, build_blocks, sections_in, wrap_long_lines
 from src.infra.embeddings import EmbeddingError, aembed_texts
 from src.infra.vectorstore import (
     QdrantUnavailable,
@@ -30,12 +31,9 @@ logger = logging.getLogger(__name__)
 
 VALID_STATUSES = frozenset({"现行有效", "已废止"})
 _DOC_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
-_HEADING_RE = re.compile(r"^(#{1,3})\s+(.+?)\s*$")
 
 MAX_CONTENT_CHARS = 200_000
 MAX_TITLE_CHARS = 120
-CHUNK_TARGET_CHARS = 400
-CHUNK_MAX_CHARS = 600
 
 
 class DocumentSummary(TypedDict):
@@ -77,43 +75,6 @@ UpdateStatusFn = Callable[[str, str], Awaitable[None]]
 DeleteFn = Callable[[str], Awaitable[None]]
 
 
-def _split_long_section(header: str, body: str) -> list[str]:
-    """将超长章节按段落切分为不超过 `CHUNK_MAX_CHARS` 的文本块。"""
-    paragraphs = [p.strip() for p in re.split(r"\n{2,}", body) if p.strip()]
-    if not paragraphs:
-        return [header] if header else []
-
-    out: list[str] = []
-    buf: list[str] = []
-    cur_len = 0
-    prefix = f"{header}\n" if header else ""
-
-    def _flush() -> None:
-        nonlocal buf, cur_len
-        if buf:
-            out.append(f"{prefix}" + "\n\n".join(buf))
-            buf = []
-            cur_len = 0
-
-    for para in paragraphs:
-        if len(para) > CHUNK_MAX_CHARS:
-            _flush()
-            # 超长单段按固定窗口硬切，避免单块撑爆向量模型上下文
-            step = CHUNK_MAX_CHARS - len(prefix)
-            step = max(step, 200)
-            for start in range(0, len(para), step):
-                out.append(f"{prefix}{para[start : start + step]}")
-            continue
-        if buf and cur_len + len(para) + len(prefix) > CHUNK_MAX_CHARS:
-            _flush()
-        buf.append(para)
-        cur_len += len(para) + 2
-        if cur_len + len(prefix) >= CHUNK_TARGET_CHARS:
-            _flush()
-    _flush()
-    return out
-
-
 def chunk_markdown(
     *,
     doc_id: str,
@@ -124,50 +85,23 @@ def chunk_markdown(
     family: str = "",
     effective_date: str = "",
 ) -> list[dict[str, Any]]:
-    """将 Markdown 或纯文本制度切分为符合 `ChunkPayload` 契约的块列表。"""
-    lines = content.replace("\r\n", "\n").split("\n")
-    sections: list[tuple[str, list[str]]] = []
-    cur_section = "正文"
-    cur_lines: list[str] = []
+    """将 Markdown 或纯文本制度切分为符合 `ChunkPayload` 契约的块列表。
 
-    for line in lines:
-        m = _HEADING_RE.match(line)
-        if m:
-            if any(x.strip() for x in cur_lines):
-                sections.append((cur_section, cur_lines))
-                cur_lines = []
-            level, heading_text = len(m.group(1)), m.group(2).strip()
-            if level >= 2:
-                cur_section = heading_text
-            cur_lines.append(line)
-        else:
-            cur_lines.append(line)
-    if any(x.strip() for x in cur_lines):
-        sections.append((cur_section, cur_lines))
-
-    raw_chunks: list[tuple[str, str]] = []
-    for sec_name, sec_lines in sections:
-        text = "\n".join(sec_lines).strip()
-        if not text:
-            continue
-        if len(text) <= CHUNK_MAX_CHARS:
-            raw_chunks.append((sec_name, text))
-        else:
-            header = sec_lines[0] if _HEADING_RE.match(sec_lines[0]) else ""
-            body = "\n".join(sec_lines[1:] if header else sec_lines).strip()
-            for piece in _split_long_section(header, body):
-                raw_chunks.append((sec_name, piece))
-
-    if not raw_chunks:
+    复用 `src.infra.chunker` 的节切分与块长硬切逻辑；超长无换行段落先按
+    `MAX_CHARS` 折行，首块自动补齐 H1 文档标题上下文。
+    """
+    body = wrap_long_lines(content.replace("\r\n", "\n").splitlines(), max_chars=MAX_CHARS)
+    blocks = build_blocks(body, merge_sections=False)
+    if not blocks:
         raise BadRequest("文档正文为空，无法切分")
 
-    # 首块自动补齐 H1 文档标题上下文，与离线切分口径一致
-    first_sec, first_text = raw_chunks[0]
-    if not first_text.lstrip().startswith("# "):
-        raw_chunks[0] = (first_sec, f"# {doc_title}\n\n{first_text}")
-
     rows: list[dict[str, Any]] = []
-    for idx, (sec_name, text) in enumerate(raw_chunks, start=1):
+    for idx, (s, e) in enumerate(blocks, start=1):
+        names = sections_in(body, s, e)
+        sec_name = names[0] or "正文"
+        text = "\n".join(body[s:e]).strip()
+        if idx == 1 and not text.lstrip().startswith("# "):
+            text = f"# {doc_title}\n\n{text}"
         rows.append(
             {
                 "chunk_id": f"{doc_id}#{idx:03d}",
@@ -178,7 +112,7 @@ def chunk_markdown(
                 "effective_date": effective_date,
                 "family": family,
                 "section": sec_name,
-                "section_span": [sec_name],
+                "section_span": names[1:],
                 "dup_group": "",
                 "is_template": False,
                 "char_len": len(text),

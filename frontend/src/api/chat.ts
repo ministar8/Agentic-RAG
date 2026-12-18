@@ -12,7 +12,6 @@ export interface StreamHandlers {
   onStatus?: (payload: ChatStatusPayload) => void;
   onMessage: (chunk: string) => void;
   onDone?: (payload: ChatDonePayload) => void;
-  onAdditionalInfo?: (info: unknown) => void;
   onError?: (error: ChatErrorPayload) => void;
 }
 
@@ -123,14 +122,6 @@ function handleSseEvent(eventText: string, handlers: StreamHandlers): void {
       }
       return;
     }
-    case 'additional_info': {
-      handlers.onAdditionalInfo?.(parseJson(data) ?? data);
-      return;
-    }
-    case 'message': {
-      // 兼容旧版 Mock；真实后端不会发这个事件。
-      handlers.onMessage(messageText(data));
-    }
   }
 }
 
@@ -138,12 +129,6 @@ function deltaText(data: string): string {
   const payload = parseJson(data);
   if (isRecord(payload) && typeof payload.text === 'string') return payload.text;
   return typeof payload === 'string' ? payload : data;
-}
-
-function messageText(data: string): string {
-  const payload = parseJson(data);
-  if (typeof payload === 'string') return payload;
-  return isRecord(payload) ? JSON.stringify(payload) : data;
 }
 
 function parseJson(data: string): unknown {

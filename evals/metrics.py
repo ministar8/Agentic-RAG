@@ -9,6 +9,8 @@ from typing import Any
 
 import numpy as np
 
+from src.agents.answer import CITE_RE, bad_citations
+
 EVAL_K = 5  # 评测截断位置，等于最终证据包条数
 
 # 从参考答案提取硬参数（金额、时限、版本号、文档编号、T+N、日期、百分比）。
@@ -214,3 +216,81 @@ def aggregate_block_answerability(
     if by_type is not None:
         out["by_type"] = {t: _agg(v) for t, v in by_type.items()}
     return out
+
+
+# 句末标点后紧跟的引用（如 `render_answer` 输出的 `……。[1][2]`），切句前归属回前一句。
+_TRAILING_CITE_RE = re.compile(r"([。！？])((?:\s*\[\d+\])+)")
+_FACT_RE = re.compile(
+    r"\d+\s*(?:个?工作日|天|日|个月|月|年|元|万元|%|份|联|次)"
+    r"|应当|必须|不得|禁止|需|应"
+    r"|以上|以下|超过|不超过|至少|不少于|以内"
+)
+_DISCOURSE_RE = re.compile(
+    r"^(需要说明的是|需要指出的是|值得注意的是|综上|综上所述|以下|因此|所以|另外|此外"
+    r"|如你需要|如需|请提供|请补充|建议|也就是说|换言之)"
+    r"|本轮证据|证据(中|里)?(没有|未|不足)|资料未覆盖|需查阅|才能回答|未给出"
+)
+_HEDGE_RE = re.compile(
+    r"证据不足|无法确定|无法确认|未提及|没有提及|未覆盖|资料未|无法回答|不足以|缺少|未说明|找不到"
+)
+_TAIL_CITE = re.compile(r"([。！？；])([ \t]*)((?:\[\d{1,3}\])+)")
+_ONLY_CITE = re.compile(r"^[ \t]*(?:\[\d{1,3}\][ \t]*)+$")
+
+
+def uncited_claims(answer: str, max_items: int = 5) -> list[str]:
+    """挑出“像事实陈述但没有引用”的分句，供评测侧靶向抽检。"""
+    if max_items <= 0:
+        return []
+    out: list[str] = []
+    normalized = _TRAILING_CITE_RE.sub(r"\2\1", answer or "")
+    for sent in re.split(r"[。！？\n]", normalized):
+        if not sent.strip():
+            continue
+        parts = re.split(r"[，；]", sent)
+        for i, part in enumerate(parts):
+            s = re.sub(r"^[-*•]\s*|^\d+[.、)]\s*", "", part.strip()).strip()
+            if not s or CITE_RE.search(s):
+                continue
+            if CITE_RE.search("，".join(parts[i + 1 :])):
+                continue
+            if _DISCOURSE_RE.search(s):
+                continue
+            if _FACT_RE.search(s):
+                out.append(s[:60])
+    return out[:max_items]
+
+
+def _attach_citations(answer: str) -> str:
+    """把紧跟句末标点或独占一行的引用标记归属回前一句，仅用于覆盖率统计。"""
+    text = _TAIL_CITE.sub(r"\3\1\2", answer or "")
+    merged: list[str] = []
+    for line in text.split("\n"):
+        if merged and _ONLY_CITE.match(line):
+            merged[-1] += line.strip()
+        else:
+            merged.append(line)
+    return "\n".join(merged)
+
+
+def gen_signals(answer: str, n_evidence: int) -> dict[str, Any]:
+    """从答案文本提取生成侧引用与 hedging 信号（供端到端评测报告汇总）。"""
+    bad = bad_citations(answer, n_evidence)
+    uncited = uncited_claims(answer, max_items=1000)
+    lines = [s.strip() for s in re.split(r"[。！？；\n]", _attach_citations(answer)) if s.strip()]
+    substantive = [
+        s for s in lines if not s.startswith(("#", "**", "- [", "* [", "[")) and len(s) > 6
+    ]
+    cited = sum(1 for s in substantive if re.search(r"\[\d{1,3}\]", s))
+    cites = re.findall(r"\[(\d{1,3})\]", answer or "")
+    return {
+        "n_bad_citations": len(bad),
+        "citation_valid": not bad,
+        "n_uncited_claims": len(uncited),
+        "n_sentences": len(substantive),
+        "cited_ratio": cited / len(substantive) if substantive else 0.0,
+        "n_uncited_sentences": len(substantive) - cited,
+        "n_citations": len(cites),
+        "n_distinct_citations": len(set(cites)),
+        "hedge": bool(_HEDGE_RE.search(answer or "")),
+        "answer_chars": len(answer or ""),
+    }

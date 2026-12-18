@@ -48,11 +48,9 @@ export interface ChatMessage {
   content: string;
   streamStatus?: string;
   additionalInfo?: AdditionalInfo[];
-  additional_info?: unknown;
 }
 
 export interface ChatHistory {
   thread_id: string;
   messages: ChatMessage[];
-  additional_info?: unknown;
 }

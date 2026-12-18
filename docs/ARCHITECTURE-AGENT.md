@@ -27,7 +27,7 @@ START → route ─┬─ policy（8 轮去冗余滑窗 + 滚动摘要 → creat
 
 - `route`：规则寒暄短路 → 带最近对话上下文的结构化判定（`RouteResult`）→ 原始 JSON 回退 → 失败升格到 `policy`。
 - `policy`：`create_agent` 子图，模型自主调度 4 工具矩阵（`rag_search`、`list_policy_catalog`、`get_policy_document`、`compare_policy_versions`）；工具侧硬限制同一轮最多 2 次。
-- `finalize`：派生 `status` / `trace` / `history`，不写重复的答案或证据字段。
+- `finalize`：派生 `status` / `trace` / `turns`，不写重复的答案或证据字段。
 - `RECURSION_LIMIT=25`：框架级工具循环刹车。
 
    3. 文件职责
@@ -35,21 +35,19 @@ START → route ─┬─ policy（8 轮去冗余滑窗 + 滚动摘要 → creat
 | 文件 | 职责 |
 |---|---|
 | `src/agents/contracts.py` | `ChatModelFactory`、`AgentConfigurable` 与响应侧共享 TypedDict |
-| `src/agents/schemas.py` | `AgentState`、Intent/Status、history reducer |
+| `src/agents/schemas.py` | `AgentState`、Intent/Status、turns reducer |
 | `src/agents/messages.py` | 轮次选择、文本读取、当前轮证据 artifact 投影 |
-| `src/agents/answer.py` | `AnswerDraft` / `AnswerClaim` 结构化答案与 rank 校验渲染 |
+| `src/agents/answer.py` | `AnswerDraft` / `AnswerClaim` 结构化答案、rank 校验渲染与 `bad_citations` |
 | `src/agents/router.py` | 规则 + Structured Output + 原始 JSON 回退 + 兜底升格 |
-| `src/agents/prompt.py` | `POLICY_ANSWER` 模板 + 带版本号的工具使用规则 |
 | `src/agents/route_node.py` | 路由 trace、SSE `status` 进度推送与模型溯源 |
-| `src/agents/policy_node.py` | 8 轮去冗余滑窗 + 滚动摘要注入、增量流式解析、结构化校验与回写 |
+| `src/agents/policy_node.py` | 8 轮去冗余滑窗 + 滚动摘要注入、`answer_system_prompt`、增量流式解析、结构化校验与回写 |
 | `src/agents/stream_draft.py` | `DraftStreamParser` 增量 JSON 状态机与 `emit_stream_event` 自定义流事件 |
 | `src/agents/summarize.py` | 超窗早期轮次增量滚动摘要（`nostream` + 规则降级） |
-| `src/agents/finalize_node.py` | status / trace / history / turns 收尾与按需滚动摘要 |
+| `src/agents/finalize_node.py` | status / trace / turns 收尾与按需滚动摘要 |
 | `src/agents/nodes.py` | 共享 `AgentNode` 协议与固定回复节点 |
 | `src/agents/graph.py` | 外层图 + 4 工具 `create_agent` 子图 + 参数化 Graph 类型 |
 | `src/agents/response.py` | `ChatResponse` 与 `AgentState` 投影 |
 | `src/agents/run.py` | `astream` / `arun`、运行配置、判别式事件类型（`token`/`status`/`done`）、token 过滤 |
-| `src/agents/metrics.py` | 评测共享的引用与无据断言指标 |
 | `src/tools/agent_tools.py` | 语义混合检索工具 `rag_search(query)` |
 | `src/tools/policy_tools.py` | 制度目录 `list_policy_catalog`、全文/章节精读 `get_policy_document`、版本对比 `compare_policy_versions` |
 | `src/tools/contracts.py` | `POLICY_TOOL_NAMES`、ToolTrace 三类契约与 `ToolConfigurable` |
@@ -69,19 +67,19 @@ START → route ─┬─ policy（8 轮去冗余滑窗 + 滚动摘要 → creat
 
    5. State 与消息所有权
 
-`AgentState` 当前包含 9 类键：
+`AgentState` 当前包含 8 类键：
 
 ```text
 messages
 turn / route / status / trace / meta
-history / turns
+turns
 summary / summarized_turn
 ```
 
 - `messages` 是完整对话唯一真源，跨轮累积并持久化（完整保留各轮 `ToolMessage` 供历史证据抽屉回溯）。
 - policy 节点用 `build_policy_context_messages` 取最近 8 轮（`MEMORY_CONTEXT_TURNS`，可配置）：剥离历史已完成轮次的 `AIMessage(tool_calls)` 与大体积 `ToolMessage` 检索原文，仅保留纯净问答对；当前轮完整保留；若存在超窗滚动摘要 `summary`，在头部以带护栏边界的 `SystemMessage` 注入。
 - 子图显式 `checkpointer=False`；包装节点只保留检索消息，并把 AnswerDraft 校验后的文本作为最终 AIMessage 回写。
-- `history` 只服务兼容旧侧栏的 3 轮滑窗，不喂模型；长会话记忆由 `build_policy_context_messages` 与 `summary` 承担。
+- `turns` 按轮去重累加，供 `GET /api/sessions/{id}/messages` 分页与超窗摘要数据源；长会话记忆由 `build_policy_context_messages` 与 `summary` 承担。
 - 问题：最近一条 HumanMessage。
 - 答案：当前轮最后一条非工具调用 AIMessage。
 - 证据：当前轮最后一个业务工具（`POLICY_TOOL_NAMES`）`ToolMessage` artifact，其内容为累计证据包。
@@ -100,9 +98,7 @@ summary / summarized_turn
 - `verdict.judge` 随路由来源取 `rule` / `model` / `fallback`；`errors` 从终态与工具 trace 派生。
 - `AgentConfigurable` 扩展 `thread_id` / `channel_id`；`thread_id` 是 LangGraph 的键名，业务层统一称 `session_id`，只在 `agents/run.py`、`memory/sessions.py`、`session_access.py` 构造 `configurable` 时映射。
 - `ChatModelFactory` 是 Protocol：`(channel_id, model) -> BaseChatModel`。
-- 会话有两个历史通道：`history`（reducer 只留最近 `HISTORY_TURNS`=3 轮，兼容旧侧栏与降级读路径）
-  与 `turns`（按轮去重累加，供 `GET /api/sessions/{id}/messages` 分页与超窗摘要数据源）。终态节点一次写两条，
-  并在已完成轮次超过 `MEMORY_CONTEXT_TURNS - 1` 时按需增量更新 `summary` / `summarized_turn`（短对话零额外 LLM 调用）。老 checkpoint 没有 `turns` 时，分页退回 `history` 那 3 条。
+- 会话轮次日志统一写入 `turns`（按轮去重累加，供 `GET /api/sessions/{id}/messages` 分页与超窗摘要数据源），并在已完成轮次超过 `MEMORY_CONTEXT_TURNS - 1` 时按需增量更新 `summary` / `summarized_turn`（短对话零额外 LLM 调用）。读路径 `memory/sessions.py` 仍保留对老 checkpoint `history` 字段的只读回退。
 
    7. 执行与 SSE
 
@@ -179,11 +175,11 @@ checkpointer 无删除能力时整次删除失败。
    10. 验证
 
 ```bash
-python -m unittest discover -s tests -t tests     # 767 项
+python -m unittest discover -s tests -t tests
 ruff check .
 ruff format --check .
 python scripts/check_deps.py
-mypy src scripts evals                           # 98 文件零错误
+mypy src scripts evals
 ```
 
 stub 编排验证：

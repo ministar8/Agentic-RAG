@@ -18,13 +18,13 @@ from src.tools.contracts import (
     TraceRecorder,
 )
 
+from .answer import bad_citations
 from .messages import (
     current_turn_messages,
     last_answer_text,
     last_human_text,
     latest_evidence_pack,
 )
-from .metrics import bad_citations
 from .nodes import AgentNode
 from .schemas import AgentState, Status, merge_turns
 from .summarize import maybe_update_summary
@@ -105,7 +105,7 @@ def _derive_status(
 
 
 def finalize_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
-    """算出 status / trace / history；答案与证据不复制进 state。"""
+    """算出 status / trace / turns；答案与证据不复制进 state。"""
     turn = int(state.get("turn") or 1)
     configurable = cast(AgentConfigurable, config.get("configurable") or {})
     records: TraceRecorder = list(configurable.get("trace_recorder") or [])
@@ -128,8 +128,6 @@ def finalize_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
     return {
         "status": status,
         "trace": trace,
-        "history": [entry],
-        # 同一个条目也进全量日志：`history` 会被 reducer 裁到最近几轮，`turns` 只追加。
         "turns": [entry],
     }
 

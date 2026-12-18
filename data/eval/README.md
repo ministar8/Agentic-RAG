@@ -44,7 +44,7 @@ data/eval/reports/
 ### 2. `indexing/` —— 向量化与索引层
 | 报告 | 生成命令 | 验证目标 |
 |---|---|---|
-| `qdrant_consistency.{md,json}` | `python -m evals.qdrant_consistency` | 向量库与 numpy 离线计算一致性（450/450） |
+| `qdrant_consistency.{md,json}` | `python -m evals.scans.qdrant_consistency` | 向量库与 numpy 离线计算一致性（450/450） |
 | `qdrant_ef_curve.{md,json}` | 历史专项留档 | HNSW `ef` 参数曲线 |
 | `vectorization_experiments.{md,json}` | 历史专项留档 | 向量化前缀与模型对照 |
 | `prefix_significance.md` | 历史专项留档 | 查询指令前缀显著性检验 |
@@ -54,11 +54,11 @@ data/eval/reports/
 |---|---|---|
 | **`retrieval_eval.{md,json}`** | `python -m evals.retrieval_eval` | **核心主表**：检索链 4 档消融与 U05 模板降权 |
 | **`decomposition_eval.{md,json}`** | `python -m evals.decomposition_eval` | **核心主表**：多意图/多地域分解触发、合并与净增益 |
-| `group_docs_scan.{md,json}` | `python -m evals.group_docs_scan` | 文档分组份数（2/3/4/5）、覆盖率与 token 成本 |
+| `group_docs_scan.{md,json}` | `python -m evals.scans.group_docs_scan` | 文档分组份数（2/3/4/5）、覆盖率与 token 成本 |
 | `family_expansion_ab.{md,json}` | 离线 A/B（复用 `group_docs_scan`） | P1 版本族兄弟文档补拉 A/B（strict +1.56pp，相似文档 +6.00pp，零退化，已采纳） |
 | `version_meta_notice_ab.md` | 离线 A/B（档 4 + BM25 + 难集） | 版本更新短板定向消融：全局版本管理通告按需补拉（strict +10.44pp，版本更新 +46.00pp，零退化，台账 A10 已采纳） |
 | `clue_alias_ab.md` | 离线 BM25 消融 | P2「专户」别名与线索软加权消融（专户/账户加权否证，地域加权低于 1pp 暂不合入） |
-| `dup_cap_scan.{md,json}` | `python -m evals.dup_cap_scan` | 近重复 8-gram 频次上限标定曲线 |
+| `dup_cap_scan.{md,json}` | `python -m evals.scans.dup_cap_scan` | 近重复 8-gram 频次上限标定曲线 |
 | `archive/`（21 个文件） | 历史专项归档 | BM25 参数、分词器、表格渲染、打包预算、配额、可答性对照与过滤顺序等历史消融 |
 
 ### 4. `diagnosis/` —— 深度诊断与方案设计
@@ -78,7 +78,7 @@ data/eval/reports/
 | **`ragas_eval_graph_eval_e2e_xiaomi_mimo-v2.6-flash_v2_a10_by_deepseek-flash.{md,json}`** | `python -m evals.ragas_eval` | **最新主表**：完整 40 题独立裁判 RAGAS（`evidence` 精确口径：Faithfulness 0.9707 / Correctness 0.8651 / Context Recall 0.9039） |
 | `graph_eval_end_to_end.md` + `graph_eval_e2e_xiaomi_mimo-v2.6-flash.json` | 历史基线留档 | 早期 40 题难集端到端基线（优化前对照） |
 | `ragas_eval_graph_eval_e2e_xiaomi_mimo-v2.6-flash_by_deepseek-flash_n15.{md,json}` | 历史基线留档 | 早期 15 题 RAGAS 对照基线（Faithfulness 0.9684 / Correctness 0.7835 / Context Recall 0.7948） |
-| `graph_eval_xiaomi_mimo-v2.6-flash_strat20skip5.json` | `python -m evals.graph_eval --reeval` | 80 题裸模型生成基线（可离线复算口径） |
+| `graph_eval_xiaomi_mimo-v2.6-flash_strat20skip5.json` | 历史留档（旧裸模型脚本已下线） | 80 题裸模型生成基线留档 |
 
 ### 6. `legacy_workflow/` —— 旧五节点编排历史否证证据
 | 文件 | 说明 |

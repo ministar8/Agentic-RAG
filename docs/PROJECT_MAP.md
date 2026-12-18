@@ -80,7 +80,7 @@
 | 链 | 入口 | 依赖 | 单次耗时 | 闸门 |
 |---|---|---|---|---|
 | 离线 | `python -m src.ingestion.*` | Qdrant + TEI | 一次性 | — |
-| 在线检索 | `retrieval.pipeline.aretrieve()` | Qdrant + TEI | ~100 ms | **闸门 1**：不经图、不经模型 |
+| 在线检索 | `retrieval.chain.aretrieve()` | Qdrant + TEI | ~100 ms | **闸门 1**：不经图、不经模型 |
 | 编排 | `agents.run.arun()` / `astream()` | + LLM | ~32 s | **闸门 2**：不经服务、不经前端 |
 
 分闸门的意义：检索链出问题时可不经图、不经模型单独复现。**这是能做归因实验的前提**——
@@ -94,10 +94,10 @@
 |---|---|---|---|
 | `infra/` | 10 | llm / vectorstore / embeddings / reranker / adapters / checkpointer / security | 禁 import 上层；`__init__.py` 无 import |
 | `ingestion/` | 6 | loaders / chunking / contract / checks / indexer | 只用于离线链 |
-| `retrieval/` | 13 | contracts / ports / context / corpus（含原子 `reload`） / bootstrap / chain / pipeline / 策略模块 | 零框架；策略不直接 import infra |
+| `retrieval/` | 13 | contracts / ports / context / corpus（含原子 `reload`） / bootstrap / chain / 策略模块 | 零框架；策略不直接 import infra |
 | `tools/` | 4 | agent_tools / policy_tools / contracts | 模型 4 工具能力面（检索 / 目录 / 精读 / 版本对比） |
-| `prompts/` | 5 | base / partials / templates / registry | 在线提示词单一真源 + SHA 契约校验 |
-| `agents/` | 17 | contracts / schemas / messages / answer / stream_draft / summarize / router / route_node / policy_node / finalize_node / nodes / graph / response / run / prompt / metrics | 模型自主调 4 工具；路由与答案 Structured Output + 增量流式解析 |
+| `prompts/` | 3 | base / templates（含 `validate_all` 与 `prompt_fingerprint`） | 在线提示词单一真源 + SHA 契约校验 |
+| `agents/` | 15 | contracts / schemas / messages / answer / stream_draft / summarize / router / route_node / policy_node / finalize_node / nodes / graph / response / run | 模型自主调 4 工具；路由与答案 Structured Output + 增量流式解析 |
 | `api/` | 6 | `__init__` / routes / deps / sse / contracts / errors | 只管 HTTP：19 个端点、依赖、帧映射、状态码、信封 |
 | `services/` | 12 | `__init__` / auth / chat / sessions / knowledge / access / run_control / health / models / errors / dto / threads | 用例与事务（含知识库热更新）；不 import `api`、不知道状态码 |
 | `stores/` | 4 | `__init__` / sessions / runs / users | 只管 SQL；不 import 上层 |
@@ -130,7 +130,7 @@ HTTP 状态码只在 `api/errors.py` 的 `_STATUS_BY_ERROR` 出现一次（按 M
 | ③ RRF 融合 | `1/(60+rank)` 跨路合并 | `RRF_K=60` | — |
 | ④ 混合重排 | `0.6·重排分 + 0.4·融合分`（池内 min-max） | `RERANK_POOL=20`、`ALPHA=0.6` | +0.91pp |
 | ⑤ 条件化版本过滤 | **仅** `time_mode=current` 时施加 | — | +1.94pp |
-| ⑥ 模板降权 + 分组打包 + 版本通告 | `dup_group` 非空 ×0.7；按文档分组取 M 份，每文档保底 1 块、单文档 1500 token 上限；补充通知显式引用的主规程额外补齐；`version_conflict`/`historical` 动态附带现行版本元通告（A10） | `LAM=0.7`、`GROUP_DOC_LIMIT=4`、`PER_DOC_CAP_TOKENS=1500` | +1.39pp（A10 再 +3.71pp） |
+| ⑥ 模板降权 + 分组打包 + 版本通告 | `dup_group` 非空降权 70%（×0.3）；按文档分组取 M 份，每文档保底 1 块、单文档 1500 token 上限；补充通知显式引用的主规程额外补齐；`version_conflict`/`historical` 动态附带现行版本元通告（A10） | `LAM=0.7`、`GROUP_DOC_LIMIT=4`、`PER_DOC_CAP_TOKENS=1500` | +1.39pp（A10 再 +3.71pp） |
 
 **分档消融（每档只改一处，R02 + U05 + A10）**：
 
@@ -236,15 +236,14 @@ START → route ─┬─ policy ──(create_agent: 模型 ⇄ 4 工具循环)
 - `preflight(strict=True)`：Qdrant / TEI 不可达就拒绝启动，不静默降级
 
 前端：`frontend/` 是 React + Ant Design 源码（Vite MPA），构建产物位于 `frontend/dist/`，由 FastAPI 同源托管在 `/`。
-保留 `/`（对公账户首页，含登录/注册入口与 6 项账户产品卡片）和 `/advisor`（登录后使用的制度问答）两个入口；`mock-api.js` 自动探测 `GET /api/models`：
-后端可用时直连真实 `/api/*` 接口，不可用时回退浏览器内 `localStorage` Mock（支持 `?api=real` / `?api=mock` 强制切换）。
+保留 `/`（对公账户首页，含登录/注册入口与 6 项账户产品卡片）和 `/advisor`（登录后使用的制度问答）两个入口；直连真实 `/api/*` 接口（本地无密钥调试时后端可切 `LLM_PROVIDER=stub`）。
 已接入双 Token JWT 登录拦截与自动刷新、SSE 阶段进度条与增量流式、停止生成（`POST /api/runs/{run_id}/cancel`）、刷新后历史条款引用抽屉，以及在线知识库管理抽屉（`KnowledgeDrawer.tsx`）。
 
 ---
 
 ## 8. 提示词体系
 
-在线提示词已全部收口于 `src/prompts/templates.py`（`PromptSpec` + 原生 LangChain `ChatPromptTemplate`，见 `src/prompts/README.md`），核心模板包括 `POLICY_ANSWER`、`ROUTE`、`ANSWER_REPAIR`、`ANSWER_VALIDATION_REPAIR`，配合 `partials.py` 中的共享约束片段（`DOMAIN_CONTEXT` / `HISTORY_RULE`）。启动期通过 `registry.validate_all()` 校验变量契约，`prompt_fingerprint()` 写入运行元数据做溯源。
+在线提示词已全部收口于 `src/prompts/templates.py`（`PromptSpec` + 原生 LangChain `ChatPromptTemplate`），核心模板包括 `POLICY_ANSWER`、`ROUTE`、`ANSWER_REPAIR`、`ANSWER_VALIDATION_REPAIR`、`MEMORY_SUMMARY`。启动期通过 `validate_all()` 校验变量契约，`prompt_fingerprint()` 写入运行元数据做溯源。
 
 **`POLICY_ANSWER` 的三条硬约束**（SHA-256 锁定，受 `tests/prompts/test_prompts.py` 保护）；工具使用规则由 `agents/prompt.py` 拼接并带版本号：
 1. 只使用证据内容，不足时明确说缺什么，不猜测、不用常识补齐

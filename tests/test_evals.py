@@ -4,21 +4,18 @@ from __future__ import annotations
 
 import io
 import json
-import tempfile
 import unittest
 import urllib.error
-from pathlib import Path
 from unittest.mock import patch
 
 from evals import (
     block_eval,
     decomposition_eval,
     e2e_probe,
-    graph_eval,
-    group_docs_scan,
     metrics,
     retrieval_eval,
 )
+from evals.scans import group_docs_scan
 
 
 class _JsonResp:
@@ -81,35 +78,21 @@ class E2eProbeAuthTests(unittest.TestCase):
             e2e_probe.register("bad-id")
 
 
-class GraphEvalReevalIsolationTests(unittest.TestCase):
-    def test_reeval_skips_e2e_reports_and_updates_legacy_reports(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            e2e_path = root / "graph_eval_e2e_xiaomi_test.json"
-            e2e_orig = {"probe": "e2e", "rows": [{"answer": "测试 [1]", "errors": []}]}
-            e2e_path.write_text(json.dumps(e2e_orig), encoding="utf-8")
-
-            legacy_path = root / "graph_eval_sample.json"
-            legacy_orig = {
-                "quality": {"mean_cited_ratio": 0.0},
-                "rows": [
-                    {
-                        "llm_error": False,
-                        "failed": False,
-                        "answer": "企业开立基本存款账户需提供营业执照。[1]",
-                        "n_evidence": 1,
-                    }
-                ],
-            }
-            legacy_path.write_text(json.dumps(legacy_orig, ensure_ascii=False), encoding="utf-8")
-
-            with patch("evals.graph_eval.C.REPORT_DIR", root):
-                rc = graph_eval.reeval_reports()
-
-            self.assertEqual(rc, 0)
-            self.assertEqual(json.loads(e2e_path.read_text(encoding="utf-8")), e2e_orig)
-            updated = json.loads(legacy_path.read_text(encoding="utf-8"))
-            self.assertGreater(updated["quality"]["mean_cited_ratio"], 0.0)
+class GenerationSignalTests(unittest.TestCase):
+    def test_uncited_claims_and_gen_signals(self) -> None:
+        self.assertEqual(metrics.uncited_claims("必须提交营业执照。"), ["必须提交营业执照"])
+        self.assertEqual(metrics.uncited_claims("必须提交营业执照 [1]。证据不足时应补充材料。"), [])
+        self.assertEqual(
+            metrics.uncited_claims("必须提交营业执照。必须核验身份。", max_items=1),
+            ["必须提交营业执照"],
+        )
+        self.assertEqual(
+            metrics.uncited_claims("必须提交营业执照。[1][2]\n\n应核验法人身份。[3]"), []
+        )
+        self.assertEqual(metrics.uncited_claims("必须提交营业执照。", max_items=0), [])
+        sig = metrics.gen_signals("企业开立基本存款账户需提供营业执照。[1]", 1)
+        self.assertTrue(sig["citation_valid"])
+        self.assertGreater(sig["cited_ratio"], 0.0)
 
 
 class DecompositionQuotaTests(unittest.TestCase):

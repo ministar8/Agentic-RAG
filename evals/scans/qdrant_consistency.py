@@ -1,6 +1,6 @@
 """校验 Qdrant 与 numpy 的检索一致性，并做 exact/ANN 与版本过滤对照。
 
-用法：python -m evals.qdrant_consistency
+用法：python -m evals.scans.qdrant_consistency
 产出：data/eval/reports/qdrant_consistency.md / .json
 """
 

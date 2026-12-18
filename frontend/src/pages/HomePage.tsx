@@ -7,10 +7,11 @@ import {
   LogoutOutlined,
   UserOutlined,
 } from '@ant-design/icons';
-import { Alert, Button, Dropdown, Empty, Modal, Segmented, Skeleton, Tag } from 'antd';
-import { useEffect, useState } from 'react';
+import { Button, Dropdown, Empty, Modal, Segmented, Tag } from 'antd';
+import { useMemo, useState } from 'react';
 
-import { listProducts, type UserPublicDto } from '../api';
+import type { UserPublicDto } from '../api';
+import { PRODUCTS } from '../data/products';
 import { ProductCard } from '../features/products/ProductCard';
 import {
   CATEGORY_OPTIONS,
@@ -45,27 +46,15 @@ export function HomePage({
   onConsult,
 }: HomePageProps) {
   const [category, setCategory] = useState<CategoryFilter>('all');
-  const [products, setProducts] = useState<AccountProduct[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [selectedProduct, setSelectedProduct] = useState<AccountProduct | null>(null);
-  const [reloadKey, setReloadKey] = useState(0);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    setLoading(true);
-    setError(null);
-    listProducts(category, controller.signal)
-      .then(setProducts)
-      .catch((reason) => {
-        if (reason instanceof DOMException && reason.name === 'AbortError') return;
-        setError(reason instanceof Error ? reason.message : '账户产品加载失败');
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
-    return () => controller.abort();
-  }, [category, reloadKey]);
+  const products = useMemo(
+    () =>
+      category === 'all'
+        ? PRODUCTS
+        : PRODUCTS.filter((product) => product.category === category),
+    [category],
+  );
 
   return (
     <div className="page-shell">
@@ -162,7 +151,7 @@ export function HomePage({
         <section className="products-section" id="products">
           <div className="products-heading">
             <h2>对公账户产品</h2>
-            <span>{loading ? '正在加载' : `共 ${products.length} 项，按账户类型筛选`}</span>
+            <span>{`共 ${products.length} 项，按账户类型筛选`}</span>
           </div>
 
           <div className="category-filter" aria-label="按账户类型筛选">
@@ -173,24 +162,7 @@ export function HomePage({
             />
           </div>
 
-          {error ? (
-            <Alert
-              className="products-alert"
-              type="error"
-              showIcon
-              message="账户产品加载失败"
-              description={error}
-              action={<Button onClick={() => setReloadKey((value) => value + 1)}>重新加载</Button>}
-            />
-          ) : null}
-
-          {loading ? (
-            <div className="product-grid" aria-label="账户产品加载中">
-              {Array.from({ length: 6 }, (_, index) => (
-                <div className="product-skeleton" key={index}><Skeleton active /></div>
-              ))}
-            </div>
-          ) : products.length ? (
+          {products.length ? (
             <div className="product-grid">
               {products.map((product) => (
                 <ProductCard key={product.id} product={product} onView={setSelectedProduct} />

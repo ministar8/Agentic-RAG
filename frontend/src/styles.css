@@ -246,10 +246,6 @@ a {
   border-radius: 8px;
 }
 
-.products-alert {
-  margin-bottom: 20px;
-}
-
 .product-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -427,14 +423,6 @@ a {
   padding: 0;
   color: var(--brand);
   font-weight: 500;
-}
-
-.product-skeleton {
-  min-height: 180px;
-  padding: 24px;
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  background: var(--surface);
 }
 
 /* ---------- service strip / footer ---------- */
@@ -667,11 +655,6 @@ a {
   cursor: pointer;
 }
 
-.thread-main > .anticon {
-  margin-top: 3px;
-  color: var(--brand);
-}
-
 .thread-text {
   min-width: 0;
   display: flex;
@@ -857,26 +840,6 @@ a {
   margin-bottom: 20px;
 }
 
-.chat-avatar {
-  width: 34px;
-  height: 34px;
-  flex: 0 0 auto;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  font-size: 16px;
-}
-
-.chat-avatar--assistant {
-  background: var(--brand-soft);
-  color: var(--brand);
-}
-
-.chat-avatar--user {
-  background: var(--brand);
-  color: #fff;
-}
-
 .chat-bubble {
   min-width: 0;
   padding: 14px 18px;
@@ -977,7 +940,8 @@ a {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .typing-indicator > span {
+  .typing-indicator__dots > span,
+  .stream-status-bar__dot {
     animation: none;
     opacity: 1;
   }
@@ -1372,14 +1336,7 @@ a {
     gap: 8px;
   }
 
-  .chat-avatar {
-    width: 30px;
-    height: 30px;
-    font-size: 14px;
-  }
-
   .chat-bubble {
-    max-width: calc(100% - 40px);
     padding: 12px 14px;
   }
 

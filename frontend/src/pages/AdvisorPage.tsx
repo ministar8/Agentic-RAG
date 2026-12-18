@@ -23,10 +23,6 @@ import { MessageList } from '../features/chat/MessageList';
 import { SourceDrawer, type SelectedSource } from '../features/chat/SourceDrawer';
 import { ThreadSidebar } from '../features/chat/ThreadSidebar';
 import { KnowledgeDrawer } from '../features/knowledge/KnowledgeDrawer';
-import {
-  attachInfoToLastAssistantMessage,
-  normalizeAdditionalInfo,
-} from '../shared/additionalInfo';
 import type { ChatMessage, ChatThread } from '../types';
 
 interface AdvisorPageProps {
@@ -63,7 +59,7 @@ export function AdvisorPage({ canManageKnowledge = false, onBack }: AdvisorPageP
     setMessages([]);
     try {
       const history = await getChatHistory(threadId);
-      setMessages(normalizeHistoryMessages(history.messages));
+      setMessages(history.messages);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '会话历史加载失败');
     } finally {
@@ -234,7 +230,6 @@ export function AdvisorPage({ canManageKnowledge = false, onBack }: AdvisorPageP
           },
           onMessage: appendAssistantChunk,
           onDone: finishAssistantMessage,
-          onAdditionalInfo: appendAdditionalInfo,
           onError: (payload) => {
             if (payload.code === 'CANCELLED') {
               markAssistantStopped();
@@ -331,11 +326,6 @@ export function AdvisorPage({ canManageKnowledge = false, onBack }: AdvisorPageP
       };
       return next;
     });
-  }
-
-  function appendAdditionalInfo(raw: unknown) {
-    const info = normalizeAdditionalInfo(raw);
-    setMessages((current) => attachInfoToLastAssistantMessage(current, info));
   }
 
   function removeEmptyAssistantMessage() {
@@ -487,11 +477,4 @@ export function AdvisorPage({ canManageKnowledge = false, onBack }: AdvisorPageP
 
 function isGenericThreadTitle(title: string): boolean {
   return title === '账户制度咨询' || title === '新会话';
-}
-
-function normalizeHistoryMessages(messages: ChatMessage[]): ChatMessage[] {
-  return messages.map((message) => ({
-    ...message,
-    additionalInfo: message.additionalInfo ?? normalizeAdditionalInfo(message.additional_info),
-  }));
 }

@@ -100,7 +100,7 @@ class StatusTests(unittest.TestCase):
             },
         )
         self.assertEqual(out["status"], "empty_query")
-        self.assertEqual(out["history"][0]["sources"], [])
+        self.assertEqual(out["turns"][0]["sources"], [])
 
     def test_empty_evidence_takes_priority_over_answer_text(self):
         pack = {"query_status": "ok", "evidence": [], "sources": []}

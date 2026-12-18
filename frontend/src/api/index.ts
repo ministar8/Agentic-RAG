@@ -7,8 +7,6 @@ export {
   type BootstrapAuthResult,
 } from './auth';
 export { onAuthExpired } from './http';
-export { listProducts } from './products';
-export { listModels } from './models';
 export {
   createChatThread,
   deleteChatThread,
@@ -26,8 +24,5 @@ export {
   type ChatErrorPayload,
   type ChatStartPayload,
   type EvidenceDto,
-  type ModelChannelDto,
-  type ModelDefaultsDto,
-  type ModelsResponseDto,
   type UserPublicDto,
 } from './contracts';

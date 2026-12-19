@@ -296,6 +296,48 @@ class PolicyAndSseStreamingTests(unittest.TestCase):
         self.assertEqual(out["messages"][-1].content, "需提供营业执照。[1]")
         self.assertEqual("".join(tokens), "需提供营业执照。[1]")
 
+    def test_policy_node_deduplicates_repeated_tool_status_chunks(self):
+        """网关在多个分片重复携带同一工具 name 时，只发一次阶段 status 帧。"""
+        draft = AnswerDraft(claims=[AnswerClaim(text="需提交营业执照。", evidence_ranks=[])])
+
+        class RepeatedToolNameStub:
+            async def astream(self, policy_input: Any, config: Any, stream_mode: Any = None):
+                for args_part in ('{"query":', '"基本户', '材料"}'):
+                    yield (
+                        "messages",
+                        (
+                            AIMessageChunk(
+                                content="",
+                                tool_call_chunks=[
+                                    {
+                                        "name": "rag_search",
+                                        "args": args_part,
+                                        "id": "call-rag",
+                                        "index": 0,
+                                    }
+                                ],
+                            ),
+                            {},
+                        ),
+                    )
+                yield (
+                    "values",
+                    {"messages": list(policy_input["messages"]), "structured_response": draft},
+                )
+
+        emitted: list[dict[str, Any]] = []
+
+        async def _run() -> dict[str, Any]:
+            node = make_policy_node(cast(PolicyAgentGraph, RepeatedToolNameStub()), cast(Any, None))
+            with patch("src.agents.policy_node.emit_stream_event", side_effect=emitted.append):
+                return await node({"messages": [HumanMessage(content="基本户材料？")]}, {})
+
+        asyncio.run(_run())
+        retrieving_events = [
+            e for e in emitted if e.get("type") == "status" and e.get("stage") == "retrieving"
+        ]
+        self.assertEqual(len(retrieving_events), 1)
+
     def test_sse_stream_frames_maps_status_events(self):
         class FakeChatService:
             async def stream(self, command: Any, owner: str = "", claim: bool = True):

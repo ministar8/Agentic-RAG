@@ -74,8 +74,10 @@ class AnswerClaim(BaseModel):
 
     @field_validator("evidence_ranks", mode="before")
     @classmethod
-    def _reject_bool_ranks(cls, value: object) -> object:
-        """拒绝 JSON / Python 布尔值被静默强转为 1 / 0 引用编号。"""
+    def _normalize_evidence_ranks(cls, value: object) -> object:
+        """把 null 归一化为空列表，并拒绝布尔值被静默强转为 1 / 0 引用编号。"""
+        if value is None:
+            return []
         if isinstance(value, (list, tuple)) and any(isinstance(item, bool) for item in value):
             raise ValueError("evidence_ranks 不得包含布尔值")
         return value

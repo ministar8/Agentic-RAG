@@ -20,7 +20,7 @@ import re
 from typing import Any, Literal
 
 from langchain_core.language_models.chat_models import BaseChatModel
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src.prompts.templates import ROUTE
 from src.tools.contracts import RouteSource
@@ -30,12 +30,42 @@ from .schemas import Intent
 logger = logging.getLogger(__name__)
 
 
+def _strip_route_source_from_schema(schema: dict[str, Any]) -> None:
+    """从给 LLM 的 JSON Schema 中隐藏内部来源字段 `source`，避免模型误填。"""
+    props = schema.get("properties")
+    if isinstance(props, dict):
+        props.pop("source", None)
+    required = schema.get("required")
+    if isinstance(required, list) and "source" in required:
+        required.remove("source")
+
+
 class RouteResult(BaseModel):
     """意图判定结果；`intent` 是封闭集合，不接受自由文本。"""
 
-    intent: Intent
-    reason: str = ""
+    model_config = ConfigDict(json_schema_extra=_strip_route_source_from_schema)
+
+    intent: Intent = Field(
+        description="本轮意图分类：policy=银行对公账户制度业务问题，smalltalk=寒暄感谢告别，offtopic=明显无关领域。"
+    )
+    reason: str = Field(default="", description="不超过 20 字的一句话判定理由。")
     source: RouteSource = "model"
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def _normalize_reason_input(cls, value: object) -> str:
+        """兼容模型返回 null 或非字符串 reason。"""
+        return "" if value is None else str(value)
+
+    @field_validator("source", mode="before")
+    @classmethod
+    def _normalize_source_input(cls, value: object) -> RouteSource:
+        """防止模型误填非法 source（如 'llm'）导致整个结构化校验失败。"""
+        if value == "rule":
+            return "rule"
+        if value == "fallback":
+            return "fallback"
+        return "model"
 
 
 ROUTE_PROMPT = ROUTE.render_system()
@@ -112,17 +142,36 @@ def _normalize_reason(reason: str) -> str:
     return " ".join(reason.split())[:120]
 
 
-def _parse_route(text: str) -> RouteResult | None:
-    """从模型输出里取第一个 JSON 对象；字段不合法即返回 None（交给兜底）。"""
-    data = _first_json_object(text or "")
-    if data is None:
-        return None
+def _parse_route_dict(data: dict[str, Any]) -> RouteResult | None:
+    """从字典中提取合法 `intent` 与 `reason`；字段不合法返回 None。"""
     intent = data.get("intent")
     if intent not in ("policy", "smalltalk", "offtopic"):
         return None
     reason = data.get("reason")
     reason = _normalize_reason(reason) if isinstance(reason, str) else ""
-    return RouteResult(intent=intent, reason=reason)
+    return RouteResult(intent=intent, reason=reason, source="model")
+
+
+def _parse_route(text: str) -> RouteResult | None:
+    """从模型输出里取第一个 JSON 对象；字段不合法即返回 None（交给兜底）。"""
+    data = _first_json_object(text or "")
+    return _parse_route_dict(data) if data is not None else None
+
+
+def _parse_route_from_tool_calls(raw: object) -> RouteResult | None:
+    """结构化解析失败时，从原始 `AIMessage.tool_calls` 参数中抢救合法 `intent`。"""
+    calls = getattr(raw, "tool_calls", None)
+    if not isinstance(calls, list):
+        return None
+    for call in calls:
+        if not isinstance(call, dict):
+            continue
+        args = call.get("args")
+        if isinstance(args, dict):
+            parsed = _parse_route_dict(args)
+            if parsed is not None:
+                return parsed
+    return None
 
 
 async def _model_route(
@@ -146,14 +195,16 @@ async def _model_route(
             update={"reason": _normalize_reason(parsed.reason), "source": "model"}
         )
     raw = result.get("raw")
-    text = (
-        raw.text
-        if raw is not None and hasattr(raw, "text")
-        else str(getattr(raw, "content", "") or "")
-    )
-    fallback = _parse_route(text)
+    fallback = _parse_route_from_tool_calls(raw)
+    if fallback is None:
+        text = (
+            raw.text
+            if raw is not None and hasattr(raw, "text")
+            else str(getattr(raw, "content", "") or "")
+        )
+        fallback = _parse_route(text)
     if fallback is not None:
-        logger.warning("路由结构化输出未解析，回退原始 JSON：intent=%s", fallback.intent)
+        logger.warning("路由结构化输出未解析，回退原始输出：intent=%s", fallback.intent)
     return fallback
 
 

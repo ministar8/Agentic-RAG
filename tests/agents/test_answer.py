@@ -100,6 +100,16 @@ class BadCitationsTests(unittest.TestCase):
     def test_bad_citations_accepts_valid_range(self):
         self.assertEqual(bad_citations("[1] [2]", 2), [])
 
+    def test_claim_accepts_null_evidence_ranks_and_still_rejects_bool(self):
+        claim = AnswerClaim.model_validate(
+            {"kind": None, "heading": None, "text": "无证据说明。", "evidence_ranks": None}
+        )
+        self.assertEqual(claim.kind, "point")
+        self.assertEqual(claim.heading, "")
+        self.assertEqual(claim.evidence_ranks, [])
+        with self.assertRaises(ValueError):
+            AnswerClaim.model_validate({"text": "结论。", "evidence_ranks": [True]})
+
 
 if __name__ == "__main__":
     unittest.main()

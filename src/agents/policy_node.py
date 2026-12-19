@@ -124,6 +124,7 @@ def make_policy_node(policy: PolicyAgentGraph, repair_model: BaseChatModel) -> A
         draft_parser: DraftStreamParser | None = None
         content_parser: DraftStreamParser | None = None
         draft_call_index: int | None = None
+        emitted_tool_calls: set[tuple[int | None, str]] = set()
         emitted_generating = False
 
         if hasattr(policy, "astream"):
@@ -142,6 +143,7 @@ def make_policy_node(policy: PolicyAgentGraph, repair_model: BaseChatModel) -> A
                     content_parser = None
                     draft_parser = None
                     draft_call_index = None
+                    emitted_tool_calls.clear()
                     pack = best_evidence_pack([msg])
                     if pack is not None:
                         ev = pack.get("evidence") or []
@@ -165,10 +167,13 @@ def make_policy_node(policy: PolicyAgentGraph, repair_model: BaseChatModel) -> A
                         name = tc.get("name")
                         idx = tc.get("index")
                         if isinstance(name, str) and name in _TOOL_STATUS_LABELS:
-                            stage_name, stage_label = _TOOL_STATUS_LABELS[name]
-                            emit_stream_event(
-                                {"type": "status", "stage": stage_name, "label": stage_label}
-                            )
+                            tool_key = (idx, name)
+                            if tool_key not in emitted_tool_calls:
+                                emitted_tool_calls.add(tool_key)
+                                stage_name, stage_label = _TOOL_STATUS_LABELS[name]
+                                emit_stream_event(
+                                    {"type": "status", "stage": stage_name, "label": stage_label}
+                                )
                         if name == "AnswerDraft" and (
                             draft_parser is None or idx != draft_call_index
                         ):

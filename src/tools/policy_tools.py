@@ -17,21 +17,30 @@ from typing import Any, cast
 
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import StructuredTool
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from src.retrieval.bootstrap import build_retrieval_context
-from src.retrieval.contracts import ChunkRow, EvidenceItem, EvidencePack, EvidenceSeed
+from src.retrieval.contracts import (
+    ChunkRow,
+    EvidenceItem,
+    EvidencePack,
+    EvidenceSeed,
+    QueryStatus,
+)
 from src.retrieval.corpus import CorpusStore, est_tokens
 from src.tools.agent_tools import (
+    ToolCallLimitError,
     _evidence_recorder,
     _new_unique_pack,
     _recorder,
     _retrieval_context,
+    _tool_call_budget,
     _unique_evidence,
     merge_evidence_packs,
     render_evidence_items,
 )
 from src.tools.contracts import (
+    MAX_STRUCTURED_TOOL_CALLS,
     ToolErrorRecord,
     ToolNodeName,
     ToolSuccessRecord,
@@ -56,6 +65,12 @@ class ListCatalogInput(BaseModel):
         description="按效力状态筛选：'现行有效'、'已废止'，留空表示不过滤状态。",
     )
 
+    @field_validator("keyword", "status", mode="before")
+    @classmethod
+    def _none_to_empty(cls, value: object) -> object:
+        """兼容模型在留空场景下显式传入 null。"""
+        return "" if value is None else value
+
 
 class GetDocumentInput(BaseModel):
     """`get_policy_document` 参数模型。"""
@@ -65,6 +80,12 @@ class GetDocumentInput(BaseModel):
         default="",
         description="可选的章节关键词（如 '规则选择顺序'、'审批'）；留空则按原文顺序读取全篇。",
     )
+
+    @field_validator("section", mode="before")
+    @classmethod
+    def _none_section_to_empty(cls, value: object) -> object:
+        """兼容模型在留空场景下显式传入 null。"""
+        return "" if value is None else value
 
 
 class CompareVersionsInput(BaseModel):
@@ -78,6 +99,18 @@ class CompareVersionsInput(BaseModel):
         default_factory=list,
         description="可选：显式指定要对比的多份制度编号列表（如 ['A09', 'A10']）；优先于 target。",
     )
+
+    @field_validator("target", mode="before")
+    @classmethod
+    def _none_target_to_empty(cls, value: object) -> object:
+        """兼容模型显式传入 null。"""
+        return "" if value is None else value
+
+    @field_validator("doc_ids", mode="before")
+    @classmethod
+    def _none_doc_ids_to_empty(cls, value: object) -> object:
+        """兼容模型显式传入 null。"""
+        return [] if value is None else value
 
 
 async def _resolve_store(config: RunnableConfig | None) -> CorpusStore:
@@ -139,12 +172,44 @@ def _group_chunks_by_doc(meta: dict[str, ChunkRow]) -> dict[str, list[ChunkRow]]
     return by_doc
 
 
+def _check_structured_budget(
+    config: RunnableConfig | None,
+    *,
+    node: ToolNodeName,
+    query_desc: str,
+    started: float,
+) -> tuple[str, EvidencePack | None] | None:
+    """检查并扣减结构化制度工具的单轮软上限；超限时返回软提示文本与累计证据包。"""
+    budget = _tool_call_budget(config)
+    if budget is None:
+        return None
+    used = int(budget.get("structured_used", 0))
+    if used >= MAX_STRUCTURED_TOOL_CALLS:
+        err = ToolCallLimitError(f"同一轮结构化制度查询最多 {MAX_STRUCTURED_TOOL_CALLS} 次")
+        _record_tool_fail(_recorder(config), node, query_desc, err, started)
+        evidence_recorder = _evidence_recorder(config)
+        if evidence_recorder:
+            cumulative = merge_evidence_packs(evidence_recorder)
+            return (
+                f"query_status={cumulative['query_status']}\n"
+                "同一轮结构化制度查询次数已达上限，请基于已有证据回答。",
+                cumulative,
+            )
+        return (
+            "同一轮结构化制度查询次数已达上限，请基于本轮已有结果回答。",
+            None,
+        )
+    budget["structured_used"] = used + 1
+    return None
+
+
 def _pack_from_rows(
     store: CorpusStore,
     rows: list[ChunkRow],
     *,
     raw_query: str,
     budget_tokens: int,
+    query_status: QueryStatus = "ok",
 ) -> EvidencePack:
     """按 token 预算将语料块投影为标准 `EvidencePack`。"""
     evidence: list[EvidenceItem] = []
@@ -161,7 +226,6 @@ def _pack_from_rows(
         evidence.append(store.evidence_row(seed, len(evidence) + 1))
         used += cost
     sources = list(dict.fromkeys(e["doc_id"] for e in evidence))
-    status = "ok" if evidence else "empty_query"
     return cast(
         EvidencePack,
         {
@@ -171,7 +235,7 @@ def _pack_from_rows(
                 "clues": {},
                 "filters_applied": {},
             },
-            "query_status": status,
+            "query_status": query_status,
             "evidence": evidence,
             "sources": sources,
             "stats": {
@@ -219,11 +283,16 @@ async def alist_policy_catalog(
     keyword: str = "",
     status: str = "",
     config: RunnableConfig | None = None,
-) -> tuple[str, EvidencePack]:
+) -> tuple[str, EvidencePack | None]:
     """按关键词与效力状态盘点知识库制度目录，返回汇总表与首块证据。"""
     started = time.perf_counter()
     rec = _recorder(config)
     query_desc = f"catalog(keyword={keyword!r}, status={status!r})"
+    limited = _check_structured_budget(
+        config, node="list_policy_catalog", query_desc=query_desc, started=started
+    )
+    if limited is not None:
+        return limited
     try:
         store = await _resolve_store(config)
         by_doc = _group_chunks_by_doc(store.metadata())
@@ -288,13 +357,18 @@ async def aget_policy_document(
     doc_id: str,
     section: str = "",
     config: RunnableConfig | None = None,
-) -> tuple[str, EvidencePack]:
+) -> tuple[str, EvidencePack | None]:
     """按文档编号精读制度全文或指定章节。"""
     started = time.perf_counter()
     rec = _recorder(config)
     clean_id = doc_id.strip().upper()
     clean_sec = section.strip()
     query_desc = f"doc({clean_id}, section={clean_sec!r})"
+    limited = _check_structured_budget(
+        config, node="get_policy_document", query_desc=query_desc, started=started
+    )
+    if limited is not None:
+        return limited
     try:
         store = await _resolve_store(config)
         by_doc = _group_chunks_by_doc(store.metadata())
@@ -315,6 +389,7 @@ async def aget_policy_document(
             rows,
             raw_query=query_desc,
             budget_tokens=_DOC_READ_BUDGET_TOKENS,
+            query_status="ok" if clean_id else "empty_query",
         )
         _record_tool_ok(rec, "get_policy_document", query_desc, pack, started)
 
@@ -342,13 +417,18 @@ async def acompare_policy_versions(
     target: str = "",
     doc_ids: list[str] | None = None,
     config: RunnableConfig | None = None,
-) -> tuple[str, EvidencePack]:
+) -> tuple[str, EvidencePack | None]:
     """精准拉取同一版本族的新旧版本或指定多份制度进行结构化对照。"""
     started = time.perf_counter()
     rec = _recorder(config)
     requested_ids = [d.strip().upper() for d in (doc_ids or []) if d.strip()]
     clean_target = target.strip()
     query_desc = f"compare(target={clean_target!r}, doc_ids={requested_ids})"
+    limited = _check_structured_budget(
+        config, node="compare_policy_versions", query_desc=query_desc, started=started
+    )
+    if limited is not None:
+        return limited
     try:
         store = await _resolve_store(config)
         by_doc = _group_chunks_by_doc(store.metadata())
@@ -409,6 +489,7 @@ async def acompare_policy_versions(
             combined_rows,
             raw_query=query_desc,
             budget_tokens=_COMPARE_BUDGET_TOKENS,
+            query_status="ok" if (requested_ids or clean_target) else "empty_query",
         )
         _record_tool_ok(rec, "compare_policy_versions", query_desc, pack, started)
 

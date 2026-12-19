@@ -8,13 +8,15 @@
 
 # 刻意不启用 from __future__ import annotations：
 # TypedDict.__required_keys__ 依赖运行时求值注解。
-from typing import Literal, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
 from src.retrieval.context import RetrievalContext
 from src.retrieval.contracts import EvidencePack, QueryStatus
 
 # 单轮问答允许调用 rag_search 的最大次数（保持向后兼容）。
 MAX_TOOL_CALLS = 2
+# 单轮问答允许调用结构化制度工具（catalog / document / compare）的总次数软上限。
+MAX_STRUCTURED_TOOL_CALLS = 4
 
 # 业务政策工具名集合（均产出可溯源的 EvidencePack 并接入统一引文校验）。
 ToolNodeName = Literal[
@@ -88,9 +90,10 @@ EvidenceRecorder = list[EvidencePack]
 
 
 class ToolCallBudget(TypedDict):
-    """当前轮已发生的检索次数；由 agents.run 注入，工具侧递增。"""
+    """当前轮已发生的工具调用次数；由 agents.run 注入，工具侧递增。"""
 
     used: int
+    structured_used: NotRequired[int]
 
 
 class ToolConfigurable(TypedDict, total=False):

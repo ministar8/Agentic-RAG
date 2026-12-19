@@ -9,10 +9,12 @@ from typing import Any, cast
 from langchain_core.messages import ToolMessage
 from langchain_core.runnables import RunnableConfig
 
+from src.agents.finalize_node import _derive_status
 from src.agents.messages import best_evidence_pack
 from src.retrieval.context import RetrievalContext
 from src.retrieval.contracts import ChunkRow
 from src.retrieval.corpus import CorpusStore
+from src.tools.contracts import MAX_STRUCTURED_TOOL_CALLS
 from src.tools.policy_tools import (
     acompare_policy_versions,
     aget_policy_document,
@@ -170,6 +172,79 @@ class PolicyToolsTests(unittest.TestCase):
             self.assertEqual(pack2["sources"], ["A02", "A09"])
 
         asyncio.run(_run())
+
+    def test_not_found_returns_ok_with_empty_evidence_for_no_evidence_status(self):
+        cfg, trace, _ = self._config()
+
+        async def _run() -> None:
+            # 传入明确不存在的编号：query_status 应为 ok、evidence 为空 → 终态判为 no_evidence
+            text, pack = await aget_policy_document("A999", config=cfg)
+            assert pack is not None
+            self.assertIn("未找到编号为 A999", text)
+            self.assertEqual(pack["query_status"], "ok")
+            self.assertEqual(pack["evidence"], [])
+            self.assertEqual(
+                _derive_status("policy", trace, pack, "未找到相关制度。"),
+                "no_evidence",
+            )
+
+            # 真正空入参才返回 empty_query
+            _, empty_doc = await aget_policy_document("   ", config=cfg)
+            assert empty_doc is not None
+            self.assertEqual(empty_doc["query_status"], "empty_query")
+
+            _, empty_cmp = await acompare_policy_versions(config=cfg)
+            assert empty_cmp is not None
+            self.assertEqual(empty_cmp["query_status"], "empty_query")
+
+            # 目录盘点未匹配关键词时仍为 ok + 空 evidence
+            _, no_cat = await alist_policy_catalog(keyword="不存在的业务", config=cfg)
+            assert no_cat is not None
+            self.assertEqual(no_cat["query_status"], "ok")
+            self.assertEqual(no_cat["evidence"], [])
+
+        asyncio.run(_run())
+
+    def test_structured_tools_enforce_soft_per_turn_budget(self):
+        cfg, trace, _ = self._config()
+        cfg["configurable"]["tool_call_budget"] = {"used": 0}
+
+        async def _run() -> None:
+            for _ in range(MAX_STRUCTURED_TOOL_CALLS):
+                _, pack = await aget_policy_document("A02", config=cfg)
+                assert pack is not None
+                self.assertEqual(pack["sources"], ["A02"])
+
+            # 超出上限后返回软提示并保留累计证据包，不抛未捕获异常
+            text, limited_pack = await aget_policy_document("A09", config=cfg)
+            self.assertIn("已达上限", text)
+            assert limited_pack is not None
+            self.assertEqual(limited_pack["sources"], ["A02"])
+            self.assertFalse(trace[-1]["ok"])
+            self.assertEqual(trace[-1]["error"], "ToolCallLimitError")
+            # 不消耗 rag_search 的 used 计数
+            self.assertEqual(cfg["configurable"]["tool_call_budget"]["used"], 0)
+            self.assertEqual(
+                cfg["configurable"]["tool_call_budget"]["structured_used"],
+                MAX_STRUCTURED_TOOL_CALLS,
+            )
+
+        asyncio.run(_run())
+
+    def test_structured_tool_inputs_accept_explicit_null_optional_fields(self):
+        from src.tools.policy_tools import CompareVersionsInput, GetDocumentInput, ListCatalogInput
+
+        cat = ListCatalogInput.model_validate({"keyword": None, "status": None})
+        self.assertEqual(cat.keyword, "")
+        self.assertEqual(cat.status, "")
+
+        doc = GetDocumentInput.model_validate({"doc_id": "A02", "section": None})
+        self.assertEqual(doc.doc_id, "A02")
+        self.assertEqual(doc.section, "")
+
+        cmp_in = CompareVersionsInput.model_validate({"target": None, "doc_ids": None})
+        self.assertEqual(cmp_in.target, "")
+        self.assertEqual(cmp_in.doc_ids, [])
 
 
 if __name__ == "__main__":

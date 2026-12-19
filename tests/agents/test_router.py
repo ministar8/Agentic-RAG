@@ -218,6 +218,56 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
         result = await route("开户", FakeRouter(text))  # type: ignore[arg-type]
         self.assertEqual(result.reason, "第一行 第二行")
 
+    def test_route_result_normalizes_invalid_source_and_null_reason(self):
+        parsed = RouteResult.model_validate({"intent": "offtopic", "reason": None, "source": "llm"})
+        self.assertEqual(parsed.intent, "offtopic")
+        self.assertEqual(parsed.reason, "")
+        self.assertEqual(parsed.source, "model")
+
+    def test_route_result_json_schema_hides_internal_source_field(self):
+        schema = RouteResult.model_json_schema()
+        props = schema["properties"]
+        self.assertIn("intent", props)
+        self.assertIn("reason", props)
+        self.assertNotIn("source", props)
+        self.assertTrue(props["intent"].get("description"))
+        self.assertTrue(props["reason"].get("description"))
+
+    async def test_tool_call_args_are_recovered_when_structured_parsing_fails(self):
+        class Structured:
+            def with_config(self, *args, **kwargs):
+                return self
+
+            async def ainvoke(self, messages):
+                return {
+                    "parsed": None,
+                    "raw": AIMessage(
+                        content="",
+                        tool_calls=[
+                            {
+                                "name": "RouteResult",
+                                "id": "call-1",
+                                "args": {
+                                    "intent": "offtopic",
+                                    "reason": "医疗咨询超出制度范围",
+                                    "source": "llm",
+                                },
+                            }
+                        ],
+                    ),
+                }
+
+        class Model:
+            def with_structured_output(self, schema, *, include_raw=False):
+                return Structured()
+
+        result = await _model_route("头疼吃什么药", Model())  # type: ignore[arg-type]
+        self.assertIsNotNone(result)
+        assert result is not None
+        self.assertEqual(result.intent, "offtopic")
+        self.assertEqual(result.reason, "医疗咨询超出制度范围")
+        self.assertEqual(result.source, "model")
+
 
 if __name__ == "__main__":
     unittest.main()

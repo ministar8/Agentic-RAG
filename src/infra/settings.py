@@ -193,8 +193,6 @@ MEMORY_TRIGGER_TOKENS = _int("MEMORY_TRIGGER_TOKENS", 3000, minimum=100, maximum
 MEMORY_KEEP_TOKENS = _int("MEMORY_KEEP_TOKENS", 1500, minimum=50, maximum=100000)
 MEMORY_MIN_RECENT_TURNS = _int("MEMORY_MIN_RECENT_TURNS", 2, minimum=0, maximum=20)
 MEMORY_MAX_TURNS = _int("MEMORY_MAX_TURNS", 20, minimum=1, maximum=100)
-# 意图路由看到的最近历史轮数
-MEMORY_ROUTER_TURNS = _int("MEMORY_ROUTER_TURNS", 6, minimum=1, maximum=20)
 # 超出高水位的早期轮次是否开启批量滚动摘要（持久化到 checkpoint，零新增表）
 MEMORY_SUMMARY_ENABLED = _bool("MEMORY_SUMMARY_ENABLED", True)
 # 滚动摘要最大字符数上限，防止长对话摘要自身失控膨胀
@@ -325,7 +323,6 @@ if __name__ == "__main__":
         ("MEMORY_KEEP_TOKENS", MEMORY_KEEP_TOKENS),
         ("MEMORY_MIN_RECENT_TURNS", MEMORY_MIN_RECENT_TURNS),
         ("MEMORY_MAX_TURNS", MEMORY_MAX_TURNS),
-        ("MEMORY_ROUTER_TURNS", MEMORY_ROUTER_TURNS),
         ("MEMORY_SUMMARY_ENABLED", MEMORY_SUMMARY_ENABLED),
         ("MEMORY_SUMMARY_MAX_CHARS", MEMORY_SUMMARY_MAX_CHARS),
         ("QDRANT_HOST", QDRANT_HOST),

@@ -373,6 +373,57 @@ class GroupedEvidenceTests(unittest.TestCase):
         self.assertEqual(out["stats"]["grouped_docs"], ["A01", "A02"])
         self.assertNotIn("A21", out["sources"])
 
+    def test_include_other_chunks_false_keeps_hits_and_adjacent_and_records_other_docs(self):
+        """Agent 瘦身模式：仅展开命中块与相邻块，并把未展开的候选文档写入 other_candidate_docs。"""
+        meta = dict(self.meta)
+        for i in range(1, 6):
+            meta[f"A01#00{i}"] = {
+                "chunk_id": f"A01#00{i}",
+                "doc_id": "A01",
+                "doc_title": "规程甲",
+                "version": "V1.0",
+                "status": "现行有效",
+                "section": f"第{i}节",
+                "page_start": i,
+                "text": f"A01 第{i}节正文",
+            }
+        store = CorpusStore(list(meta.values()))
+        pack = _pack()
+        pack["evidence"] = [
+            {
+                "chunk_id": "A01#003",
+                "doc_id": "A01",
+                "doc_title": "规程甲",
+                "version": "V1.0",
+                "status": "现行有效",
+                "section": "第3节",
+                "page_start": 3,
+                "content": "A01 第3节正文",
+                "score": 0.9,
+                "rank": 1,
+                "hit_by": ["semantic"],
+            },
+            {
+                "chunk_id": "A02#001",
+                "doc_id": "A02",
+                "doc_title": "规程乙",
+                "version": "V1.0",
+                "status": "现行有效",
+                "section": "第1节",
+                "page_start": 1,
+                "content": "A02 第1节正文",
+                "score": 0.8,
+                "rank": 2,
+                "hit_by": ["semantic"],
+            },
+        ]
+        out = P._group_by_docs(pack, 1, include_other_chunks=False, store=store)
+        cids = [e["chunk_id"] for e in out["evidence"]]
+        self.assertEqual(set(cids), {"A01#002", "A01#003", "A01#004"})
+        self.assertNotIn("A01#001", cids)
+        self.assertNotIn("A01#005", cids)
+        self.assertEqual(out["stats"]["other_candidate_docs"], ["A02《A02 规程》"])
+
 
 class OrderedCidsTests(unittest.TestCase):
     """_ordered_cids_for_doc：块内排序规则的单元测试。"""

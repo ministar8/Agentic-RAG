@@ -6,8 +6,8 @@
    并按需注入 `summary`，问题、答案与证据均从当前轮消息派生；
 2. `turns` 按 `turn` 去重后全量保存轮次记录，供历史分页与滚动摘要读取；
 3. `summary` / `summarized_turn` 持久化超窗早期轮次的滚动摘要，随外层 checkpoint 落盘；
-4. `trace` 记录本轮节点轨迹（每轮由 `route_node` 覆写），`status` 由 `finalize_node`
-   在收尾时写入终态；证据保留在 `ToolMessage.artifact` 中。
+4. `trace` 记录本轮节点轨迹（每轮由 `policy_node` 重置、由 `finalize_node` 写入本轮工具轨迹），
+   `status` 由 `finalize_node` 在收尾时写入终态；证据保留在 `ToolMessage.artifact` 中。
 """
 
 from __future__ import annotations
@@ -64,10 +64,10 @@ class AgentState(MessagesState, total=False):
     """一次问答的编排状态；`messages` 由 MessagesState 提供。"""
 
     # ── 当前轮控制 ───────────────────────────────────────────
-    turn: int  # 第几轮，route 节点自增；轮次日志与 trace 靠它分轮
-    route: Intent  # policy | smalltalk | offtopic
+    turn: int  # 第几轮，policy 节点自增；轮次日志与 trace 靠它分轮
+    route: Intent  # policy（兼容历史 checkpoint 的 smalltalk / offtopic）
     status: Status  # 九态见 Status；由 finalize_node 在收尾时写入
-    trace: list[ToolTrace]  # 本轮发生了什么：route + 每次工具调用
+    trace: list[ToolTrace]  # 本轮工具调用轨迹（兼容历史 checkpoint 的 route 记录）
     meta: AgentMeta  # 模型 / 渠道 / 档位 / 提示词 / 开始时间
 
     # 全量轮次日志（`turns` 按 turn 去重并全量保留，供历史分页与滚动摘要读取）。

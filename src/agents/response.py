@@ -86,7 +86,9 @@ def to_response(state: AgentState) -> ChatResponse:
     if last_human_text(messages) and not answer and status not in ("empty_query", "generate_error"):
         status = "generate_error"
     source = route_trace.get("source")
-    judge: RouteSource = source if source in ("rule", "model", "fallback") else "fallback"
+    judge: RouteSource = (
+        source if source in ("rule", "model", "fallback") else ("model" if route else "fallback")
+    )
     return {
         "answer": answer,
         "status": status,

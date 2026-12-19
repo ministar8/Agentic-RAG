@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
+import time
 from collections.abc import AsyncIterator, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -25,6 +27,9 @@ from langchain_core.tools import BaseTool
 from pydantic import Field, SecretStr
 
 from src.infra import settings as C
+
+logger = logging.getLogger(__name__)
+_monotonic = time.monotonic
 
 ToolInput = Mapping[str, Any] | type | Callable[..., Any] | BaseTool
 JsonDict = dict[str, Any]
@@ -91,6 +96,7 @@ class _SSEStep:
     stop_stream: bool = False
     content: bool = False
     tool_call: bool = False
+    reasoning: bool = False
 
 
 def _payload_messages(messages: list[BaseMessage]) -> list[JsonDict]:
@@ -188,7 +194,7 @@ class OpenAICompatibleChat(BaseChatModel):
 
         tool_list = list(tools)
         structured = _structured_output_requested(kwargs, tool_list)
-        if tool_choice is not None and not (structured and tool_choice == "any"):
+        if tool_choice is not None and not (structured and tool_choice in ("any", "required")):
             raise LLMError("不支持 tool_choice：工具选择必须由模型自主决定")
         schema = [convert_to_openai_tool(t) for t in tool_list] if tool_list else None
         return self.model_copy(update={"tools_schema": schema, "tool_choice": tool_choice})
@@ -209,7 +215,8 @@ class OpenAICompatibleChat(BaseChatModel):
         if self.tools_schema:
             body["tools"] = self.tools_schema
             if self.tool_choice:
-                body["tool_choice"] = self.tool_choice
+                # LangChain 内部用 "any" 表示强制调工具，OpenAI/百炼兼容协议标准值为 "required"
+                body["tool_choice"] = "required" if self.tool_choice == "any" else self.tool_choice
         if stop:
             body["stop"] = list(stop)
         if stream:
@@ -341,7 +348,16 @@ class OpenAICompatibleChat(BaseChatModel):
                     else:
                         await client.aclose()
             if attempt < self.retries:
-                await asyncio.sleep(self.backoff * (2**attempt))
+                delay = self.backoff * (2**attempt)
+                logger.warning(
+                    "模型请求瞬时失败，%.1fs 后重试（%d/%d，model=%s）：%s",
+                    delay,
+                    attempt + 1,
+                    self.retries,
+                    self.model,
+                    last,
+                )
+                await asyncio.sleep(delay)
         raise LLMError(f"重试 {self.retries} 次仍失败：{last}", retryable=True) from last
 
     def _generate(
@@ -403,9 +419,14 @@ class OpenAICompatibleChat(BaseChatModel):
             if not isinstance(fragments, list):
                 raise LLMError("流式 tool_calls 不是数组")
             text = delta.get("content")
+            reasoning_text = delta.get("reasoning_content")
         except (ValueError, KeyError, IndexError, TypeError, AttributeError) as e:
             raise LLMError("流式响应结构异常") from e
-        step = _SSEStep(chunks=[], done=done)
+        step = _SSEStep(
+            chunks=[],
+            done=done,
+            reasoning=isinstance(reasoning_text, str) and bool(reasoning_text),
+        )
         # 增量 tool_calls 原样透传为 tool_call_chunks，由 LangGraph 合并完整参数
         for frag in fragments:
             if not isinstance(frag, dict):
@@ -460,21 +481,40 @@ class OpenAICompatibleChat(BaseChatModel):
         finished = False
         has_content = False
         has_tool_call = False
+        emitted_reasoning_signal = False
+        started = _monotonic()
+        total_deadline = max(float(self.timeout) * 2.5, 90.0)
         conn = await self._aopen(self._body(messages, stop, stream=True))
         try:
-            async for line in conn.aiter_lines():
-                step = self._parse_sse_line(line)
-                if step is None:
-                    continue
-                finished = finished or step.done
-                has_content = has_content or step.content
-                has_tool_call = has_tool_call or step.tool_call
-                for chunk in step.chunks:
-                    if run_manager:
-                        await run_manager.on_llm_new_token(_chunk_text(chunk), chunk=chunk)
-                    yield chunk
-                if step.stop_stream:
-                    break
+            async with asyncio.timeout(total_deadline):
+                async for line in conn.aiter_lines():
+                    step = self._parse_sse_line(line)
+                    if step is None:
+                        continue
+                    finished = finished or step.done
+                    has_content = has_content or step.content
+                    has_tool_call = has_tool_call or step.tool_call
+                    if step.reasoning and not has_content and not has_tool_call:
+                        if not emitted_reasoning_signal:
+                            emitted_reasoning_signal = True
+                            yield ChatGenerationChunk(
+                                message=AIMessageChunk(
+                                    content="", additional_kwargs={"reasoning": True}
+                                )
+                            )
+                        if (_monotonic() - started) > float(self.timeout):
+                            raise LLMError(
+                                f"模型思考超过 {self.timeout}s 未输出正文或工具调用",
+                                retryable=True,
+                            )
+                    for chunk in step.chunks:
+                        if run_manager:
+                            await run_manager.on_llm_new_token(_chunk_text(chunk), chunk=chunk)
+                        yield chunk
+                    if step.stop_stream:
+                        break
+        except TimeoutError as e:
+            raise LLMError(f"模型流式响应总耗时超过 {int(total_deadline)}s", retryable=True) from e
         except httpx.HTTPError as e:
             raise LLMError("模型流式响应中断，未自动重试", retryable=True) from e
         finally:
@@ -512,7 +552,7 @@ class StubChat(BaseChatModel):
         return self.model_copy(update={"tools_schema": schema or None, "tool_choice": tool_choice})
 
     def _scripted_tool_call(self, messages: list[BaseMessage]) -> list[JsonDict]:
-        """工具剧本：当前轮未调工具时触发首轮调用，当前轮已有 tool 返回时按需产出 `AnswerDraft`。"""
+        """工具剧本：当前轮未调工具时触发首轮调用，已有 tool 返回时交给 `_answer` 输出自然正文。"""
         if not self.tools_schema:
             return []
         names = [(item.get("function") or {}).get("name") or "" for item in self.tools_schema]
@@ -522,36 +562,15 @@ class StubChat(BaseChatModel):
         )
         current_turn = messages[last_human + 1 :] if last_human is not None else messages
         if any(m.type == "tool" for m in current_turn):
-            if "AnswerDraft" in names:
-                return [
-                    {
-                        "name": "AnswerDraft",
-                        "args": {
-                            "claims": [
-                                {
-                                    "text": "（stub 答案）办理前应完成客户身份识别与材料核验。",
-                                    "evidence_ranks": [1],
-                                }
-                            ]
-                        },
-                        "id": "stub-answer-1",
-                        "type": "tool_call",
-                    }
-                ]
             return []
         if last_human is None:
             return []
         question = _text_of(messages[last_human].content)
         name = "rag_search" if "rag_search" in names else names[0]
-        args: JsonDict = {"query": question}
-        if name == "RouteResult":
-            args = {"intent": "policy", "reason": "stub 恒判业务问题"}
-        elif name == "AnswerDraft":
-            args = {"claims": [{"text": question, "evidence_ranks": []}]}
         return [
             {
                 "name": name,
-                "args": args,
+                "args": {"query": question},
                 "id": "stub-call-1",
                 "type": "tool_call",
             }
@@ -631,16 +650,9 @@ class StubChat(BaseChatModel):
 
     @classmethod
     def _dispatch(cls, text: str, system_text: str = "") -> str:
-        """按稳定任务标记分派输出；仅检查 system 段（防用户文本劫持），无 system 时回退全文。"""
-        scope = system_text if system_text.strip() else text
-        if "意图路由节点" in scope:
-            return cls._route()
+        """返回确定性离线答案文本。"""
+        del system_text
         return cls._answer(text)
-
-    @staticmethod
-    def _route() -> str:
-        """路由任务默认输出：恒判业务问题。"""
-        return '{"intent": "policy", "reason": "stub 恒判业务问题"}'
 
     @staticmethod
     def _answer(text: str) -> str:

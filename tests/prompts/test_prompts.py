@@ -11,13 +11,10 @@ from src.agents.policy_node import answer_system_prompt
 from src.prompts.base import PromptSpec
 from src.prompts.templates import (
     ALL_SPECS,
-    ANSWER_REPAIR,
-    ANSWER_VALIDATION_REPAIR,
     DOMAIN_CONTEXT,
     HISTORY_RULE,
     MEMORY_SUMMARY,
     POLICY_ANSWER,
-    ROUTE,
     prompt_fingerprint,
     validate_all,
 )
@@ -45,9 +42,9 @@ class PromptSpecValidationTests(unittest.TestCase):
 
     def test_format_messages_rejects_missing_and_extra_vars(self):
         with self.assertRaises(ValueError):
-            ROUTE.format_messages()
+            POLICY_ANSWER.format_messages()
         with self.assertRaises(ValueError):
-            ROUTE.format_messages(route_input="开户材料", unexpected="x")
+            POLICY_ANSWER.format_messages(max_tool_calls=4, unexpected="x")
 
     def test_hygiene_rejects_trailing_space_and_triple_newline(self):
         trailing = PromptSpec(
@@ -68,10 +65,10 @@ class PromptSpecValidationTests(unittest.TestCase):
 
     def test_render_emits_debug_log(self):
         with self.assertLogs("src.prompts.base", level=logging.DEBUG) as logs:
-            ROUTE.format_messages(route_input="你好")
+            POLICY_ANSWER.format_messages(max_tool_calls=4)
         joined = "\n".join(logs.output)
-        self.assertIn("id=route", joined)
-        self.assertIn(f"sha={ROUTE.sha}", joined)
+        self.assertIn("id=policy_answer", joined)
+        self.assertIn(f"sha={POLICY_ANSWER.sha}", joined)
 
 
 class ProductionTemplatesTests(unittest.TestCase):
@@ -83,9 +80,6 @@ class ProductionTemplatesTests(unittest.TestCase):
             {spec.id for spec in ALL_SPECS},
             {
                 "policy_answer",
-                "route",
-                "answer_repair",
-                "answer_validation_repair",
                 "memory_summary",
             },
         )
@@ -96,8 +90,9 @@ class ProductionTemplatesTests(unittest.TestCase):
         self.assertIn(HISTORY_RULE, guide)
         self.assertIn("全部显式地域", guide)
         self.assertIn("多地比较首次查询就要覆盖所有地域", guide)
-        self.assertIn("每条结论必须有对应证据", guide)
-        self.assertIn("不得自行在 text 中", guide)
+        self.assertIn("[1]", guide)
+        self.assertIn("现行有效", guide)
+        self.assertIn("排版示范", guide)
         for tool_name in (
             "rag_search",
             "list_policy_catalog",
@@ -105,19 +100,10 @@ class ProductionTemplatesTests(unittest.TestCase):
             "compare_policy_versions",
         ):
             self.assertIn(tool_name, guide)
-        self.assertNotIn("每条结论后用 [编号] 标注来源", guide)
+        self.assertNotIn("AnswerDraft", guide)
         self.assertNotIn("@@INCLUDE", guide)
 
-    def test_route_and_repair_templates_render_cleanly(self):
-        msgs = ROUTE.format_messages(route_input="开立基本户要什么材料")
-        self.assertEqual([m.type for m in msgs], ["system", "human"])
-        route_sys = ROUTE.render_system()
-        for intent in ("policy", "smalltalk", "offtopic"):
-            self.assertIn(intent, route_sys)
-        self.assertIn("AnswerDraft", ANSWER_REPAIR.render_human())
-        repaired = ANSWER_VALIDATION_REPAIR.render_human(error="引用越界", valid_range="1..2")
-        self.assertIn("引用越界", repaired)
-        self.assertIn("1..2", repaired)
+    def test_memory_summary_renders_cleanly(self):
         summary_msgs = MEMORY_SUMMARY.format_messages(
             max_chars=400,
             existing_summary="（无）",
@@ -131,7 +117,7 @@ class ProductionTemplatesTests(unittest.TestCase):
         fp = prompt_fingerprint()
         self.assertEqual(fp, prompt_fingerprint())
         self.assertIn(f"policy_answer:{POLICY_ANSWER.sha}", fp)
-        self.assertIn(f"route:{ROUTE.sha}", fp)
+        self.assertIn(f"memory_summary:{MEMORY_SUMMARY.sha}", fp)
 
 
 if __name__ == "__main__":

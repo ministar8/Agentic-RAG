@@ -1,9 +1,8 @@
 """执行入口：一次问答 → 事件流（status / token / done）或最终响应。
 
-流式过滤规则：带 `nostream` 或 `policy_structured` 标签的模型调用不直接透传原始模型
-chunk。`policy` 最终答案采用 `AnswerDraft` 结构化输出，在生成期间由 `DraftStreamParser`
-通过 LangGraph `custom` 通道实时提取正文与已核验范围的引用编号推送 `token` / `status`，
-终态再经 `render_answer()` 强校验后以完整 `AIMessage` 进入 `done`。
+流式过滤规则：带 `nostream` 标签的模型调用（如后台滚动摘要）不透传增量 token；
+`policy` 最终答案直接走原生 `AIMessageChunk` 流式输出，`policy_node` 仅通过 `custom` 通道
+推送工具检索与思考进度，终态再由 `finalize_node` 完成引用越界校验并写入 `done`。
 
 图按调用现场装配：`channel_id` / `model` 是请求级参数，装配一次约毫秒级，
 换来的是“换模型不重建会话状态”——checkpointer 由外部持有，与图实例解耦。
@@ -19,6 +18,7 @@ import logging
 from collections.abc import AsyncIterator
 from typing import Any, Literal, cast
 
+import anyio
 from langchain_core.messages import AIMessageChunk, BaseMessage, HumanMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -42,9 +42,9 @@ AgentStreamEvent = AgentToken | AgentStatus | AgentDone
 
 
 def _is_nostream(metadata: dict[str, Any]) -> bool:
-    """带 `nostream` 或 `policy_structured` 标签的模型调用不直接透传原始 token。"""
+    """带 `nostream` 标签的模型调用（如滚动摘要）不直接透传原始 token。"""
     tags = metadata.get("tags") or []
-    return "nostream" in tags or "policy_structured" in tags
+    return "nostream" in tags
 
 
 def _config(
@@ -104,7 +104,7 @@ async def astream(
 ) -> AsyncIterator[AgentStreamEvent]:
     """产出 `("status", ...)`、`("token", str)` 与末尾 `("done", AgentState)` 的异步事件流。
 
-    `policy` 结构化答案由 `DraftStreamParser` 经 `custom` 通道增量推送安全 `token` 与进度，
+    `policy` 最终答案直接流式透传 `AIMessageChunk` 文本，工具检索与思考进度经 `custom` 通道推送，
     终态校验后随 `done` 返回完整状态。模型和工具链均为原生异步路径，不依赖同步回退。
     """
     text = (question or "").strip()
@@ -129,36 +129,43 @@ async def astream(
     ]
     final: AgentState | None = None
 
-    async for ns, mode, payload in graph.astream(
+    graph_stream = graph.astream(
         initial,
         config,
         stream_mode=stream_modes,
         # 内层 create_agent 是子图：不开 subgraphs 时它的 LLM 增量到不了外层，
         # 表现为 SSE 无 token 增量、末尾整段答案一次性到达。
         subgraphs=True,
-    ):
-        if mode == "values":
-            # 子图也会吐 values，但它的 state 只有 messages；只有根命名空间是终态
-            if not ns and isinstance(payload, dict):
-                final = cast(AgentState, payload)
-            continue
-        if mode == "custom":
-            if isinstance(payload, dict):
-                kind = payload.get("type")
-                if kind == "token":
-                    text_piece = payload.get("text")
-                    if isinstance(text_piece, str) and text_piece:
-                        yield ("token", text_piece)
-                elif kind == "status":
-                    status_payload = cast(
-                        StreamStatus,
-                        {k: v for k, v in payload.items() if k != "type"},
-                    )
-                    yield ("status", status_payload)
-            continue
-        piece = _answer_piece(cast(tuple[BaseMessage, dict[str, Any]], payload))
-        if piece:
-            yield ("token", piece)
+    )
+    try:
+        async for ns, mode, payload in graph_stream:
+            if mode == "values":
+                # 子图也会吐 values，但它的 state 只有 messages；只有根命名空间是终态
+                if not ns and isinstance(payload, dict):
+                    final = cast(AgentState, payload)
+                continue
+            if mode == "custom":
+                if isinstance(payload, dict):
+                    kind = payload.get("type")
+                    if kind == "token":
+                        text_piece = payload.get("text")
+                        if isinstance(text_piece, str) and text_piece:
+                            yield ("token", text_piece)
+                    elif kind == "status":
+                        status_payload = cast(
+                            StreamStatus,
+                            {k: v for k, v in payload.items() if k != "type"},
+                        )
+                        yield ("status", status_payload)
+                continue
+            piece = _answer_piece(cast(tuple[BaseMessage, dict[str, Any]], payload))
+            if piece:
+                yield ("token", piece)
+    finally:
+        aclose = getattr(graph_stream, "aclose", None)
+        if callable(aclose):
+            with anyio.CancelScope(shield=True):
+                await aclose()
 
     yield ("done", dict(final or {}))
 
@@ -190,7 +197,7 @@ async def arun(
 
 
 async def _main() -> int:
-    """命令行入口：不经服务、不经前端，单独验证路由与工具循环（闸门 2）。
+    """命令行入口：不经服务、不经前端，单独验证单循环 Agent 与工具调用（闸门 2）。
 
     Returns:
         进程退出码；恒为 0，异常由 Python 默认处理。

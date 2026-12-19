@@ -214,7 +214,8 @@ class ModelTests(_ModelTestCase):
         )
         body = bound._body([HumanMessage(content="问题")], None, stream=False)
         self.assertEqual(bound.tool_choice, "any")
-        self.assertEqual(body["tool_choice"], "any")
+        # OpenAI / 阿里云百炼仅接受 "required"，拒收 LangChain 内部的 "any"
+        self.assertEqual(body["tool_choice"], "required")
         self.assertEqual(body["tools"][0]["function"]["name"], "Output")
 
     def test_create_agent_schema_tool_allows_tool_choice(self):
@@ -230,7 +231,8 @@ class ModelTests(_ModelTestCase):
         bound = self.client().bind_tools([tool], tool_choice="any")
         self.assertEqual(bound.tool_choice, "any")
         self.assertEqual(
-            bound._body([HumanMessage(content="问题")], None, stream=False)["tool_choice"], "any"
+            bound._body([HumanMessage(content="问题")], None, stream=False)["tool_choice"],
+            "required",
         )
 
     def test_selected_model_uses_only_its_own_extra_body(self):
@@ -552,7 +554,7 @@ class StubStatelessTests(unittest.TestCase):
             def __init__(self, name: str) -> None:
                 self.name = name
 
-        model = llm.StubChat().bind_tools([_Tool("rag_search"), _Tool("AnswerDraft")])
+        model = llm.StubChat().bind_tools([_Tool("rag_search")])
         history = [
             HumanMessage(content="第一轮问题"),
             AIMessage(
@@ -576,8 +578,8 @@ class StubStatelessTests(unittest.TestCase):
             ToolMessage(content="第二轮证据", tool_call_id="stub-call-1"),
         ]
         final = asyncio.run(model.ainvoke(after_turn2_tool))
-        self.assertEqual(len(final.tool_calls), 1)
-        self.assertEqual(final.tool_calls[0]["name"], "AnswerDraft")
+        self.assertEqual(final.tool_calls, [])
+        self.assertIn("stub 答案", final.content)
 
 
 class _FakeAsyncConn:
@@ -774,6 +776,33 @@ class AsyncTransportTests(_ModelTestCase):
         asyncio.run(drain())
         self.assertEqual("".join(pieces), "答案 [1]")
         self.assertTrue(client._aopen.await_args.args[0]["stream"])  # noqa: SLF001
+
+    def test_stream_reasoning_emits_signal_and_times_out_if_stuck(self):
+        import asyncio
+
+        payload = sse(
+            event(reasoning_content="思考1"),
+            event(reasoning_content="思考2"),
+            event(finish_reason="stop"),
+            "[DONE]",
+        ).getvalue()
+        client = self.client(timeout=1)
+        self.aconn(client, _lines_of(payload))
+
+        ticks = iter([0.0, 0.2, 1.5])
+        seen: list[object] = []
+
+        async def drain() -> None:
+            async for chunk in client.astream("问题"):
+                seen.append(chunk)
+
+        with (
+            patch.object(llm, "_monotonic", side_effect=lambda: next(ticks, 2.0)),
+            self.assertRaisesRegex(llm.LLMError, "思考超过"),
+        ):
+            asyncio.run(drain())
+        self.assertEqual(len(seen), 1)
+        self.assertTrue(seen[0].additional_kwargs.get("reasoning"))
 
     def test_stream_accepts_finish_without_done(self):
         import asyncio

@@ -205,7 +205,7 @@ class ChatService:
                         model=model_label,
                     ),
                 )
-                async for kind, payload in astream(
+                agent_stream = astream(
                     command.question,
                     checkpointer=self.checkpointer,
                     session_id=command.session_id,
@@ -213,31 +213,38 @@ class ChatService:
                     model=command.model,
                     retrieval_context=self.retrieval_context,
                     model_factory=self.model_factory,
-                ):
-                    if kind == "token":
-                        yield ("token", cast(str, payload))
-                        continue
-                    if kind == "status":
-                        yield ("status", cast(StreamStatus, payload))
-                        continue
-                    state = cast(AgentState, payload)
-                    response = to_response(state)
-                    response["session_id"] = command.session_id
-                    response["run_id"] = run_id
-                    # 终态已产出：立刻标记完成并注销取消入口，防止并发取消覆写终态或产生双终态帧
-                    completed = True
-                    run_control.unregister(run_id)
-                    with anyio.CancelScope(shield=True):
-                        await self._save_run(
-                            record_from_state(
-                                state,
-                                run_id=run_id,
-                                session_id=command.session_id,
-                                latency_ms=self._elapsed_ms(started),
+                )
+                try:
+                    async for kind, payload in agent_stream:
+                        if kind == "token":
+                            yield ("token", cast(str, payload))
+                            continue
+                        if kind == "status":
+                            yield ("status", cast(StreamStatus, payload))
+                            continue
+                        state = cast(AgentState, payload)
+                        response = to_response(state)
+                        response["session_id"] = command.session_id
+                        response["run_id"] = run_id
+                        # 终态已产出：立刻标记完成并注销取消入口，防止并发取消覆写终态或产生双终态帧
+                        completed = True
+                        run_control.unregister(run_id)
+                        with anyio.CancelScope(shield=True):
+                            await self._save_run(
+                                record_from_state(
+                                    state,
+                                    run_id=run_id,
+                                    session_id=command.session_id,
+                                    latency_ms=self._elapsed_ms(started),
+                                )
                             )
-                        )
-                    terminal_response = response
-                    break
+                        terminal_response = response
+                        break
+                finally:
+                    aclose = getattr(agent_stream, "aclose", None)
+                    if callable(aclose):
+                        with anyio.CancelScope(shield=True):
+                            await aclose()
             if terminal_response is not None:
                 yield ("done", terminal_response)
             elif handle.scope.cancelled_caught and not completed:

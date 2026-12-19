@@ -157,6 +157,7 @@ class EvidenceStats(TypedDict):
     pack_tokens: NotRequired[int]
     budget_tokens: NotRequired[int]
     per_doc_cap: NotRequired[int]
+    other_candidate_docs: NotRequired[list[str]]
 
 
 class EvidencePack(TypedDict):

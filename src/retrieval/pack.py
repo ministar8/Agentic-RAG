@@ -288,20 +288,16 @@ def _budget_for(limit: int) -> int:
     )
 
 
-def _ordered_cids_for_doc(all_cids: list[str], hit_cids: set[str]) -> list[str]:
+def _ordered_cids_for_doc(
+    all_cids: list[str], hit_cids: set[str], *, include_other: bool = True
+) -> list[str]:
     """计算单份文档内块的装包优先级：命中块 -> 相邻块（±1） -> 其余块。
 
-    各类内部按文档原始顺序升序排列；若该文档无命中块，则保持原始位置顺序。
-
-    Args:
-        all_cids: 该文档全部 `chunk_id`（已按文档位置升序排列）。
-        hit_cids: Stage 1 命中且属于该文档的 `chunk_id` 集合。
-
-    Returns:
-        按优先级重排后的 `chunk_id` 列表，长度与 `all_cids` 相同。
+    各类内部按文档原始顺序升序排列；`include_other=False` 时仅保留命中块及前后相邻块
+    （无命中块的关联/同族文档仅取前 2 块），用于 Agent 在线检索降噪。
     """
     if not hit_cids:
-        return list(all_cids)
+        return list(all_cids) if include_other else list(all_cids[:2])
 
     n = len(all_cids)
     pos = {cid: i for i, cid in enumerate(all_cids)}
@@ -316,13 +312,12 @@ def _ordered_cids_for_doc(all_cids: list[str], hit_cids: set[str]) -> list[str]:
             adj_pos.add(i + 1)
     adj_pos -= hit_pos
 
-    other_pos = set(range(n)) - hit_pos - adj_pos
+    selected = [all_cids[i] for i in sorted(hit_pos)] + [all_cids[i] for i in sorted(adj_pos)]
+    if not include_other:
+        return selected
 
-    return (
-        [all_cids[i] for i in sorted(hit_pos)]
-        + [all_cids[i] for i in sorted(adj_pos)]
-        + [all_cids[i] for i in sorted(other_pos)]
-    )
+    other_pos = set(range(n)) - hit_pos - adj_pos
+    return selected + [all_cids[i] for i in sorted(other_pos)]
 
 
 def _group_by_docs(
@@ -333,6 +328,7 @@ def _group_by_docs(
     per_doc_cap: int | None = None,
     expand_family: bool = True,
     expand_version_meta: bool = True,
+    include_other_chunks: bool = True,
     store: CorpusStore,
 ) -> EvidencePack:
     """将 Stage 1 证据按文档分组展开，生成受总预算与单文档上限约束的证据包。
@@ -349,6 +345,7 @@ def _group_by_docs(
         expand_family: True 时对命中版本族的文档按 `filters_applied` 补入同族兄弟文档。
         expand_version_meta: True 时对 `version_conflict` / `historical` 查询在末尾补入
             现行全局版本管理通告。
+        include_other_chunks: True 展开文档其余块（默认）；False 仅保留命中块与相邻块（±1）。
         store: 提供文档元数据与证据投影的已预热语料存储。
 
     Returns:
@@ -379,10 +376,20 @@ def _group_by_docs(
         )
     meta = store.metadata()
     by_doc: dict[str, list[str]] = {}
+    doc_titles: dict[str, str] = {}
     for cid, row in meta.items():
-        by_doc.setdefault(row["doc_id"], []).append(cid)
+        did = row["doc_id"]
+        by_doc.setdefault(did, []).append(cid)
+        doc_titles.setdefault(did, str(row.get("doc_title") or ""))
     for v in by_doc.values():
         v.sort()
+
+    expanded_set = set(docs)
+    other_candidates = [
+        f"{did}《{doc_titles[did]}》" if doc_titles.get(did) else did
+        for did in candidate_docs
+        if did not in expanded_set
+    ][:4]
 
     stage_scores = {e["chunk_id"]: e["score"] for e in pack["evidence"]}
     stage_routes = {e["chunk_id"]: list(e.get("hit_by") or []) for e in pack["evidence"]}
@@ -397,7 +404,9 @@ def _group_by_docs(
             for e in pack["evidence"]
             if e["doc_id"] == d and e.get("hit_by") != ["grouped"]
         }
-        ordered_by_doc[d] = _ordered_cids_for_doc(all_cids, hit_cids)
+        ordered_by_doc[d] = _ordered_cids_for_doc(
+            all_cids, hit_cids, include_other=include_other_chunks
+        )
         items_by_doc[d] = []
         doc_used[d] = 0
 
@@ -458,4 +467,6 @@ def _group_by_docs(
         "per_doc_cap": per_doc_cap,
         "top_score": max((e["score"] for e in evidence), default=None),
     }
+    if other_candidates:
+        out["stats"]["other_candidate_docs"] = other_candidates
     return out

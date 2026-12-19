@@ -289,7 +289,7 @@ class ToolContractTests(unittest.IsolatedAsyncioTestCase):
         release = asyncio.Event()
         started_queries: list[str] = []
 
-        async def slow_retrieve(query: str, *, context=None):
+        async def slow_retrieve(query: str, **kwargs):
             started_queries.append(query)
             await release.wait()
             return packs[query]
@@ -318,6 +318,17 @@ class ToolContractTests(unittest.IsolatedAsyncioTestCase):
         failed = [item for item in trace_recorder if not item["ok"]]
         self.assertEqual(len(failed), 1)
         self.assertEqual(failed[0]["error"], "ToolCallLimitError")
+
+    def test_render_evidence_appends_other_candidate_docs_hint(self):
+        pack = self._one_pack("A09")
+        pack["stats"]["other_candidate_docs"] = [
+            "A11《上海自贸区基本存款账户操作规程》",
+            "A14《全国企业一般存款账户操作规程》",
+        ]
+        rendered = render_evidence(pack)
+        self.assertIn("其他相关制度（按需可用 get_policy_document 精读）", rendered)
+        self.assertIn("A11《上海自贸区基本存款账户操作规程》", rendered)
+        self.assertIn("A14《全国企业一般存款账户操作规程》", rendered)
 
 
 if __name__ == "__main__":

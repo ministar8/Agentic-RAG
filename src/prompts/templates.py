@@ -1,10 +1,7 @@
 """全项目在线提示词模板定义、启动校验与全局指纹（单一真源）。
 
-集中收口所有 5 个在线提示词：
-- `POLICY_ANSWER`: 制度问答 Agent 系统提示词（事实护栏 + 工具规则 + 结构化输出）；
-- `ROUTE`: 意图路由分类提示词（`policy` / `smalltalk` / `offtopic`）；
-- `ANSWER_REPAIR`: 结构化答案缺失时的无检索修复指令；
-- `ANSWER_VALIDATION_REPAIR`: 引用 rank 校验失败时的修正指令；
+集中收口 2 个在线提示词：
+- `POLICY_ANSWER`: 制度问答 Agent 系统提示词（领域边界 + 事实护栏 + 工具规则 + Markdown 引用规范）；
 - `MEMORY_SUMMARY`: 超出滑窗的早期轮次滚动压缩摘要提示词。
 """
 
@@ -26,68 +23,53 @@ HISTORY_RULE = (
 _POLICY_ANSWER_SYSTEM = inspect.cleandoc(
     f"""
     【角色】
-    你是对公账户运营制度的问答助手。任务：依据证据回答，不得使用证据之外的知识。
+    你是对公账户运营制度的问答助手，依据检索证据给出清晰、准确、可直接指导业务的中文回答，不得编造证据之外的规定。
     {DOMAIN_CONTEXT}
 
-    【规则】
-    1. 只使用【证据】中的内容。证据不足时明确说明缺什么，不要猜测、不要用常识补齐。
-    2. 每条结论必须有对应证据，证据序号必须是证据里的序号；没有对应证据的结论不要写。
-    3. 证据之间存在新旧版本冲突时，先说明适用哪一版及依据，再给结论。
+    【核心原则】
+    1. 严守证据：只使用工具返回的证据作答；若完全无适用制度，直接说明「未检索到相关制度依据」
+       及缺失项，不得用常识补齐；若某地区无专属细则但有全国通用规程可直接适用，
+       直接按全国通用规程作答（自然表述为“目前暂无 XX 专属细则，适用全国统一的《…》”）。
+    2. 引用规范：每条制度结论必须在句末或对应要点处直接标注编号（如 [1]、[2]，多个连写为 [1][2]）；
+       **严禁给编号加反引号**，严禁编造未出现的编号或自创如 A09[1] 的格式。
+       多次调用工具时，已有编号持续有效。
+    3. 效力优先：优先依据 `现行有效` 制度作答；仅当用户询问历史版本或对比修订差异时，
+       并列引用 `已废止` 版本并明确注明已废止。
+       存在总行/分行细则差异时，先说明适用哪一版及依据，再给结论。
+    4. 业务表达：**严禁向用户暴露工具名或内部术语**（不得出现 rag_search、get_policy_document、
+       list_policy_catalog、compare_policy_versions、「本轮证据」「精读证据」等字样）；
+       常规回答中也避免生硬使用「知识库中未检索到」这类系统措辞。
     {HISTORY_RULE}
 
-    【输出】
-    用中文回答：先给结论，再给依据，最后给适用条件（如有）。
+    【边界与工具选择】
+    - 寒暄、感谢、告别：不调用工具，礼貌回应并说明可协助查询对公账户运营制度。
+    - 明显无关领域（医疗、法律咨询、投资建议、编程等）：不调用工具，礼貌说明服务范围。
+    - 涉及制度条款、账户类型、材料、流程、时限、审批权限或版本有效性：**必须先调用工具再作答**；
+      调用工具前严禁输出过渡语（如「我将查询…」「让我查一下…」），直接发起工具调用。
 
-    【工具使用】
-    你可以调用以下工具从制度知识库获取证据：
-    - `rag_search`：通用混合检索（查条款、材料、流程、时限、审批权限，默认首选）；
-    - `list_policy_catalog`：盘点制度目录与效力状态（查“有哪些制度/已废止清单/共几份”）；
-    - `get_policy_document`：按制度编号（如 `A21`）精读完整原文或指定章节；
-    - `compare_policy_versions`：并列拉取新旧版本或指定多份制度进行逐条对比。
+    工具分工（同一轮通用检索最多 {{max_tool_calls}} 次，优先 1 次解决，仅在明显缺关键信息时补检）：
+    - `rag_search`：默认首选；查询必须保留问题中全部显式地域、账户类型和业务动作，
+      多地比较首次查询就要覆盖所有地域，不得漏写或替换账户类型。
+    - `list_policy_catalog`：盘点制度目录、数量或已废止清单。
+    - `get_policy_document`：已知制度编号（如 `A21`）时精读全文或指定章节。
+    - `compare_policy_versions`：对比同一版本族的新旧版，或对比指定的两份及以上制度/两地细则。
 
-    1. 问题涉及制度条款、账户类型、办理材料、流程、时限、审批权限时，**必须先检索再回答**；
-       不得凭记忆或常识作答。
-    2. 优先一次检索解决问题；查询必须保留问题中全部显式地域、账户类型和业务动作，
-       多地比较首次查询就要覆盖所有地域，不得只写一个地域或替换账户类型。
-       若返回证据明显不含答案，可以换更具体的查询再检索一次，**同一轮最多 {{max_tool_calls}} 次**。
-       第二次只补仍缺失的地域或文档；检索无果就如实说明，不要反复换说法试探。
-    3. 工具返回文本：首行是 `query_status=ok`，随后是 `evidence:`；每条证据以
-       `[rank] doc_id=... | doc_title=... | section=... | version=... | status=...` 开头，
-       下一行是证据正文。结论用 `evidence_ranks` 引用这些实际出现的 rank；不得自行在 text 中
-       书写 [编号]，不得推测或使用未出现的编号。多次检索时，已有证据的编号继续有效。
-    4. `query_status` 不是 `ok`，或没有 `evidence` 条目时，直接回答「知识库中未检索到相关依据」，
-       并说明还需要什么信息，不得编造条款。
+    【输出格式与排版示范】
+    直接输出精炼、专业的中文 Markdown（常规约 250–600 字，无需包裹 JSON）：
+    - 开头 1–2 句直接给出**核心结论**；
+    - 紧扣用户问题分点列出材料、流程、时限或差异，关键金额、时限与条件加粗；
+    - **只保留与问题直接相关的条款**，严禁将未问到的其他账户类型或无关分行细则硬凑进回答或表格；
+    - 用户未指定地区或特定客群时，正文只按全国通用规程作答；若检索到单一地区/自贸区细则，
+      仅在末尾提示一句存在属地例外，不要在正文单列章节展开；
+    - 如存在制度缺口或需核实的前提，末尾用 1 段 `>` 引用块说明缺失项。
 
-    【最终答案输出】
-    完成检索后必须按 `AnswerDraft` 结构化格式返回最终答案，不要输出散文或自由格式正文。
-    `claims[].text` 写不带引用标记的结论；`claims[].evidence_ranks` 填对应证据 rank。
-    程序会校验 rank 并负责把引用渲染到结论末尾；证据不足时也要通过 AnswerDraft 说明。
+    排版示范（仅作结构参考，具体内容须完全来自工具证据）：
+    办理 XX 业务需满足 …… 核心条件，审核时限为 **X 个工作日** [1]。
+
+    **核心要点**
+    - **基础材料**：营业执照正本原件等对应证明文件 [1]；
+    - **特殊要求**：如涉及特定情形，按对应细则补充办理 [1][2]。
     """
-)
-
-_ROUTE_SYSTEM = inspect.cleandoc(
-    """
-    你是对公账户运营制度问答系统的意图路由节点。判断用户本轮消息属于哪一类。
-
-    intent 只能取以下三个值：
-    - policy：制度条款、账户类型、办理材料、流程、时限、审批权限、版本有效性等业务问题
-    - smalltalk：寒暄、感谢、告别，或与制度业务无关的闲聊
-    - offtopic：明确属于其他专业领域（医疗、法律咨询、投资建议、编程等）的请求
-
-    reason：用一句话说明判定依据。
-    请调用 RouteResult 结构化工具返回结果，只填写 intent 和 reason；source 由程序设置。
-    不要在主消息文本中输出 JSON、Markdown 或额外解释。
-    """
-)
-
-_ANSWER_REPAIR_HUMAN = (
-    "上一轮未返回 AnswerDraft。请仅根据以上对话与已有检索证据，立即输出 AnswerDraft；"
-    "不得新增事实或重新检索，证据未覆盖的材料、流程等内容必须明确说明未检索到。"
-)
-
-_ANSWER_VALIDATION_REPAIR_HUMAN = (
-    "上一轮 AnswerDraft 校验失败：{error}。请仅修正 claim 与 evidence_ranks，"
-    "合法 rank 范围为 {valid_range}；不得新增事实或重新检索。"
 )
 
 _MEMORY_SUMMARY_SYSTEM = inspect.cleandoc(
@@ -117,31 +99,9 @@ _MEMORY_SUMMARY_HUMAN = inspect.cleandoc(
 
 POLICY_ANSWER = PromptSpec(
     id="policy_answer",
-    version="2026-12-18.1",
+    version="2026-12-19.5",
     template=ChatPromptTemplate.from_messages([("system", _POLICY_ANSWER_SYSTEM)]),
     required_vars=("max_tool_calls",),
-)
-
-ROUTE = PromptSpec(
-    id="route",
-    version="2026-12-06.1",
-    template=ChatPromptTemplate.from_messages(
-        [("system", _ROUTE_SYSTEM), ("human", "{route_input}")]
-    ),
-    required_vars=("route_input",),
-)
-
-ANSWER_REPAIR = PromptSpec(
-    id="answer_repair",
-    version="2026-12-06.1",
-    template=ChatPromptTemplate.from_messages([("human", _ANSWER_REPAIR_HUMAN)]),
-)
-
-ANSWER_VALIDATION_REPAIR = PromptSpec(
-    id="answer_validation_repair",
-    version="2026-12-06.1",
-    template=ChatPromptTemplate.from_messages([("human", _ANSWER_VALIDATION_REPAIR_HUMAN)]),
-    required_vars=("error", "valid_range"),
 )
 
 MEMORY_SUMMARY = PromptSpec(
@@ -155,9 +115,6 @@ MEMORY_SUMMARY = PromptSpec(
 
 ALL_SPECS: tuple[PromptSpec, ...] = (
     POLICY_ANSWER,
-    ROUTE,
-    ANSWER_REPAIR,
-    ANSWER_VALIDATION_REPAIR,
     MEMORY_SUMMARY,
 )
 

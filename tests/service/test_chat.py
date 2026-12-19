@@ -7,7 +7,6 @@ import unittest
 from typing import cast
 from unittest.mock import AsyncMock, patch
 
-from src.agents.answer import AnswerValidationError
 from src.api.errors import RunCancelled, SessionBusy, SessionNotFound
 from src.infra.llm import build_chat_model
 from src.retrieval.bootstrap import build_retrieval_context
@@ -115,16 +114,16 @@ class ChatServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsInstance(events[-1][1], RuntimeError)
         self.assertFalse(access.is_claimed(tid))
 
-    async def test_answer_validation_error_has_no_token_event(self):
+    async def test_stream_error_before_tokens_releases_claim(self):
         async def boom(question: str, **kwargs):
-            raise AnswerValidationError("结构化答案校验失败")
+            raise ValueError("上游结构异常")
             yield
 
         with patch("src.services.chat.astream", boom):
             events = await self._events(ChatCommand("q", "t1"))
         # start 已经发出，随后直接 error：客户端能凭 start 里的 run_id 定位这次失败
         self.assertEqual([kind for kind, _ in events], ["start", "error"])
-        self.assertIsInstance(events[-1][1], AnswerValidationError)
+        self.assertIsInstance(events[-1][1], ValueError)
         self.assertFalse(access.is_claimed("t1"))
 
     async def test_cancel_mid_stream_ends_with_cancelled_event(self):

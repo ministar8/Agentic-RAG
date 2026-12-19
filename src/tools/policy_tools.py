@@ -6,11 +6,12 @@
 3. `compare_policy_versions`: 精准拉取同一版本族的新旧版本或指定多份制度进行逐条对比。
 
 三者均统一产出兼容 `EvidencePack` 的证据并合并进本轮 `evidence_recorder`，
-完整接入 `AnswerDraft` 100% 引文校验与前端条款溯源抽屉。
+统一接续编号并完整接入后置引用核验与前端条款溯源抽屉。
 """
 
 from __future__ import annotations
 
+import re
 import time
 from collections import defaultdict
 from typing import Any, cast
@@ -51,6 +52,10 @@ from src.tools.contracts import (
 _DOC_READ_BUDGET_TOKENS = 4500
 _COMPARE_BUDGET_TOKENS = 6000
 _CATALOG_MAX_DOCS = 20
+_COMPARE_MAX_DOCS = 4
+
+_SPLIT_SEP_RE = re.compile(r"[\s,，、/|]+")
+_SPLIT_COMPARE_RE = re.compile(r"[\s,，、/|]+|(?:vs|VS|对比|比较|区别|差异|与|和|及)")
 
 
 class ListCatalogInput(BaseModel):
@@ -172,6 +177,130 @@ def _group_chunks_by_doc(meta: dict[str, ChunkRow]) -> dict[str, list[ChunkRow]]
     return by_doc
 
 
+def _doc_sections(rows: list[ChunkRow], *, limit: int = 8) -> list[str]:
+    """按出现顺序去重提取文档章节标题，最多保留 `limit` 个。"""
+    seen: list[str] = []
+    for row in rows:
+        sec = str(row.get("section") or "").strip()
+        if sec and sec not in seen:
+            seen.append(sec)
+            if len(seen) >= limit:
+                break
+    return seen
+
+
+def _omitted_sections_note(rows: list[ChunkRow], included_chunk_ids: set[str]) -> str:
+    """生成因 token 预算截断而未展开章节的显式提示；无截断时返回空串。"""
+    omitted = [r for r in rows if r["chunk_id"] not in included_chunk_ids]
+    if not omitted:
+        return ""
+    sections = _doc_sections(omitted, limit=6)
+    if sections:
+        suffix = (
+            "等" if len({str(r.get("section") or "").strip() for r in omitted} - {""}) > 6 else ""
+        )
+        sec_part = f"（涉及章节：{'、'.join(sections)}{suffix}）"
+    else:
+        sec_part = ""
+    return (
+        f"注意：受篇幅上限限制，另有 {len(omitted)} 个文本块未展开{sec_part}，"
+        "如需精读请指定 section 参数。"
+    )
+
+
+def _select_compare_doc_ids(
+    by_doc: dict[str, list[ChunkRow]],
+    clean_target: str,
+    requested_ids: list[str],
+) -> list[str]:
+    """解析待对比的制度编号列表，兼容版本族、显式多编号与跨地域/多主体对比查询。"""
+    if requested_ids:
+        return list(dict.fromkeys(did for did in requested_ids if did in by_doc))[
+            :_COMPARE_MAX_DOCS
+        ]
+    if not clean_target:
+        return []
+
+    upper = clean_target.upper()
+    if upper in by_doc:
+        fam = str(by_doc[upper][0].get("family") or "").strip()
+        if fam:
+            fam_docs = sorted(
+                d for d, rs in by_doc.items() if str(rs[0].get("family") or "") == fam
+            )
+            return fam_docs[:_COMPARE_MAX_DOCS]
+        return [upper]
+
+    # 1. 先按空白/标点分词：若包含 >=2 个显式文档编号，直接采用
+    raw_tokens = [t for t in _SPLIT_SEP_RE.split(clean_target) if t]
+    id_hits = list(dict.fromkeys(t.upper() for t in raw_tokens if t.upper() in by_doc))
+    if len(id_hits) >= 2:
+        return id_hits[:_COMPARE_MAX_DOCS]
+
+    # 2. 尝试单文档/同版本族的严格 AND 匹配
+    tokens = [t.lower() for t in raw_tokens]
+    matched_fams: set[str] = set()
+    title_hits: list[str] = []
+    for did in sorted(by_doc):
+        first = by_doc[did][0]
+        fam = str(first.get("family") or "")
+        title = str(first.get("doc_title") or "")
+        hay = f"{did} {title} {fam}".lower()
+        if tokens and all(tok in hay for tok in tokens):
+            title_hits.append(did)
+            if fam:
+                matched_fams.add(fam)
+    if matched_fams:
+        fam_docs = sorted(
+            d for d, rs in by_doc.items() if str(rs[0].get("family") or "") in matched_fams
+        )
+        return list(dict.fromkeys([*fam_docs, *title_hits]))[:_COMPARE_MAX_DOCS]
+    if title_hits:
+        return title_hits[:_COMPARE_MAX_DOCS]
+
+    # 3. 严格 AND 无命中时，再按中文对比连接词拆词，支持“北京 深圳 临时户”“A02与A09”等跨文档对比
+    cmp_tokens = [t for t in _SPLIT_COMPARE_RE.split(clean_target) if t]
+    cmp_id_hits = list(dict.fromkeys(t.upper() for t in cmp_tokens if t.upper() in by_doc))
+    if len(cmp_id_hits) >= 2:
+        return cmp_id_hits[:_COMPARE_MAX_DOCS]
+
+    lower_cmp_tokens = list(dict.fromkeys(t.lower() for t in cmp_tokens))
+    if len(lower_cmp_tokens) < 2:
+        return []
+
+    candidates: list[tuple[str, set[str], bool]] = []
+    for did in sorted(by_doc):
+        first = by_doc[did][0]
+        fam = str(first.get("family") or "")
+        title = str(first.get("doc_title") or "")
+        status = str(first.get("status") or "")
+        hay = f"{did} {title} {fam}".lower()
+        matched = {tok for tok in lower_cmp_tokens if tok in hay}
+        if matched:
+            candidates.append((did, matched, status == "现行有效"))
+
+    selected: list[str] = []
+    covered: set[str] = set()
+    remaining = list(candidates)
+    while remaining and len(selected) < _COMPARE_MAX_DOCS:
+        best_idx = -1
+        best_key: tuple[int, int, int, str] | None = None
+        for idx, (did, matched, is_active) in enumerate(remaining):
+            new_hits = len(matched - covered)
+            if new_hits == 0:
+                continue
+            key = (-new_hits, -len(matched), 0 if is_active else 1, did)
+            if best_key is None or key < best_key:
+                best_key = key
+                best_idx = idx
+        if best_idx < 0:
+            break
+        did, matched, _ = remaining.pop(best_idx)
+        selected.append(did)
+        covered.update(matched)
+    return selected
+
+
 def _check_structured_budget(
     config: RunnableConfig | None,
     *,
@@ -254,14 +383,16 @@ def _finalize_tool_pack(
     *,
     header_lines: list[str],
     empty_hint: str,
+    footer_note: str = "",
 ) -> tuple[str, EvidencePack]:
     """合并本轮累计证据并格式化模型可读输出。"""
+    tail = [footer_note] if footer_note else []
     evidence_recorder = _evidence_recorder(config)
     if evidence_recorder is None:
         if not pack["evidence"]:
             return "\n".join([*header_lines, empty_hint]), pack
         body = render_evidence_items(pack["evidence"])
-        return "\n".join([*header_lines, "evidence:", body]), pack
+        return "\n".join([*header_lines, "evidence:", body, *tail]), pack
 
     existing = _unique_evidence(evidence_recorder)
     numbered = _new_unique_pack(pack, existing)
@@ -271,18 +402,22 @@ def _finalize_tool_pack(
         return "\n".join([*header_lines, empty_hint]), cumulative
     if not numbered["evidence"]:
         return (
-            "\n".join([*header_lines, "相关制度原文已在本轮此前证据中提供，请直接引用已有编号。"]),
+            "\n".join(
+                [*header_lines, "相关制度原文已在本轮此前证据中提供，请直接引用已有编号。", *tail]
+            ),
             cumulative,
         )
-    return "\n".join([*header_lines, "evidence:", render_evidence_items(numbered["evidence"])]), (
-        cumulative
+    return (
+        "\n".join([*header_lines, "evidence:", render_evidence_items(numbered["evidence"]), *tail]),
+        cumulative,
     )
 
 
 async def alist_policy_catalog(
     keyword: str = "",
     status: str = "",
-    config: RunnableConfig | None = None,
+    *,
+    config: RunnableConfig,
 ) -> tuple[str, EvidencePack | None]:
     """按关键词与效力状态盘点知识库制度目录，返回汇总表与首块证据。"""
     started = time.perf_counter()
@@ -320,34 +455,58 @@ async def alist_policy_catalog(
 
         shown = matched_docs[:_CATALOG_MAX_DOCS]
         rep_rows = [rows[0] for _, rows in shown]
+        # 目录盘点只向模型渲染紧凑元信息行（不灌入 20 份全文首块），
+        # 但 artifact 仍保留全部代表块以支持前端溯源抽屉与引用核验。
+        catalog_budget = max(
+            _DOC_READ_BUDGET_TOKENS,
+            sum(est_tokens(r["text"]) for r in rep_rows) + 1,
+        )
         pack = _pack_from_rows(
             store,
             rep_rows,
             raw_query=query_desc,
-            budget_tokens=_DOC_READ_BUDGET_TOKENS,
+            budget_tokens=catalog_budget,
         )
         _record_tool_ok(rec, "list_policy_catalog", query_desc, pack, started)
 
+        evidence_recorder = _evidence_recorder(config)
+        if evidence_recorder is not None:
+            existing = _unique_evidence(evidence_recorder)
+            numbered = _new_unique_pack(pack, existing)
+            evidence_recorder.append(numbered)
+            cumulative = merge_evidence_packs(evidence_recorder)
+        else:
+            cumulative = pack
+
+        rank_by_chunk = {item["chunk_id"]: item["rank"] for item in cumulative["evidence"]}
         header = [
             f"query_status={pack['query_status']}",
             f"共匹配 {len(matched_docs)} 份制度文档"
             + (f"（展示前 {len(shown)} 份）" if len(matched_docs) > len(shown) else "")
-            + "：",
+            + "（如需查阅具体条款，可调用 get_policy_document 精读）：",
         ]
+        if not shown:
+            return "\n".join([*header, "未找到符合条件的制度文档。"]), cumulative
+
+        lines = [*header, "evidence:"]
         for doc_id, rows in shown:
             first = rows[0]
+            rank = rank_by_chunk.get(first["chunk_id"], "?")
+            fields = [
+                f"doc_id={doc_id}",
+                f"doc_title={first.get('doc_title', '')}",
+                f"version={first.get('version', '')}",
+                f"status={first.get('status', '')}",
+            ]
             fam = str(first.get("family") or "")
-            fam_str = f" | 族={fam}" if fam else ""
-            header.append(
-                f"- {doc_id} | {first.get('doc_title', '')} | "
-                f"{first.get('version', '')} | {first.get('status', '')}{fam_str} | {len(rows)}块"
-            )
-        return _finalize_tool_pack(
-            pack,
-            config,
-            header_lines=header,
-            empty_hint="未找到符合条件的制度文档。",
-        )
+            if fam:
+                fields.append(f"族={fam}")
+            fields.append(f"{len(rows)}块")
+            sections = _doc_sections(rows, limit=5)
+            if sections:
+                fields.append(f"章节={'、'.join(sections)}")
+            lines.append(f"[{rank}] " + " | ".join(fields))
+        return "\n".join(lines), cumulative
     except Exception as e:
         _record_tool_fail(rec, "list_policy_catalog", query_desc, e, started)
         raise
@@ -356,7 +515,8 @@ async def alist_policy_catalog(
 async def aget_policy_document(
     doc_id: str,
     section: str = "",
-    config: RunnableConfig | None = None,
+    *,
+    config: RunnableConfig,
 ) -> tuple[str, EvidencePack | None]:
     """按文档编号精读制度全文或指定章节。"""
     started = time.perf_counter()
@@ -372,17 +532,21 @@ async def aget_policy_document(
     try:
         store = await _resolve_store(config)
         by_doc = _group_chunks_by_doc(store.metadata())
-        rows = by_doc.get(clean_id, [])
-        if rows and clean_sec:
+        all_rows = by_doc.get(clean_id, [])
+        rows = all_rows
+        section_missed = False
+        if all_rows and clean_sec:
             sec_lower = clean_sec.lower()
             filtered = [
                 r
-                for r in rows
+                for r in all_rows
                 if sec_lower in str(r.get("section") or "").lower()
                 or sec_lower in str(r.get("text") or "").lower()
             ]
             if filtered:
                 rows = filtered
+            else:
+                section_missed = True
 
         pack = _pack_from_rows(
             store,
@@ -400,13 +564,21 @@ async def aget_policy_document(
                 f"文档精读：{clean_id}《{first.get('doc_title', '')}》"
                 f"（{first.get('version', '')} / {first.get('status', '')}，共 {len(rows)} 块）",
             ]
+            if section_missed:
+                avail = _doc_sections(all_rows, limit=8)
+                avail_hint = f"（可选章节：{'、'.join(avail)}）" if avail else ""
+                header.append(
+                    f"提示：未匹配到章节关键词「{clean_sec}」，已按原文顺序返回全文{avail_hint}。"
+                )
         else:
             header = [f"query_status={pack['query_status']}"]
+        footer_note = _omitted_sections_note(rows, {item["chunk_id"] for item in pack["evidence"]})
         return _finalize_tool_pack(
             pack,
             config,
             header_lines=header,
             empty_hint=f"知识库中未找到编号为 {clean_id} 的制度文档。",
+            footer_note=footer_note,
         )
     except Exception as e:
         _record_tool_fail(rec, "get_policy_document", query_desc, e, started)
@@ -416,7 +588,8 @@ async def aget_policy_document(
 async def acompare_policy_versions(
     target: str = "",
     doc_ids: list[str] | None = None,
-    config: RunnableConfig | None = None,
+    *,
+    config: RunnableConfig,
 ) -> tuple[str, EvidencePack | None]:
     """精准拉取同一版本族的新旧版本或指定多份制度进行结构化对照。"""
     started = time.perf_counter()
@@ -432,49 +605,8 @@ async def acompare_policy_versions(
     try:
         store = await _resolve_store(config)
         by_doc = _group_chunks_by_doc(store.metadata())
+        selected_ids = _select_compare_doc_ids(by_doc, clean_target, requested_ids)
 
-        selected_ids: list[str] = []
-        if requested_ids:
-            for did in requested_ids:
-                if did in by_doc and did not in selected_ids:
-                    selected_ids.append(did)
-        elif clean_target:
-            upper = clean_target.upper()
-            if upper in by_doc:
-                # 传入单个 doc_id：自动拉取其同版本族全部文档
-                fam = str(by_doc[upper][0].get("family") or "").strip()
-                if fam:
-                    selected_ids = sorted(
-                        d for d, rs in by_doc.items() if str(rs[0].get("family") or "") == fam
-                    )
-                else:
-                    selected_ids = [upper]
-            else:
-                tokens = [t.lower() for t in clean_target.split() if t.strip()]
-                # 优先按版本族或标题匹配
-                matched_fams: set[str] = set()
-                title_hits: list[str] = []
-                for did in sorted(by_doc):
-                    first = by_doc[did][0]
-                    fam = str(first.get("family") or "")
-                    title = str(first.get("doc_title") or "")
-                    hay = f"{did} {title} {fam}".lower()
-                    if all(tok in hay for tok in tokens):
-                        title_hits.append(did)
-                        if fam:
-                            matched_fams.add(fam)
-                if matched_fams:
-                    fam_docs = sorted(
-                        d
-                        for d, rs in by_doc.items()
-                        if str(rs[0].get("family") or "") in matched_fams
-                    )
-                    selected_ids = list(dict.fromkeys([*fam_docs, *title_hits]))
-                else:
-                    selected_ids = title_hits
-
-        # 限制最多对比 4 份文档，确保每份都能装入完整核心条款
-        selected_ids = selected_ids[:4]
         combined_rows: list[ChunkRow] = []
         if selected_ids:
             # 轮转优先装入每份文档的首块，再按文档补齐其余块，避免首份文档耗尽预算
@@ -502,11 +634,15 @@ async def acompare_policy_versions(
                     f"- {did} | {first.get('doc_title', '')} | "
                     f"版本={first.get('version', '')} | 状态={first.get('status', '')}"
                 )
+        footer_note = _omitted_sections_note(
+            combined_rows, {item["chunk_id"] for item in pack["evidence"]}
+        )
         return _finalize_tool_pack(
             pack,
             config,
             header_lines=header,
             empty_hint=f"未找到与 {clean_target or requested_ids} 匹配的可对比制度文档。",
+            footer_note=footer_note,
         )
     except Exception as e:
         _record_tool_fail(rec, "compare_policy_versions", query_desc, e, started)

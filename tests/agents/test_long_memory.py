@@ -12,14 +12,11 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import Field
 
-from src.agents.answer import AnswerClaim, AnswerDraft
 from src.agents.contracts import HistoryItem
 from src.agents.graph import build_graph
 from src.agents.messages import project_turn_evidence
 from src.agents.nodes import OFFTOPIC_REPLY, SMALLTALK_REPLY
 from src.agents.policy_node import make_policy_node
-from src.agents.route_node import make_route_node
-from src.agents.router import RouteResult
 from src.agents.summarize import (
     build_fallback_summary,
     collect_overflow_turns,
@@ -346,10 +343,8 @@ class LongMemoryIntegrationTests(unittest.IsolatedAsyncioTestCase):
                         ToolMessage(
                             content="本轮证据", tool_call_id="r2", name="rag_search", artifact=PACK
                         ),
+                        AIMessage(content="一般户需基本户信息。[1]"),
                     ],
-                    "structured_response": AnswerDraft(
-                        claims=[AnswerClaim(text="一般户需基本户信息。", evidence_ranks=[1])]
-                    ),
                 }
 
         history_messages: list[BaseMessage] = [
@@ -362,7 +357,7 @@ class LongMemoryIntegrationTests(unittest.IsolatedAsyncioTestCase):
             AIMessage(content="需营业执照[1]。"),
             HumanMessage(content="那一般户呢？"),
         ]
-        node = make_policy_node(Policy(), StubChat())  # type: ignore[arg-type]
+        node = make_policy_node(Policy(), model=StubChat())  # type: ignore[arg-type]
         out = await node(
             {"messages": history_messages, "summary": "客户在北京设立子公司。"},
             {},
@@ -378,30 +373,6 @@ class LongMemoryIntegrationTests(unittest.IsolatedAsyncioTestCase):
             [m.text for m in sent if isinstance(m, HumanMessage)],
             ["基本户怎么开？", "那一般户呢？"],
         )
-
-    async def test_route_node_forwards_summary_to_router_context(self):
-        seen_contexts: list[str] = []
-
-        async def fake_route(question, model, *, context=""):
-            seen_contexts.append(context)
-            return RouteResult(intent="policy", reason="承接历史")
-
-        node = make_route_node(StubChat())
-        with patch("src.agents.route_node.route", new=AsyncMock(side_effect=fake_route)):
-            await node(
-                {
-                    "messages": [
-                        HumanMessage(content="基本户开立"),
-                        AIMessage(content="需要营业执照"),
-                        HumanMessage(content="它变更要多久？"),
-                    ],
-                    "summary": "客户此前明确主体为上海分公司。",
-                },
-                {},
-            )
-        self.assertEqual(len(seen_contexts), 1)
-        self.assertIn("更早对话摘要：客户此前明确主体为上海分公司。", seen_contexts[0])
-        self.assertIn("用户：基本户开立", seen_contexts[0])
 
     async def test_multiturn_graph_rolls_summary_strips_history_and_keeps_full_evidence(self):
         checkpointer = InMemorySaver()
@@ -459,64 +430,6 @@ class LongMemoryIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(projected), 6)
         for row in projected:
             self.assertEqual(len(row.get("evidence", [])), 2)
-
-    async def test_multiturn_graph_excludes_smalltalk_from_memory_and_summary(self):
-        checkpointer = InMemorySaver()
-        model = RecordingChat()
-        graph = build_graph(model, checkpointer)
-        config = {"configurable": {"thread_id": "filter-smalltalk-thread"}}
-
-        # 3 轮业务（每轮约 20 tokens）穿插 2 轮寒暄；trigger=55 / keep=40 / min_recent=2：
-        # 前 2 轮业务（~40 < 55）与 2 轮寒暄均不触发摘要；第 5 轮（~60 >= 55）触发压第 1 轮
-        inputs = ["第1轮基本户问题", "你好", "第2轮一般户问题", "谢谢", "第3轮销户问题"]
-        with (
-            patch.object(C, "MEMORY_TRIGGER_TOKENS", 55),
-            patch.object(C, "MEMORY_KEEP_TOKENS", 40),
-            patch.object(C, "MEMORY_MIN_RECENT_TURNS", 2),
-            patch.object(C, "MEMORY_SUMMARY_ENABLED", True),
-            patch("src.tools.agent_tools.aretrieve", new=AsyncMock(return_value=PACK)),
-        ):
-            for idx, q in enumerate(inputs, start=1):
-                out = await graph.ainvoke(
-                    {"messages": [HumanMessage(content=q)]},
-                    {
-                        "configurable": {
-                            "thread_id": "filter-smalltalk-thread",
-                            "trace_recorder": [],
-                        }
-                    },
-                )
-                if idx <= 4:
-                    # 第 1~4 轮中只有 2 轮业务（1/3），未达高水位且寒暄不计 token，不触发摘要
-                    self.assertEqual(out.get("summary", ""), "")
-                    self.assertEqual(out.get("summarized_turn", 0), 0)
-                    self.assertEqual(model.summary_inputs, [])
-                else:
-                    # 第 5 轮结束后业务累计超 55 tokens，保底留最近 2 轮业务（3/5），仅第 1 轮进摘要
-                    self.assertEqual(out.get("summarized_turn"), 1)
-                    self.assertTrue(out.get("summary"))
-
-        # 第 5 轮进入 policy 时（第 3 次业务首呼），模型应看到第 1/3/5 轮业务问题，不含「你好/谢谢」
-        turn5_first_call = model.policy_inputs[4]
-        self.assertEqual(
-            [m.text for m in turn5_first_call if m.type == "human"],
-            ["第1轮基本户问题", "第2轮一般户问题", "第3轮销户问题"],
-        )
-        # 仅触发 1 次摘要，且输入中不含寒暄
-        self.assertEqual(len(model.summary_inputs), 1)
-        summary_prompt_text = "\n".join(m.text for m in model.summary_inputs[0])
-        self.assertIn("第1轮基本户问题", summary_prompt_text)
-        self.assertNotIn("你好", summary_prompt_text)
-        self.assertNotIn("谢谢", summary_prompt_text)
-
-        # 但完整会话历史 turns 仍保留全部 5 轮（含 route 标记），前端历史页完整可见
-        snapshot = await graph.aget_state(config)
-        all_turns = snapshot.values["turns"]
-        self.assertEqual(len(all_turns), 5)
-        self.assertEqual(
-            [t.get("route") for t in all_turns],
-            ["policy", "smalltalk", "policy", "smalltalk", "policy"],
-        )
 
 
 if __name__ == "__main__":

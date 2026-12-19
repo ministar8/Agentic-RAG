@@ -246,6 +246,151 @@ class PolicyToolsTests(unittest.TestCase):
         self.assertEqual(cmp_in.target, "")
         self.assertEqual(cmp_in.doc_ids, [])
 
+    def test_structured_tools_inject_runnable_config_via_langchain_ainvoke(self):
+        """回归：经 StructuredTool.ainvoke 调用时必须注入 config，防止编号重置与丢 trace。"""
+        from langchain_core.tools.base import _get_runnable_config_param
+
+        from src.tools.agent_tools import rag_search
+        from src.tools.policy_tools import (
+            compare_policy_versions,
+            get_policy_document,
+            list_policy_catalog,
+        )
+
+        for tool in (rag_search, list_policy_catalog, get_policy_document, compare_policy_versions):
+            self.assertEqual(_get_runnable_config_param(tool.coroutine), "config")
+
+        cfg, trace, ev_rec = self._config()
+
+        async def _run() -> None:
+            msg1 = await get_policy_document.ainvoke(
+                {
+                    "name": "get_policy_document",
+                    "args": {"doc_id": "A02", "section": "审批"},
+                    "id": "c1",
+                    "type": "tool_call",
+                },
+                config=cfg,
+            )
+            msg2 = await get_policy_document.ainvoke(
+                {
+                    "name": "get_policy_document",
+                    "args": {"doc_id": "A09"},
+                    "id": "c2",
+                    "type": "tool_call",
+                },
+                config=cfg,
+            )
+            self.assertIn("[1]", str(msg1.content))
+            self.assertIn("[2]", str(msg2.content))
+            self.assertEqual(len(ev_rec), 2)
+            self.assertEqual(
+                [t["node"] for t in trace], ["get_policy_document", "get_policy_document"]
+            )
+            self.assertEqual(msg2.artifact["sources"], ["A02", "A09"])
+
+        asyncio.run(_run())
+
+    def test_list_policy_catalog_renders_compact_metadata_without_raw_body_dump(self):
+        cfg, _, _ = self._config()
+
+        async def _run() -> None:
+            text, pack = await alist_policy_catalog(keyword="成都 工程款", config=cfg)
+            assert pack is not None
+            self.assertIn("[1] doc_id=A02", text)
+            self.assertIn("[2] doc_id=A05", text)
+            self.assertIn("章节=一、适用范围、二、审批部门", text)
+            # 模型侧文本不再倾倒首块正文，artifact 仍保留完整正文用于溯源抽屉
+            self.assertNotIn("单笔支付限额 300 万元", text)
+            self.assertIn("单笔支付限额 300 万元", pack["evidence"][0]["content"])
+
+            # 再次调用时复用既有全局编号，不重复编号
+            text_again, pack_again = await alist_policy_catalog(status="已废止", config=cfg)
+            assert pack_again is not None
+            self.assertIn("[2] doc_id=A05", text_again)
+            self.assertEqual(len(pack_again["evidence"]), 2)
+
+        asyncio.run(_run())
+
+    def test_get_policy_document_reports_section_miss_and_budget_truncation(self):
+        from unittest.mock import patch
+
+        cfg, _, _ = self._config()
+
+        async def _run() -> None:
+            text, pack = await aget_policy_document("A02", section="不存在的章节", config=cfg)
+            assert pack is not None
+            self.assertIn("未匹配到章节关键词「不存在的章节」", text)
+            self.assertIn("可选章节：一、适用范围、二、审批部门", text)
+            self.assertEqual(len(pack["evidence"]), 2)
+
+            cfg2, _, _ = self._config()
+            with patch("src.tools.policy_tools._DOC_READ_BUDGET_TOKENS", 1):
+                trunc_text, trunc_pack = await aget_policy_document("A02", config=cfg2)
+            assert trunc_pack is not None
+            self.assertEqual(len(trunc_pack["evidence"]), 1)
+            self.assertIn("另有 1 个文本块未展开", trunc_text)
+            self.assertIn("二、审批部门", trunc_text)
+
+        asyncio.run(_run())
+
+    def test_compare_policy_versions_supports_multi_region_and_inline_doc_ids(self):
+        rows = [
+            *_sample_rows(),
+            cast(
+                ChunkRow,
+                {
+                    "chunk_id": "A12#001",
+                    "doc_id": "A12",
+                    "doc_title": "深圳工程款专用账户规程",
+                    "status": "现行有效",
+                    "version": "V2.0",
+                    "family": "深圳工程款",
+                    "section": "一、适用范围",
+                    "section_span": ["一、适用范围"],
+                    "dup_group": "",
+                    "is_template": False,
+                    "char_len": 30,
+                    "page_start": 1,
+                    "text": "深圳现行版：单笔支付限额 500 万元。",
+                },
+            ),
+        ]
+        store = CorpusStore(rows)
+        ctx = RetrievalContext(
+            store=store,
+            embedder=cast(Any, None),
+            vectorstore=cast(Any, None),
+            reranker=cast(Any, None),
+        )
+
+        async def _run() -> None:
+            cfg1: RunnableConfig = {
+                "configurable": {"retrieval_context": ctx, "evidence_recorder": []}
+            }
+            text, pack = await acompare_policy_versions(target="成都 深圳 工程款", config=cfg1)
+            assert pack is not None
+            self.assertIn("版本/制度对比清单（共 2 份）", text)
+            self.assertEqual(pack["sources"], ["A02", "A12"])
+
+            cfg2: RunnableConfig = {
+                "configurable": {"retrieval_context": ctx, "evidence_recorder": []}
+            }
+            text2, pack2 = await acompare_policy_versions(target="A02与A12", config=cfg2)
+            assert pack2 is not None
+            self.assertEqual(pack2["sources"], ["A02", "A12"])
+            self.assertIn("A12", text2)
+
+            cfg3: RunnableConfig = {
+                "configurable": {"retrieval_context": ctx, "evidence_recorder": []}
+            }
+            text3, pack3 = await acompare_policy_versions(target="成都和深圳工程款", config=cfg3)
+            assert pack3 is not None
+            self.assertEqual(pack3["sources"], ["A02", "A12"])
+            self.assertIn("深圳工程款专用账户规程", text3)
+
+        asyncio.run(_run())
+
 
 if __name__ == "__main__":
     unittest.main()

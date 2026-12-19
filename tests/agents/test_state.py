@@ -31,7 +31,6 @@ from src.agents.messages import (
     last_human_text,
     latest_evidence_pack,
     project_turn_evidence,
-    recent_dialogue_context,
     turn_tokens,
 )
 from src.agents.nodes import OFFTOPIC_REPLY, SMALLTALK_REPLY
@@ -168,108 +167,6 @@ class MessageBoundaryTests(unittest.TestCase):
         self.assertIsNone(latest_evidence_pack(messages))
         self.assertEqual(last_answer_text(current_turn_messages(messages)), "")
         self.assertEqual(last_human_text(messages), "")
-
-    def test_recent_dialogue_context_excludes_tools_and_current_question(self):
-        messages = [
-            HumanMessage(content="基本户怎么开？"),
-            AIMessage(
-                content="",
-                tool_calls=[{"name": "rag_search", "args": {}, "id": "call-1"}],
-            ),
-            ToolMessage(content="内部证据", tool_call_id="call-1", name="rag_search"),
-            AIMessage(content="需要营业执照。"),
-            HumanMessage(content="那材料呢？"),
-        ]
-        context = recent_dialogue_context(messages)
-        self.assertEqual(context, "用户：基本户怎么开？\n助手：需要营业执照。")
-        self.assertNotIn("内部证据", context)
-        self.assertNotIn("那材料呢", context)
-
-    def test_recent_dialogue_context_limits_turns_and_characters(self):
-        messages = []
-        for index in range(4):
-            messages.extend([HumanMessage(content=f"q{index}"), AIMessage(content=f"a{index}")])
-        context = recent_dialogue_context(messages, n=2, max_chars=2000)
-        self.assertNotIn("q0", context)
-        self.assertIn("q1", context)
-        self.assertIn("q2", context)
-        limited = recent_dialogue_context(messages, n=2, max_chars=12)
-        self.assertLessEqual(len(limited), 12)
-        self.assertEqual(limited, "用户：q2\n助手：a2")
-
-    def test_recent_dialogue_context_preserves_question_and_prefix_for_long_answer(self):
-        messages = [
-            HumanMessage(content="企业开立基本户要什么材料？"),
-            AIMessage(content="需提供营业执照原件与法定代表人身份证件。" + "补充说明" * 700),
-            HumanMessage(content="那变更呢？"),
-        ]
-        context = recent_dialogue_context(messages, max_chars=100)
-        self.assertLessEqual(len(context), 100)
-        self.assertTrue(
-            context.startswith("用户：企业开立基本户要什么材料？\n助手：需提供营业执照")
-        )
-        self.assertTrue(context.endswith("…"))
-
-    def test_recent_dialogue_context_rejects_non_positive_or_bool_limits(self):
-        messages = [HumanMessage(content="q1"), AIMessage(content="a1"), HumanMessage(content="q2")]
-        for bad in (0, -10, False, True):
-            with self.subTest(max_chars=bad), self.assertRaises(ValueError):
-                recent_dialogue_context(messages, max_chars=bad)  # type: ignore[arg-type]
-        for bad_n in (0, -1, False, True):
-            with self.subTest(n=bad_n), self.assertRaises(ValueError):
-                recent_dialogue_context(messages, n=bad_n)  # type: ignore[arg-type]
-
-    def test_recent_dialogue_context_requires_two_user_turns(self):
-        self.assertEqual(recent_dialogue_context([]), "")
-        self.assertEqual(recent_dialogue_context([HumanMessage(content="只有一个问题")]), "")
-
-    def test_recent_dialogue_context_prepends_summary_within_budget(self):
-        messages = [
-            HumanMessage(content="基本户怎么开？"),
-            AIMessage(content="需要营业执照。"),
-            HumanMessage(content="那一般户呢？"),
-        ]
-        context = recent_dialogue_context(
-            messages, max_chars=200, summary="客户公司注册在北京，前期咨询过基本户。"
-        )
-        self.assertTrue(context.startswith("更早对话摘要：客户公司注册在北京"))
-        self.assertIn("用户：基本户怎么开？\n助手：需要营业执照。", context)
-        self.assertLessEqual(len(context), 200)
-
-        # 预算紧张时优先保住最近轮次，不强行挤掉近期问答
-        tight = recent_dialogue_context(
-            messages, max_chars=24, summary="很长很长的更早对话摘要内容"
-        )
-        self.assertLessEqual(len(tight), 24)
-        self.assertIn("基本户怎么开？", tight)
-        self.assertNotIn("更早对话摘要：", tight)
-
-    def test_recent_dialogue_context_skips_smalltalk_and_offtopic_turns(self):
-        messages = [
-            HumanMessage(content="北京基本户材料"),
-            AIMessage(content="需要营业执照。"),
-            HumanMessage(content="谢谢"),
-            AIMessage(content=SMALLTALK_REPLY, additional_kwargs={"route": "smalltalk"}),
-            HumanMessage(content="帮我写个爬虫"),
-            AIMessage(content=OFFTOPIC_REPLY),  # 模拟旧 checkpoint 无 route 标记的固定拒答
-            HumanMessage(content="那变更呢？"),
-        ]
-        context = recent_dialogue_context(messages, n=2, max_chars=500)
-        self.assertEqual(context, "用户：北京基本户材料\n助手：需要营业执照。")
-        self.assertNotIn("谢谢", context)
-        self.assertNotIn("爬虫", context)
-
-        # 全部历史均为闲聊时回落到摘要（无摘要则为空串）
-        only_smalltalk = [
-            HumanMessage(content="你好"),
-            AIMessage(content=SMALLTALK_REPLY, additional_kwargs={"route": "smalltalk"}),
-            HumanMessage(content="开户流程"),
-        ]
-        self.assertEqual(recent_dialogue_context(only_smalltalk), "")
-        self.assertEqual(
-            recent_dialogue_context(only_smalltalk, summary="客户位于上海。", max_chars=100),
-            "更早对话摘要：客户位于上海。",
-        )
 
     def test_latest_evidence_pack_ignores_other_tools_and_non_dict_artifacts(self):
         messages = [

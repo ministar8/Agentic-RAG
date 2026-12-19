@@ -1,4 +1,4 @@
-"""端到端流转测试：build_graph 全路径（路由 → policy → finalize）与 astream 事件过滤。"""
+"""端到端流转测试：build_graph 单循环路径（policy → finalize）与 astream 事件过滤。"""
 
 from __future__ import annotations
 
@@ -16,15 +16,9 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from src.agents.contracts import AgentMeta
 from src.agents.finalize_node import _record_trace, finalize_node
-from src.agents.graph import _next_branch, build_graph
+from src.agents.graph import build_graph
 from src.agents.messages import last_answer_text
-from src.agents.nodes import OFFTOPIC_REPLY, SMALLTALK_REPLY
 from src.agents.response import ChatResponse, empty_response, to_response
-from src.agents.route_node import make_route_node
-from src.agents.router import (
-    ROUTE_PROMPT_SHA,
-    RouteResult,
-)
 from src.agents.run import arun, astream
 from src.infra import settings as C
 from src.infra.llm import StubChat
@@ -32,7 +26,7 @@ from src.memory.sessions import list_sessions
 from src.prompts.templates import POLICY_ANSWER
 from src.retrieval.bootstrap import build_retrieval_context
 from src.retrieval.chain import PRODUCT_TIER
-from src.tools.agent_tools import apolicy_search
+from src.tools.agent_tools import AGENT_GROUP_DOCS, apolicy_search
 from src.tools.contracts import (
     RouteTrace,
     ToolErrorRecord,
@@ -42,47 +36,10 @@ from src.tools.contracts import (
     ToolTrace,
     TraceRecorder,
 )
-from tests.agents._fakes import PACK, FakeRouter, FreeTextChat, NoToolChat, RecordingChat
+from tests.agents._fakes import PACK, NoToolChat, RecordingChat
 
 
 class FlowTests(unittest.IsolatedAsyncioTestCase):
-    async def test_smalltalk_branch_uses_fixed_reply_without_retrieval(self):
-        routed = AsyncMock(return_value=RouteResult(intent="smalltalk", reason="闲聊"))
-        with (
-            patch("src.agents.route_node.route", new=routed),
-            patch("src.tools.agent_tools.aretrieve", new=AsyncMock()) as retrieve,
-        ):
-            out = await build_graph(StubChat()).ainvoke(
-                {"messages": [HumanMessage(content="今天天气不错")]}
-            )
-        self.assertEqual(out["route"], "smalltalk")
-        self.assertEqual(out["status"], "ok")
-        self.assertEqual(out["messages"][-1].content, SMALLTALK_REPLY)
-        self.assertEqual([item["node"] for item in out["trace"]], ["route"])
-        routed.assert_awaited_once()
-        retrieve.assert_not_awaited()
-
-    async def test_offtopic_branch_uses_fixed_reply_without_retrieval(self):
-        routed = AsyncMock(return_value=RouteResult(intent="offtopic", reason="其他专业领域"))
-        with (
-            patch("src.agents.route_node.route", new=routed),
-            patch("src.tools.agent_tools.aretrieve", new=AsyncMock()) as retrieve,
-        ):
-            out = await build_graph(StubChat()).ainvoke(
-                {"messages": [HumanMessage(content="请给我投资建议")]}
-            )
-        self.assertEqual(out["route"], "offtopic")
-        self.assertEqual(out["status"], "offtopic")
-        self.assertEqual(out["messages"][-1].content, OFFTOPIC_REPLY)
-        self.assertEqual([item["node"] for item in out["trace"]], ["route"])
-        routed.assert_awaited_once()
-        retrieve.assert_not_awaited()
-
-    def test_invalid_route_falls_back_to_policy(self):
-        for state in ({}, {"route": None}, {"route": "bogus"}):
-            with self.subTest(state=state):
-                self.assertEqual(_next_branch(state), "policy")
-
     async def test_policy_flow_calls_tool_and_reports_evidence(self):
         with patch("src.tools.agent_tools.aretrieve", new=AsyncMock(return_value=PACK)):
             result = await arun("企业开立基本存款账户需要什么材料？", channel_id="stub")
@@ -90,10 +47,9 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(result["evidence"]), 2)
         self.assertEqual(result["sources"], PACK["sources"])
         self.assertTrue(result["answer"])
-        self.assertEqual([t.get("node") for t in result["trace"]], ["route", "rag_search"])
-        self.assertEqual(set(result["trace"][0]), {"turn", "node", "action", "reason", "source"})
+        self.assertEqual([t.get("node") for t in result["trace"]], ["rag_search"])
         self.assertEqual(
-            set(result["trace"][1]),
+            set(result["trace"][0]),
             {
                 "turn",
                 "node",
@@ -108,11 +64,11 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertTrue(all("turn" in t for t in result["trace"]))
         self.assertTrue(all("pack" not in t for t in result["trace"]))
-        self.assertTrue(result["trace"][1]["ok"])
+        self.assertTrue(result["trace"][0]["ok"])
         self.assertEqual(result["errors"], [])
         self.assertEqual(result["meta"]["route"], "policy")
-        self.assertEqual(result["meta"]["route_source"], result["trace"][0]["source"])
-        self.assertEqual(result["verdict"]["reason"], result["trace"][0]["reason"])
+        self.assertEqual(result["verdict"]["route"], "policy")
+        self.assertEqual(result["verdict"]["judge"], "model")
 
     async def test_policy_tool_message_keeps_pack_as_artifact(self):
         with patch("src.tools.agent_tools.aretrieve", new=AsyncMock(return_value=PACK)):
@@ -175,7 +131,7 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response["answer"], f"回答：{questions[-1]}[1]")
         self.assertEqual(response["evidence"], PACK["evidence"])
         self.assertEqual([item["question"] for item in out["turns"]], questions)
-        self.assertEqual([item["node"] for item in response["trace"]], ["route", "rag_search"])
+        self.assertEqual([item["node"] for item in response["trace"]], ["rag_search"])
         sessions = await list_sessions(checkpointer)
         self.assertEqual(sessions[0]["last_question"], questions[-1])
 
@@ -190,18 +146,6 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(
             any(item.config["configurable"].get("checkpoint_ns") for item in snapshots)
         )
-
-    async def test_policy_free_text_is_repaired_without_streaming(self):
-        events = []
-        async for event in astream(
-            "开户材料", channel_id="stub", model_factory=lambda *_: FreeTextChat()
-        ):
-            events.append(event)
-        tokens = [payload for kind, payload in events if kind == "token"]
-        done = next(payload for kind, payload in events if kind == "done")
-        self.assertEqual(tokens, [])
-        self.assertIn("修复后的结论", to_response(done)["answer"])
-        self.assertNotIn("未校验答案", to_response(done)["answer"])
 
     async def test_model_factory_is_injected(self):
         calls: list[tuple[str | None, str | None]] = []
@@ -225,9 +169,14 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
         retrieve = AsyncMock(return_value=PACK)
         with patch("src.tools.agent_tools.aretrieve", retrieve):
             await apolicy_search("开户材料", {"configurable": {"retrieval_context": context}})
-        retrieve.assert_awaited_once_with("开户材料", context=context)
+        retrieve.assert_awaited_once_with(
+            "开户材料",
+            group_docs=AGENT_GROUP_DOCS,
+            include_other_chunks=False,
+            context=context,
+        )
 
-    async def test_structured_answer_does_not_stream_raw_tool_json(self):
+    async def test_policy_streams_markdown_directly_without_duplicates(self):
         events = []
         with patch("src.tools.agent_tools.aretrieve", new=AsyncMock(return_value=PACK)):
             async for event in astream("开立基本户要什么材料", channel_id="stub"):
@@ -236,11 +185,10 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
         done = next(payload for kind, payload in events if kind == "done")
         answer = to_response(done)["answer"]
         streamed = "".join(tokens)
+        self.assertGreater(len(tokens), 1)
         self.assertEqual(streamed, answer)
-        self.assertNotIn("claims", streamed)
-        self.assertNotIn("evidence_ranks", streamed)
         self.assertIn("stub 答案", answer)
-        self.assertNotIn("AnswerDraft", answer)
+        self.assertIn("[1]", answer)
 
     async def test_model_never_calling_tool_is_visible(self):
         graph = build_graph(NoToolChat())
@@ -258,43 +206,24 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
         ]
         self.assertEqual(last_answer_text(messages), "最终答案")
 
-    async def test_route_meta_carries_retrieval_tier(self):
-        """A2：出口 meta 带检索档位，且与 pipeline 产品档同源。"""
-        graph = build_graph(NoToolChat())
-        out = await graph.ainvoke({"messages": [HumanMessage(content="开户材料")]})
-        response = to_response(out)
-        self.assertEqual(response["meta"]["retrieval_tier"], PRODUCT_TIER)
-        self.assertIn(f"route:{ROUTE_PROMPT_SHA}", response["meta"]["prompt_sha"])
-        self.assertIn(f"policy_answer:{POLICY_ANSWER.sha}", response["meta"]["prompt_sha"])
-        self.assertEqual(set(response["meta"]), set(AgentMeta.__optional_keys__))
-        self.assertNotIn("route", out["meta"])
-        self.assertNotIn("route_source", out["meta"])
-
-    async def test_route_node_records_start_time_and_explicit_channel(self):
+    async def test_policy_meta_carries_retrieval_tier_and_start_time(self):
+        """A2：出口 meta 带检索档位、启动时间与渠道，且与 pipeline 产品档同源。"""
         fixed = datetime(2020, 1, 1, tzinfo=UTC)
-        node = make_route_node(FakeRouter('{"intent": "policy", "reason": "业务"}'))
-
-        async def fake_route(question, model, *, context=""):
-            clock.now.assert_called_once_with(UTC)
-            return RouteResult(intent="policy", reason="业务")
-
-        with (
-            patch("src.agents.route_node.datetime") as clock,
-            patch("src.agents.route_node.route", new=AsyncMock(side_effect=fake_route)) as routed,
-        ):
+        graph = build_graph(NoToolChat())
+        with patch("src.agents.policy_node.datetime") as clock:
             clock.now.return_value = fixed
-            out = await node(
+            out = await graph.ainvoke(
                 {"messages": [HumanMessage(content="开户材料")]},
                 {"configurable": {"channel_id": "stub"}},
             )
-        self.assertEqual(out["meta"]["started_at"], fixed.isoformat())
-        self.assertEqual(out["meta"]["channel_id"], "stub")
-        routed.assert_awaited_once()
-
-    async def test_route_node_does_not_write_invalid_status(self):
-        node = make_route_node(FakeRouter('{"intent": "policy", "reason": "业务"}'))
-        out = await node({"messages": [HumanMessage(content="开户材料")]}, {})
-        self.assertNotIn("status", out)
+        response = to_response(out)
+        self.assertEqual(response["meta"]["retrieval_tier"], PRODUCT_TIER)
+        self.assertEqual(response["meta"]["started_at"], fixed.isoformat())
+        self.assertEqual(response["meta"]["channel_id"], "stub")
+        self.assertIn(f"policy_answer:{POLICY_ANSWER.sha}", response["meta"]["prompt_sha"])
+        self.assertTrue(set(response["meta"]).issubset(set(AgentMeta.__optional_keys__)))
+        self.assertNotIn("route", out["meta"])
+        self.assertNotIn("route_source", out["meta"])
 
     async def test_rule_route_verdict_is_attributed_to_rule(self):
         response = to_response(
@@ -316,7 +245,7 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(response["verdict"]["judge"], "rule")
 
-    async def test_missing_route_trace_uses_fallback_judge(self):
+    async def test_direct_policy_without_route_trace_uses_model_judge(self):
         response = to_response(
             {
                 "messages": [HumanMessage(content="问题"), AIMessage(content="答案")],
@@ -326,7 +255,7 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
                 "meta": {},
             }
         )
-        self.assertEqual(response["verdict"]["judge"], "fallback")
+        self.assertEqual(response["verdict"]["judge"], "model")
         self.assertEqual(response["meta"]["route"], "policy")
         self.assertNotIn("route_source", response["meta"])
 

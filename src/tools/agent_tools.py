@@ -30,6 +30,10 @@ from src.tools.contracts import (
     TraceRecorder,
 )
 
+# 在线 Agent 检索默认展开 Top 2 文档且仅保留命中块及相邻上下文（多意图自动放宽），
+# 避免 4 份全文倾倒稀释模型注意力；450 题离线基线仍走 retrieval.chain 默认参数。
+AGENT_GROUP_DOCS = 2
+
 
 class ToolCallLimitError(RuntimeError):
     """当前轮检索次数已达上限。"""
@@ -163,7 +167,14 @@ def render_evidence(pack: EvidencePack) -> str:
     evidence = pack.get("evidence") or []
     if status != "ok" or not evidence:
         return f"query_status={status}\n知识库中未检索到相关依据。"
-    return f"query_status={status}\nevidence:\n{render_evidence_items(evidence)}"
+    body = f"query_status={status}\nevidence:\n{render_evidence_items(evidence)}"
+    stats = pack.get("stats") or {}
+    other_docs = stats.get("other_candidate_docs")
+    if isinstance(other_docs, list) and other_docs:
+        hint = "、".join(str(item) for item in other_docs if item)
+        if hint:
+            body += f"\n\n其他相关制度（按需可用 get_policy_document 精读）：{hint}"
+    return body
 
 
 def _unique_evidence(packs: EvidenceRecorder) -> list[EvidenceItem]:
@@ -279,7 +290,12 @@ async def apolicy_search(query: str, config: RunnableConfig) -> tuple[str, Evide
     if budget is not None:
         budget["used"] = used + 1
     try:
-        pack = await aretrieve(query, context=_retrieval_context(config))
+        pack = await aretrieve(
+            query,
+            group_docs=AGENT_GROUP_DOCS,
+            include_other_chunks=False,
+            context=_retrieval_context(config),
+        )
     except Exception as e:
         _record_fail(rec, query, e, started)
         raise

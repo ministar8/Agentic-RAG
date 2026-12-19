@@ -21,8 +21,6 @@ from src.retrieval.contracts import EvidencePack
 from src.retrieval.corpus import est_tokens
 from src.tools.contracts import POLICY_TOOL_NAMES
 
-ROUTER_CONTEXT_MAX_CHARS = 2400
-
 _SUMMARY_HEADER = "【更早对话摘要（仅作指代与背景参考，制度结论仍须以本轮检索证据为准）】"
 
 
@@ -39,42 +37,6 @@ def _is_human(message: BaseMessage) -> bool:
 def _message_text(message: BaseMessage) -> str:
     """统一提取消息文本，兼容 LangChain 1.x `.text` 与基础 `.content`。"""
     return message.text if hasattr(message, "text") else str(message.content)
-
-
-def _truncate_line(line: str, limit: int) -> str:
-    """将单行文本截断到 `limit` 字符以内，优先保留前缀与开头结论。"""
-    if len(line) <= limit:
-        return line
-    if limit == 1:
-        return line[:1]
-    return f"{line[: limit - 1]}…"
-
-
-def _fit_turn_block(
-    user_line: str, assistant_line: str, budget: int, *, allow_partial: bool
-) -> str:
-    """按给定字符预算格式化单轮对话，尽量保住说话人前缀与用户原问题。"""
-    lines = [line for line in (user_line, assistant_line) if line]
-    if not lines:
-        return ""
-    full = "\n".join(lines)
-    if len(full) <= budget:
-        return full
-    if not allow_partial:
-        if user_line and assistant_line and len(user_line) + 5 <= budget:
-            return f"{user_line}\n{_truncate_line(assistant_line, budget - len(user_line) - 1)}"
-        return ""
-    if user_line and assistant_line:
-        if len(user_line) + 5 <= budget:
-            return f"{user_line}\n{_truncate_line(assistant_line, budget - len(user_line) - 1)}"
-        if budget >= 8:
-            user_budget = budget // 2
-            assistant_budget = budget - 1 - user_budget
-            return (
-                f"{_truncate_line(user_line, user_budget)}\n"
-                f"{_truncate_line(assistant_line, assistant_budget)}"
-            )
-    return _truncate_line(lines[0], budget)
 
 
 def _is_non_policy_turn(turn_body: Sequence[BaseMessage]) -> bool:
@@ -224,77 +186,6 @@ def current_turn_messages(messages: Sequence[BaseMessage]) -> list[BaseMessage]:
         if _is_human(messages[index]):
             return list(messages[index + 1 :])
     return []
-
-
-def recent_dialogue_context(
-    messages: Sequence[BaseMessage],
-    n: int | None = None,
-    max_chars: int = ROUTER_CONTEXT_MAX_CHARS,
-    *,
-    summary: str = "",
-) -> str:
-    """取当前问题之前的最近 n 轮问答文本（可附带早期摘要），供路由承接指代。
-
-    超长时从最新轮次往前保留完整说话人行，优先保住“用户：”原问题与“助手：”回答开头，
-    剩余预算再前置更早对话摘要，避免尾部盲切把问题和角色前缀一并裁掉。
-    """
-    window = C.MEMORY_ROUTER_TURNS if n is None else n
-    if isinstance(window, bool) or window < 1:
-        raise ValueError("轮次窗口必须大于 0")
-    if isinstance(max_chars, bool) or max_chars < 1:
-        raise ValueError("最大字符数必须大于 0")
-    starts = [index for index, message in enumerate(messages) if _is_human(message)]
-    clean_summary = (summary or "").strip()
-
-    turns: list[tuple[str, str]] = []
-    if len(starts) >= 2:
-        current = starts[-1]
-        for idx in range(len(starts) - 1):
-            start = starts[idx]
-            end = starts[idx + 1] if idx + 1 < len(starts) - 1 else current
-            body = messages[start + 1 : end]
-            if _is_non_policy_turn(body):
-                continue
-            q_text = _message_text(messages[start]).strip()
-            user_line = f"用户：{q_text}" if q_text else ""
-            a_text = last_answer_text(body)
-            assistant_line = f"助手：{a_text}" if a_text else ""
-            if user_line or assistant_line:
-                turns.append((user_line, assistant_line))
-        turns = turns[-window:]
-
-    if not turns:
-        if not clean_summary:
-            return ""
-        prefix = "更早对话摘要："
-        if max_chars <= len(prefix):
-            return _truncate_line(clean_summary, max_chars)
-        return f"{prefix}{_truncate_line(clean_summary, max_chars - len(prefix))}"
-
-    kept: list[str] = []
-    used = 0
-    for user_line, assistant_line in reversed(turns):
-        sep = 1 if kept else 0
-        budget = max_chars - used - sep
-        if budget <= 0:
-            break
-        block = _fit_turn_block(user_line, assistant_line, budget, allow_partial=not kept)
-        if not block:
-            break
-        kept.append(block)
-        used += sep + len(block)
-        if len(block) < len("\n".join(line for line in (user_line, assistant_line) if line)):
-            break
-    kept.reverse()
-    recent_text = "\n".join(kept)
-    if not clean_summary:
-        return recent_text
-    prefix = "更早对话摘要："
-    remain = max_chars - len(recent_text) - (1 if recent_text else 0) - len(prefix)
-    if remain < 8:
-        return recent_text
-    summary_line = f"{prefix}{_truncate_line(clean_summary, remain)}"
-    return f"{summary_line}\n{recent_text}" if recent_text else summary_line
 
 
 def last_human_text(messages: Sequence[BaseMessage]) -> str:

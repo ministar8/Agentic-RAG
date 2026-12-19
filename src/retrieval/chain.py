@@ -317,6 +317,7 @@ async def aretrieve(
     exact: bool = True,
     group_docs: int | None = None,
     max_per_doc: int | None = None,
+    include_other_chunks: bool = True,
     context: RetrievalContext | None = None,
 ) -> EvidencePack:
     """产品检索入口：4 档全链 + 近重复降权 + 多意图并发拆分 + 文档分组展开。
@@ -331,6 +332,7 @@ async def aretrieve(
         exact: True 使用精确全扫描，False 使用 HNSW 近似检索。
         group_docs: 分组展开文档份数；0 表示不分组，None 时使用 `GROUP_DOC_LIMIT`。
         max_per_doc: 可选 Stage 1 单文档块数配额。
+        include_other_chunks: True 展开整份文档其余块（离线基线默认）；False 仅保留命中块及相邻块。
         context: 显式检索依赖上下文；None 时使用 `DEFAULT_CONTEXT`。
 
     Returns:
@@ -352,7 +354,7 @@ async def aretrieve(
             max_per_doc=max_per_doc,
             context=context,
         )
-        return _group_by_docs(out, limit, store=store)
+        return _group_by_docs(out, limit, include_other_chunks=include_other_chunks, store=store)
     # 显式建 task 以便任一子查询失败时取消并回收全部兄弟任务，避免留下孤儿下游调用
     tasks = [
         asyncio.create_task(
@@ -377,7 +379,17 @@ async def aretrieve(
         # 回收被取消/已失败的任务，避免 "Task exception was never retrieved"
         await asyncio.gather(*tasks, return_exceptions=True)
         raise
-    return _merge_packs(query, subs, list(packs), top_k, limit, store=store, t0=t0)
+    multi_limit = max(limit, min(len(subs), GROUP_DOC_LIMIT)) if limit > 0 else limit
+    return _merge_packs(
+        query,
+        subs,
+        list(packs),
+        top_k,
+        multi_limit,
+        store=store,
+        include_other_chunks=include_other_chunks,
+        t0=t0,
+    )
 
 
 def _merge_packs(
@@ -388,6 +400,7 @@ def _merge_packs(
     group_limit: int,
     store: CorpusStore,
     *,
+    include_other_chunks: bool = True,
     t0: float | None = None,
 ) -> EvidencePack:
     """轮转合并多个子查询的证据包，并统一经 `_group_by_docs` 展开以保持字段契约一致。"""
@@ -422,7 +435,9 @@ def _merge_packs(
             "elapsed_ms": elapsed_ms,
         }
     )
-    return _group_by_docs(result, group_limit, store=store)
+    return _group_by_docs(
+        result, group_limit, include_other_chunks=include_other_chunks, store=store
+    )
 
 
 async def main(argv: list[str] | None = None) -> int:

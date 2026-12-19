@@ -14,13 +14,12 @@ import json
 import logging
 import sqlite3
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal, cast
 
 from src.agents.schemas import AgentState, Status
 from src.infra import settings as C
-from src.stores.sessions import SqliteStoreBase, _columns, retry_readonly
+from src.stores.base import SqliteStoreBase, retry_readonly, table_columns, utc_now
 from src.tools.contracts import POLICY_TOOL_NAMES, ToolTrace
 
 logger = logging.getLogger(__name__)
@@ -51,11 +50,6 @@ CREATE INDEX IF NOT EXISTS idx_runs_session
 CREATE INDEX IF NOT EXISTS idx_runs_status
     ON runs(status, created_at);
 """
-
-
-def _now() -> str:
-    """生成 UTC ISO 毫秒级时间戳，与 `sessions.updated_at` 口径一致。"""
-    return datetime.now(UTC).isoformat(timespec="milliseconds")
 
 
 @dataclass(frozen=True)
@@ -116,7 +110,7 @@ def record_from_state(
         latency_ms=latency_ms,
         tool_calls=sum(1 for item in trace if item.get("node") in POLICY_TOOL_NAMES),
         trace=trace,
-        created_at=_now(),
+        created_at=utc_now(),
         error=_state_error(status, trace),
     )
 
@@ -137,7 +131,7 @@ def record_started(
         latency_ms=0,
         tool_calls=0,
         trace=[],
-        created_at=_now(),
+        created_at=utc_now(),
     )
 
 
@@ -163,7 +157,7 @@ def record_from_failure(
         latency_ms=latency_ms,
         tool_calls=0,
         trace=[],
-        created_at=_now(),
+        created_at=utc_now(),
         error=error,
     )
 
@@ -189,7 +183,7 @@ def record_cancelled(
         latency_ms=latency_ms,
         tool_calls=0,
         trace=[],
-        created_at=_now(),
+        created_at=utc_now(),
         error="Cancelled",
     )
 
@@ -215,7 +209,7 @@ def record_interrupted(
         latency_ms=latency_ms,
         tool_calls=0,
         trace=[],
-        created_at=_now(),
+        created_at=utc_now(),
         error="ClientDisconnected",
     )
 
@@ -241,7 +235,7 @@ class RunStore(SqliteStoreBase):
         with self._conn() as conn:
             if self._mem is None:
                 conn.execute("PRAGMA journal_mode=WAL")
-            if "thread_id" in _columns(conn, "runs"):
+            if "thread_id" in table_columns(conn, "runs"):
                 conn.execute("ALTER TABLE runs RENAME COLUMN thread_id TO session_id")
             conn.execute("DROP INDEX IF EXISTS idx_runs_thread")
             conn.executescript(_SCHEMA)

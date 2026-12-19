@@ -9,12 +9,11 @@ from __future__ import annotations
 import sqlite3
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal, TypedDict
 
 from src.infra import settings as C
-from src.stores.sessions import SqliteStoreBase, retry_readonly
+from src.stores.base import SqliteStoreBase, retry_readonly, table_columns, utc_now
 
 UserRole = Literal["user", "admin"]
 VALID_ROLES: frozenset[str] = frozenset({"user", "admin"})
@@ -46,11 +45,6 @@ CREATE INDEX IF NOT EXISTS idx_refresh_tokens_user
 CREATE INDEX IF NOT EXISTS idx_refresh_tokens_expires
     ON refresh_tokens(expires_at);
 """
-
-
-def _now() -> str:
-    """生成 UTC ISO 毫秒级时间戳。"""
-    return datetime.now(UTC).isoformat(timespec="milliseconds")
 
 
 class UserPublicResponse(TypedDict):
@@ -110,8 +104,7 @@ class UserStore(SqliteStoreBase):
             if self._mem is None:
                 conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(_SCHEMA)
-            cols = {row["name"] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
-            if "role" not in cols:
+            if "role" not in table_columns(conn, "users"):
                 conn.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'")
 
     @staticmethod
@@ -165,7 +158,7 @@ class UserStore(SqliteStoreBase):
             raise ValueError("user_id 不能为空")
         if role is not None and role not in VALID_ROLES:
             raise ValueError(f"非法角色：{role!r}")
-        ts = _now()
+        ts = utc_now()
         try:
             with self._conn() as conn:
                 assigned_role: UserRole
@@ -199,7 +192,7 @@ class UserStore(SqliteStoreBase):
         with self._conn() as conn:
             cur = conn.execute(
                 "UPDATE users SET role = ?, updated_at = ? WHERE user_id = ?",
-                (role, _now(), uid),
+                (role, utc_now(), uid),
             )
             return cur.rowcount == 1
 
@@ -233,7 +226,7 @@ class UserStore(SqliteStoreBase):
             conn.execute(
                 "INSERT INTO refresh_tokens(jti, user_id, token_hash, expires_at, revoked_at,"
                 " created_at) VALUES(?, ?, ?, ?, NULL, ?)",
-                (jti, user_id, token_hash, expires_at, _now()),
+                (jti, user_id, token_hash, expires_at, utc_now()),
             )
 
     def get_refresh_token(self, jti: str) -> RefreshTokenRecord | None:
@@ -247,7 +240,7 @@ class UserStore(SqliteStoreBase):
     @retry_readonly
     def revoke_refresh_token(self, jti: str, revoked_at: str | None = None) -> bool:
         """原子吊销单条 Refresh Token；仅当此前未吊销时返回 `True`（防重放竞态）。"""
-        ts = revoked_at or _now()
+        ts = revoked_at or utc_now()
         with self._conn() as conn:
             cur = conn.execute(
                 "UPDATE refresh_tokens SET revoked_at = ? WHERE jti = ? AND revoked_at IS NULL",
@@ -258,7 +251,7 @@ class UserStore(SqliteStoreBase):
     @retry_readonly
     def revoke_all_for_user(self, user_id: str, revoked_at: str | None = None) -> int:
         """吊销指定用户的全部未失效 Refresh Token（用于重放攻击处置或全端下线）。"""
-        ts = revoked_at or _now()
+        ts = revoked_at or utc_now()
         with self._conn() as conn:
             cur = conn.execute(
                 "UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL",
@@ -269,7 +262,7 @@ class UserStore(SqliteStoreBase):
     @retry_readonly
     def purge_expired_tokens(self, now_iso: str | None = None) -> int:
         """清理已过期的 Refresh Token 记录。"""
-        cutoff = now_iso or _now()
+        cutoff = now_iso or utc_now()
         with self._conn() as conn:
             cur = conn.execute("DELETE FROM refresh_tokens WHERE expires_at <= ?", (cutoff,))
             return cur.rowcount

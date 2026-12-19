@@ -80,15 +80,14 @@ Agentic-RAG/
 
 ### 1. 环境与配置
 
-需 Python 3.12（推荐 conda `Agentic-RAG`）。依赖范围见 [requirements.txt](requirements.txt)：
+需 Python 3.12，使用 [uv](https://docs.astral.sh/uv/) 管理依赖与虚拟环境（依赖声明见 [pyproject.toml](pyproject.toml)，精确锁版本见 [uv.lock](uv.lock)）：
 
 ```bash
-conda activate Agentic-RAG
-pip install -r requirements.txt
-pre-commit install                    # 提交前自动跑 ruff + check_deps
+uv sync                                      # 创建 .venv 并安装全部运行时与开发依赖
+uv run pre-commit install                    # 提交前自动跑 ruff + check_deps
 
-cp .env.example .env                  # 本地端口与默认参数；密钥请写在 .env.local
-python -m src.infra.settings          # 查看当前生效配置与来源（密钥脱敏）
+cp .env.example .env                         # 本地端口与默认参数；密钥请写在 .env.local
+uv run python -m src.infra.settings          # 查看当前生效配置与来源（密钥脱敏）
 ```
 
 > **接入真实大模型**：在 `.env.local` 中配置 `LLM_PROVIDER=openai` 及 `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL`（或配置 `ALIYUN_*` / `DEEPSEEK_*` / `XIAOMI_*` 渠道及模型白名单）；未配置时默认使用离线 `stub` 模型。
@@ -100,12 +99,12 @@ python -m src.infra.settings          # 查看当前生效配置与来源（密�
 完整检索需本机运行 Qdrant（REST `6333`）、TEI Embedding（`11435`，bge-m3）与 TEI Rerank（`11436`，bge-reranker-v2-m3）；本地访问建议设置 `NO_PROXY=localhost,127.0.0.1`。
 
 ```bash
-python -m src.services.health         # 启动自检（未就绪时服务会拒绝启动）
+uv run python -m src.services.health         # 启动自检（未就绪时服务会拒绝启动）
 
 # 仅首次或语料更新后执行离线入库（原始 PDF 放 data/external/bank-rag-benchmark/）
-python -m src.ingestion.loaders
-python -m src.ingestion.chunking
-python -m src.ingestion.indexer
+uv run python -m src.ingestion.loaders
+uv run python -m src.ingestion.chunking
+uv run python -m src.ingestion.indexer
 ```
 
 ### 3. 启动服务与前端
@@ -115,7 +114,7 @@ python -m src.ingestion.indexer
 cd frontend && npm ci && npm run build && cd ..
 
 # 2) 启动后端服务（访问 http://127.0.0.1:8000）
-python -m src.main --host 127.0.0.1 --port 8000
+uv run python -m src.main --host 127.0.0.1 --port 8000
 
 # 开发模式（前端热更新 http://127.0.0.1:5173，/api 自动代理到 8000）
 cd frontend && npm run dev
@@ -125,19 +124,19 @@ cd frontend && npm run dev
 
 ```bash
 # 离线单测与静态闸门（不联网、不依赖外部容器）
-python -m unittest discover -s tests -t tests
-ruff check . && ruff format --check .
-python scripts/check_deps.py
-mypy src scripts evals
+uv run python -m unittest discover -s tests -t tests
+uv run ruff check . && uv run ruff format --check .
+uv run python scripts/check_deps.py
+uv run mypy src scripts evals
 
 # 独立验证检索链与编排层（stub 免费）
-python -m src.retrieval.chain "企业开立基本存款账户需要什么材料？" --tier 4 --measure
-LLM_PROVIDER=stub python -m src.agents.run "企业开立基本存款账户需要什么材料？" --stream
+uv run python -m src.retrieval.chain "企业开立基本存款账户需要什么材料？" --tier 4 --measure
+LLM_PROVIDER=stub uv run python -m src.agents.run "企业开立基本存款账户需要什么材料？" --stream
 
 # 评测脚本（e2e_probe / ragas_eval 调真模型会产生 API 费用；支持 --token 或 --username/--password）
-python -m evals.retrieval_eval
-python -m evals.e2e_probe --cases HM003,HC006 --username <user> --password <pass>
-python -m evals.ragas_eval --report data/eval/reports/generation/graph_eval_e2e_xiaomi_mimo-v2.6-flash_v2_a10.json --judge-channel deepseek --judge-model deepseek-flash
+uv run python -m evals.retrieval_eval
+uv run python -m evals.e2e_probe --cases HM003,HC006 --username <user> --password <pass>
+uv run python -m evals.ragas_eval --report data/eval/reports/generation/graph_eval_e2e_xiaomi_mimo-v2.6-flash_v2_a10.json --judge-channel deepseek --judge-model deepseek-flash
 ```
 
 ---

@@ -9,7 +9,7 @@
 |---|---|---|
 | LangGraph | 图拓扑、状态归并、checkpointer、子图执行 | 检索算法、HTTP 映射 |
 | LangChain | `BaseChatModel`、Message、`StructuredTool`、Tool Schema | 业务编排 |
-| `agents/` | 路由、policy 包装、终态派生、执行入口 | Qdrant / TEI 传输细节 |
+| `agents/` | 单循环 policy 包装、引用归一化与核验、终态派生、执行入口 | Qdrant / TEI 传输细节 |
 | `tools/` | 模型 4 工具能力面（检索 / 目录 / 原文精读 / 版本对比） | 暴露检索实验参数 |
 | `retrieval/` | 零框架检索策略与 `EvidencePack` | 模型决策、会话状态 |
 | `api/` | 路由、请求体模型、SSE 帧、状态码映射、信封 | 写 SQL、跑图 |
@@ -20,15 +20,12 @@
    2. 拓扑
 
 ```text
-START → route ─┬─ policy（Token 双水位线去冗余滑窗 + 批量摘要 → create_agent）→ finalize → END
-               ├─ smalltalk（固定回复）────────────────→ finalize → END
-               └─ offtopic（固定拒答）────────────→ finalize → END
+START → policy（Token 双水位线去冗余滑窗 + 批量摘要 → create_agent）→ finalize → END
 ```
 
-- `route`：规则寒暄短路 → 带最近对话上下文的结构化判定（`RouteResult`）→ 原始 JSON 回退 → 失败升格到 `policy`。
-- `policy`：`create_agent` 子图，模型自主调度 4 工具矩阵（`rag_search`、`list_policy_catalog`、`get_policy_document`、`compare_policy_versions`）；工具侧硬限制同一轮最多 2 次。
-- `finalize`：派生 `status` / `trace` / `turns`，不写重复的答案或证据字段。
-- `RECURSION_LIMIT=25`：框架级工具循环刹车。
+- `policy`：`create_agent` 子图，寒暄回应、域外拒答与业务检索全部在单循环内由模型自主决策，按需调度 4 工具矩阵（`rag_search`、`list_policy_catalog`、`get_policy_document`、`compare_policy_versions`）；`rag_search` 同轮硬上限 2 次，结构化工具独立软上限 3 次。
+- `finalize`：派生 `status` / `trace` / `turns`（并经零耗时正则 `bad_citations()` 守住引文合法性底线），不写重复的答案或证据字段。
+- `RECURSION_LIMIT=14`：框架级工具循环刹车。
 
    3. 文件职责
 
@@ -37,14 +34,11 @@ START → route ─┬─ policy（Token 双水位线去冗余滑窗 + 批量摘
 | `src/agents/contracts.py` | `ChatModelFactory`、`AgentConfigurable` 与响应侧共享 TypedDict |
 | `src/agents/schemas.py` | `AgentState`、Intent/Status、turns reducer |
 | `src/agents/messages.py` | 轮次选择、文本读取、当前轮证据 artifact 投影 |
-| `src/agents/answer.py` | `AnswerDraft` / `AnswerClaim` 结构化答案、rank 校验渲染与 `bad_citations` |
-| `src/agents/router.py` | 规则 + Structured Output + 原始 JSON 回退 + 兜底升格 |
-| `src/agents/route_node.py` | 路由 trace、SSE `status` 进度推送与模型溯源 |
-| `src/agents/policy_node.py` | Token 水位线去冗余滑窗 + 滚动摘要注入、`answer_system_prompt`、增量流式解析、结构化校验与回写 |
-| `src/agents/stream_draft.py` | `DraftStreamParser` 增量 JSON 状态机与 `emit_stream_event` 自定义流事件 |
+| `src/agents/answer.py` | 引用格式归一化（`normalize_answer_citations`）与零耗时越界核验（`bad_citations`） |
+| `src/agents/policy_node.py` | Token 水位线去冗余滑窗 + 滚动摘要注入、`answer_system_prompt`、`emit_stream_event`、SSE 工具进度与答案回写 |
 | `src/agents/summarize.py` | 超窗早期轮次增量滚动摘要（`nostream` + 规则降级） |
 | `src/agents/finalize_node.py` | status / trace / turns 收尾与按需滚动摘要 |
-| `src/agents/nodes.py` | 共享 `AgentNode` 协议与固定回复节点 |
+| `src/agents/nodes.py` | 共享 `AgentNode` 协议与早期 checkpoint 历史过滤兼容常量 |
 | `src/agents/graph.py` | 外层图 + 4 工具 `create_agent` 子图 + 参数化 Graph 类型 |
 | `src/agents/response.py` | `ChatResponse` 与 `AgentState` 投影 |
 | `src/agents/run.py` | `astream` / `arun`、运行配置、判别式事件类型（`token`/`status`/`done`）、token 过滤 |
@@ -54,11 +48,11 @@ START → route ─┬─ policy（Token 双水位线去冗余滑窗 + 批量摘
 
    4. Tool 契约（4 工具矩阵）
 
-- 工具清单（`POLICY_TOOL_NAMES`，共享同一轮 `tool_call_budget=2` 与 `evidence_recorder`）：
-  1. `rag_search(query)`：走六步检索链（`await aretrieve(...)`），仅暴露 `query: str`，不暴露 `top_k` / 档位 / 降权系数；
-  2. `list_policy_catalog(keyword?, status?)`：基于内存 `CorpusStore` 聚合制度目录与生效状态；
-  3. `get_policy_document(doc_id, section?)`：按编号精准读取整篇制度或指定章节；
-  4. `compare_policy_versions(target, doc_ids?)`：按版本族或指定文档编号并排对比版本差异。
+- 工具清单（`POLICY_TOOL_NAMES`，共享同一轮 `evidence_recorder` 与独立调用预算：`rag_search` 2 次、结构化工具 3 次）：
+  1. `rag_search(query)`：走六步检索链（`await aretrieve(..., group_docs=2, include_other_chunks=False)`），仅暴露 `query: str`；在线场景仅展开命中块及相邻上下文，并在尾部附带其他候选制度提示（渐进披露），450 题离线基线仍使用默认全展开参数；
+  2. `list_policy_catalog(keyword?, status?)`：基于内存 `CorpusStore` 聚合制度目录与生效状态，向模型输出紧凑元信息与章节清单（不倾倒全文首块），`artifact` 保留代表块以支持前端溯源与引文核验；
+  3. `get_policy_document(doc_id, section?)`：按编号精准读取整篇制度或指定章节；章节未命中回退全文或触发 token 预算截断时显式告知可选/剩余章节；
+  4. `compare_policy_versions(target, doc_ids?)`：支持同版本族对比、显式多编号（`doc_ids` 或行内多编号）及跨地域/多主体对比查询。
 - 所有工具统一异步执行，输出 `response_format="content_and_artifact"`：
   - `content`：`query_status=...` + 编号证据文本，供模型阅读与引用；
   - `artifact`：当前轮累计 `EvidencePack`，供应用层溯源、响应与审计；按 `chunk_id` 去重，`rank` 跨工具调用连续递增。
@@ -78,7 +72,7 @@ summary / summarized_turn
 
 - `messages` 是完整对话唯一真源，跨轮累积并持久化（完整保留各轮 `ToolMessage` 供历史证据抽屉回溯）。
 - policy 节点用 `build_policy_context_messages` 按 Token 预算（`MEMORY_TRIGGER_TOKENS=3000` / `MEMORY_MIN_RECENT_TURNS=2` / `MEMORY_MAX_TURNS=20`）与 `summarized_turn` 构造窗口：过滤闲聊/拒答轮，跳过已并入 `summary` 的早期业务轮，剥离历史 `AIMessage(tool_calls)` 与大体积 `ToolMessage` 检索原文，仅保留纯净业务问答；当前轮完整保留；若存在早期滚动摘要 `summary`，在头部以带护栏边界的 `SystemMessage` 注入。
-- 子图显式 `checkpointer=False`；包装节点只保留检索消息，并把 AnswerDraft 校验后的文本作为最终 AIMessage 回写。
+- 子图显式 `checkpointer=False`；包装节点只保留配对的检索消息，并把归一化引文后的自然 Markdown 答案作为最终 `AIMessage` 回写。
 - `turns` 按轮去重累加，供 `GET /api/sessions/{id}/messages` 分页与超窗摘要数据源；长会话记忆由 `build_policy_context_messages` 与 `summary` 承担。
 - 问题：最近一条 HumanMessage。
 - 答案：当前轮最后一条非工具调用 AIMessage。
@@ -87,15 +81,13 @@ summary / summarized_turn
 
    6. 观测与配置契约
 
-- `ToolTrace = RouteTrace | ToolSuccessTrace | ToolErrorTrace`。
-- 路由 trace 必填 `node/turn/action/reason/source`。
+- `ToolTrace = RouteTrace | ToolSuccessTrace | ToolErrorTrace`（`RouteTrace` 保留用于兼容历史 checkpoint）。
 - 工具成功 trace 必填查询、状态、证据数、来源、top score、耗时与 turn。
 - 工具失败 trace 必填查询、错误、耗时与 turn。
 - `ToolConfigurable`：`trace_recorder` / `retrieval_context` / `evidence_recorder` /
   `tool_call_budget`；后两者按问答轮次创建，不进 checkpoint。
-- 路由模型接收本轮问题与最近 6 轮问答上下文（`MEMORY_ROUTER_TURNS`，超窗时前置早期摘要）；`source` 由程序强制设置。
-- `meta.prompt_sha` 记录为 `prompt_sha + TOOL_GUIDE_VERSION`，工具指南变化可溯源。
-- `verdict.judge` 随路由来源取 `rule` / `model` / `fallback`；`errors` 从终态与工具 trace 派生。
+- `meta.prompt_sha` 由 `prompt_fingerprint()` 生成，覆盖全套在线提示词版本与 SHA-256 指纹。
+- `verdict.judge` 默认归因 `model`（兼容历史 checkpoint 的 `route` trace）；`errors` 从终态与工具 trace 派生。
 - `AgentConfigurable` 扩展 `thread_id` / `channel_id`；`thread_id` 是 LangGraph 的键名，业务层统一称 `session_id`，只在 `agents/run.py`、`memory/sessions.py`、`session_access.py` 构造 `configurable` 时映射。
 - `ChatModelFactory` 是 Protocol：`(channel_id, model) -> BaseChatModel`。
 - 会话轮次日志统一写入 `turns`（按轮去重累加并记录 `route`，供 `GET /api/sessions/{id}/messages` 分页与摘要数据源），并在未摘要业务轮累计达到高水位 `MEMORY_TRIGGER_TOKENS`（默认 `3000`）时批量压缩回落至低水位 `MEMORY_KEEP_TOKENS`（默认 `1500`，且至少保留 `MEMORY_MIN_RECENT_TURNS=2` 轮完整原文），更新 `summary` / `summarized_turn`（未达高水位零额外 LLM 调用）。读路径 `memory/sessions.py` 仍保留对老 checkpoint `history` 字段的只读回退。
@@ -105,15 +97,15 @@ summary / summarized_turn
 - `astream(...)` 产出 `("status", StreamStatusPayload)`、`("token", str)` 与 `("done", AgentState)`。
 - `arun(...)` 通过 `to_response` 返回 `ChatResponse`。
 - 服务层 `ChatService` 把 `astream` 的原始终态投影为 `ChatResponse`，再附 `session_id`。
-- 路由模型与摘要模型调用带 `tags=["nostream"]`；路由 JSON 与摘要文本不进入答案流。
-- policy 模型副本带 `tags=["policy_structured"]`（而非禁用流式的 `nostream`）：在 `policy_node.py` 内通过 `DraftStreamParser` 增量解析 `AnswerDraft` JSON 流（兼容跨块转义与任意键序），一边做实时 rank 范围过滤一边通过 LangGraph `get_stream_writer` 推送正文 `delta`（零原始 JSON 泄漏），同时在路由与工具执行阶段推送中文 `status` 进度帧。子图未返回合法 `AnswerDraft` 或 rank 校验失败时，仅用已有消息做一次无检索结构化修复，不重新检索。
+- 后台滚动摘要模型调用带 `tags=["nostream"]`，摘要文本不进入答案流。
+- `policy` 主模型移除 `nostream` 标签，最终答案直接以原生 `AIMessageChunk` 流式输出 Markdown 文本；`policy_node.py` 仅通过 LangGraph `get_stream_writer` 推送工具执行与深度思考 `status` 进度帧，结束后由 `normalize_answer_citations()` 统一引文格式并由 `finalize_node` 做越界校验。取消或退出时各流式层均在 `anyio.CancelScope(shield=True)` 中 `aclose()` 释放上游连接。
 - `graph.astream(..., stream_mode=["messages", "custom", "values"], subgraphs=True)`。
 - SSE 协议（`PROTOCOL_VERSION = 2`，载荷契约见 `api/contracts.py`）：
 
   | 事件 | 次数 | data |
   |---|---|---|
   | `start` | 1，认证与占用成功后 | `protocol_version` / `request_id` / `session_id` / `run_id` / `user_message_id` / `assistant_message_id` / `model` |
-  | `status` | 0～N | `{stage, label, detail?}`（如路由、检索/目录/精读/对比、生成中） |
+  | `status` | 0～N | `{stage, label, n_docs?, n_evidence?}`（思考、检索/目录/精读/对比、命中数） |
   | `delta` | 0～N | `{text}` |
   | `done` | 1 | `ChatResponse` + `session_id` + `run_id` |
   | `error` | 1 | `{code, message, request_id, run_id, retryable}`；用户主动停止时为 `code=CANCELLED` |
@@ -128,11 +120,10 @@ summary / summarized_turn
 `OpenAICompatibleChat` 只依赖 `langchain-core`：
 
 - `_payload_messages` 支持 tool 角色与 `assistant.tool_calls`。
-- `bind_tools` 用 `model_copy` 固化 OpenAI tools schema；普通检索工具拒绝 `tool_choice`，
-  RouteResult/AnswerDraft 等结构化 schema 工具允许 `tool_choice="any"`。
+- `bind_tools` 用 `model_copy` 固化 OpenAI tools schema，并将 LangChain 的 `tool_choice="any"` 规范化为 OpenAI 标准 `"required"`。
 - `_agenerate` / `_astream` 都是原生异步出口；同步 `_generate` 是墓碑。
-- `_aopen` 只在连接阶段重试 429 / 5xx / 网络错误，4xx 与结构错误立即失败。
-- 流式解析统一在 `_parse_sse_line`，工具调用增量透成 `tool_call_chunks`。
+- `_aopen` 只在连接阶段重试 429 / 5xx / 网络错误并记录 `WARNING` 日志，4xx 与结构错误立即失败。
+- 流式解析统一在 `_parse_sse_line`：工具调用增量透成 `tool_call_chunks`，支持推理模型 `reasoning_content` 思考信号检测、思考停滞超时与总流式截止保护。
 - 异步 token 回调使用 `await run_manager.on_llm_new_token(...)`。
 - `StubChat` 保持无状态，只验证图与协议，不代表真实模型效果。
 

@@ -1,9 +1,6 @@
 # PROJECT MAP · 项目档案
 
-> ⚠️ **2026-11-28 编排层已收敛为模型驱动**（意图路由 + `create_agent`）；历史五节点
-> `workflow/` **已删除**。本文 §1.1、§1.2、§3、§4、§6、§10 中涉及旧编排的行**已按代码更新**，
-> 以 `docs/ARCHITECTURE-AGENT.md` 与 `src/agents/` 为准；§5 检索链、§9 实验体系不受影响
-> （检索链与评测口径均未改动）。
+> ⚠️ **编排层演进说明**：2026-11-28 编排层从旧五节点 `workflow/` 收敛为模型驱动；2026-12-19 进一步做减法收敛为**单循环 `policy → finalize` + 原生 Markdown 流式输出**（去除独立 LLM 意图路由与 `AnswerDraft` JSON 壳，聚焦工具信噪比与提示词工程）。本文 §1.1、§1.2、§4、§6、§8、§10 已按最新代码核对，以 `docs/ARCHITECTURE-AGENT.md` 与 `src/agents/` 为准；§5 检索链、§9 实验体系不受影响。
 
 > 用途：给答辩、论文写作、以及半年后的自己看。**不是进展日志**（那是 `README.md`）。
 >
@@ -22,11 +19,11 @@
 | 层 | 由谁提供 | 本项目写了什么 | 代码证据 |
 |---|---|---|---|
 | 模型接口 / 提示模板 / 工具契约 | **LangChain 组件** | `OpenAICompatibleChat(BaseChatModel)` 实现原生 `_agenerate` / `_astream` 与 tool calling | `infra/llm.py` |
-| 编排运行时 | **LangGraph 1.2.20** | 外层图三分类、`create_agent` 子图、精简 AgentState、history reducer | `agents/graph.py` + `schemas.py` |
+| 编排运行时 | **LangGraph 1.2.20** | 外层 `policy → finalize` 图、`create_agent` 子图、精简 AgentState、turns reducer | `agents/graph.py` + `schemas.py` |
 | 检索算法 | **无框架** | 六步链路、端口 / 上下文注入、证据包契约 | `retrieval/` 13 文件 |
 
 **准确表述**：以 LangGraph 为编排框架，LangChain 仅作组件库提供模型接口、提示模板与
-`@tool` 契约，检索算法零框架依赖；外层路由自行编排，问题域内的检索决策交给模型。
+`StructuredTool` 契约，检索算法零框架依赖；单循环内由模型自主决策寒暄、拒答与 4 工具调用。
 
 ### 1.2 两个「不用」与一个「用」
 
@@ -34,7 +31,7 @@
 
 | 不用 | 它的契约 | 为什么不用 |
 |---|---|---|
-| **LCEL**（`.\|.` 管道） | 线性数据流组合 | 外层图要按 `route` 分三支，`policy` 内部还是「模型 ⇄ 工具」循环；线性管道表达不了条件分支与环 |
+| **LCEL**（`.\|.` 管道） | 线性数据流组合 | `policy` 内部是「模型 ⇄ 4 工具」多步循环且需挂载持久化 checkpointer；线性管道表达不了循环与状态归并 |
 | **`BaseRetriever`** | `_get_relevant_documents(query) -> list[Document]` | ① 装不下 `query_status` / `stats` / `trace`；② **会把「检索故障 / 查询无效 / 证据为空」三种失败形态压平成同一个 `[]`**，而这三者干预策略互不相同；③ 不支持 `TIER_FEATURES` 的配置化变体 |
 
 **用了 `create_agent`**：检索决策（调不调工具、调几次、换不换问法）交给模型，因为自纠正
@@ -88,24 +85,24 @@
 
 ---
 
-## 4. 代码分层（src 79 文件 / 15,359 行）
+## 4. 代码分层（src 76 文件 / 14,423 行）
 
 | 层 | 文件数 | 关键模块 | 边界 |
 |---|---|---|---|
 | `infra/` | 11 | llm / vectorstore / embeddings / reranker / adapters / checkpointer / chunker / security / settings / logging | 禁 import 上层；`__init__.py` 无 import |
 | `ingestion/` | 6 | loaders / chunking / contract / checks / indexer | 只用于离线链 |
 | `retrieval/` | 13 | contracts / ports / context / corpus（含原子 `reload`） / bootstrap / chain / 策略模块 | 零框架；策略不直接 import infra |
-| `tools/` | 4 | agent_tools / policy_tools / contracts | 模型 4 工具能力面（检索 / 目录 / 精读 / 版本对比） |
-| `prompts/` | 3 | base / templates（含 `validate_all` 与 `prompt_fingerprint`） | 在线提示词单一真源 + SHA 契约校验 |
-| `agents/` | 15 | contracts / schemas / messages / answer / stream_draft / summarize / router / route_node / policy_node / finalize_node / nodes / graph / response / run | 模型自主调 4 工具；路由与答案 Structured Output + 增量流式解析 |
+| `tools/` | 4 | agent_tools / policy_tools / contracts | 模型 4 工具能力面（聚焦检索 / 紧凑目录 / 精读与截断提示 / 版本及跨地域对比） |
+| `prompts/` | 3 | base / templates（含 `validate_all` 与 `prompt_fingerprint`） | 2 个在线提示词单一真源 + SHA 契约校验 |
+| `agents/` | 12 | contracts / schemas / messages / answer / summarize / policy_node / finalize_node / nodes / graph / response / run | 单循环 `policy → finalize`；4 工具自主调度、原生 Markdown 流式输出与后置引文核验 |
 | `api/` | 6 | `__init__` / routes / deps / sse / contracts / errors | 只管 HTTP：19 个端点、依赖、帧映射、状态码、信封 |
 | `services/` | 12 | `__init__` / auth / chat / sessions / knowledge / access / run_control / health / models / errors / dto / threads | 用例与事务（含知识库热更新）；不 import `api`、不知道状态码 |
 | `stores/` | 5 | `__init__` / base / sessions / runs / users | 只管 SQL；不 import 上层 |
 | `memory/` | 2 | sessions checkpoint 投影 | 不另建消息索引表 |
 | `main.py` | 1 | 组合根：选实现、装中间件、生命周期 | 唯一可同时 import 三层的位置 |
 
-测试：42 个测试文件（50 个 Python 文件）/ **785 项**；评测脚本 13 个；`mypy src scripts evals` **95 文件零错误**；依赖由 `uv`（`pyproject.toml` + `uv.lock`）管理。
-`check_deps.py` 检查 **71 个在线链文件**、**13 个 retrieval 文件**。
+测试：40 个测试文件（48 个 Python 文件）/ **727 项**；评测脚本 13 个；`mypy src scripts evals` **92 文件零错误**；依赖由 `uv`（`pyproject.toml` + `uv.lock`）管理。
+`check_deps.py` 检查 **68 个在线链文件**、**13 个 retrieval 文件**。
 
 **分层铁律**：`api → services → stores` 单向。服务异常只带 `code` 与默认文案；
 HTTP 状态码只在 `api/errors.py` 的 `_STATUS_BY_ERROR` 出现一次（按 MRO 查，未登记者 500）。
@@ -160,40 +157,34 @@ HTTP 状态码只在 `api/errors.py` 的 `_STATUS_BY_ERROR` 出现一次（按 M
 
 ---
 
-## 6. 编排（`agents/`，模型驱动）
+## 6. 编排（`agents/`，单循环模型驱动）
 
 ```
-START → route ─┬─ policy ──(create_agent: 模型 ⇄ 4 工具循环)──→ finalize → END
-               ├─ smalltalk（固定回复）────────────────────────→ finalize → END
-               └─ offtopic（固定拒答）───────────────────────→ finalize → END
+START → policy ──(create_agent: 模型 ⇄ 4 工具循环)──→ finalize → END
 ```
 
-### 6.1 路由
+### 6.1 单循环边界决策
 
-三分类：规则寒暄短路 → 模型 JSON 判定 → 兜底**升格**到 `policy`。
-失败方向选「升格」而不是「拒答」：路由错了顶多答得不好，落到拒答则是用户无法解释的失败。
-`route` 的模型调用带 `tags=["nostream"]`，它吐的 JSON 不进答案流。
+不再单独串联 LLM 意图路由节点：寒暄回应、域外拒答与业务检索全部在主 Agent 单循环内完成，省去一轮串行 LLM 往返延迟，同时避免路由误分类导致的业务漏检。
 
-### 6.2 工具循环与增量流式
+### 6.2 工具循环与原生流式
 
-- 4 工具矩阵：`rag_search(query)`、`list_policy_catalog(keyword?, status?)`、`get_policy_document(doc_id, section?)`、`compare_policy_versions(target, doc_ids?)`；统一输出 `content_and_artifact`，模型看证据文本，应用层拿当前轮累计 `EvidencePack`；
-- 模型自主决定调哪个工具、要不要换问法；`tool_call_budget` 将同一轮工具调用硬限制为 2 次，框架级 `RECURSION_LIMIT=25` 兜底；
+- 4 工具矩阵：`rag_search(query)`（在线展开 Top 2 文档的命中块及相邻上下文 + 渐进披露提示）、`list_policy_catalog(keyword?, status?)`（紧凑目录与章节行）、`get_policy_document(doc_id, section?)`（显式章节回退与截断提示）、`compare_policy_versions(target, doc_ids?)`（支持版本族、多编号与跨地域对比）；统一输出 `content_and_artifact`，模型看高信噪比证据文本，应用层拿当前轮累计 `EvidencePack`；
+- 模型自主决定调哪个工具、要不要换问法；`tool_call_budget` 将 `rag_search` 限制为 2 次、结构化工具限制为 3 次，框架级 `RECURSION_LIMIT=14` 兜底；
 - 多次调用按 `chunk_id` 去重，`rank` 跨工具连续，二次空结果不会丢弃首次有效证据；
-- policy 最终答案使用 `AnswerDraft` 结构化输出，通过 `stream_draft.py`（`DraftStreamParser`）增量流式推送正文 `delta` 并实时过滤越界 `[n]`，原始 JSON 不进入 SSE；子图未返回 `AnswerDraft` 或 rank 校验失败时，仅用已有消息做一次无检索结构化修复；
-- policy 包装节点通过 `build_policy_context_messages` 过滤闲聊/拒答轮、剥离历史 `ToolMessage` 检索原文，并按 Token 水位线（`MEMORY_TRIGGER_TOKENS=3000` / `MEMORY_KEEP_TOKENS=1500` / `MEMORY_MIN_RECENT_TURNS=2`）与 `summarized_turn` 只把未摘要业务问答及早期滚动摘要传给模型，checkpointer 仍保存全部原始消息供历史条款抽屉投影；
+- policy 最终答案直接以原生 `AIMessageChunk` 流式输出自然 Markdown + `[n]` 内联引用，不强绑 JSON 表单工具；`policy_node` 通过 `emit_stream_event` 推送工具与思考阶段 `status` 帧，收尾阶段经 `normalize_answer_citations()` 清洗偶发反引号/全角编号并由 `finalize_node` 做零耗时 `bad_citations()` 核验；
+- policy 包装节点通过 `build_policy_context_messages` 过滤历史闲聊/拒答轮、剥离历史 `ToolMessage` 检索原文，并按 Token 水位线（`MEMORY_TRIGGER_TOKENS=3000` / `MEMORY_KEEP_TOKENS=1500` / `MEMORY_MIN_RECENT_TURNS=2`）与 `summarized_turn` 只把未摘要业务问答及早期滚动摘要传给模型，checkpointer 仍保存全部原始消息供历史条款抽屉投影；
 - `create_agent` 是子图，流式开启 `subgraphs=True` 与 `stream_mode=["messages", "custom", "values"]`；
 - 观测走类型化 `AgentConfigurable["trace_recorder"]`，不进 state。
 
 ### 6.3 终态与归因
 
-`finalize` 写 `status` / `trace` / `turns`（含 `route`），并在未摘要业务轮累计达 `MEMORY_TRIGGER_TOKENS` 时通过 `summarize.py`（`nostream` + 规则降级）批量更新 `summary` / `summarized_turn`；答案与证据从当前轮 messages / ToolMessage artifact 派生。
+`finalize` 写 `status` / `trace` / `turns`，并在未摘要业务轮累计达 `MEMORY_TRIGGER_TOKENS` 时通过 `summarize.py`（`nostream` + 规则降级）批量更新 `summary` / `summarized_turn`；答案与证据从当前轮 messages / ToolMessage artifact 派生。
 `status` 九态：`ok` / `empty_query` / `no_retrieval` / `retrieval_error` / `no_evidence` /
 `insufficient_evidence` / `citation_invalid` / `generate_error` / `offtopic`。其中 **`no_retrieval` 是模型驱动特有的失败形态**——模型一次工具都没调；
 `insufficient_evidence` 表示有证据但模型明确承认不足以回答；`citation_invalid` 表示答案引用编号超出当前证据范围。
 
-归因不靠模型自述：trace 分为 `RouteTrace` / `ToolSuccessTrace` / `ToolErrorTrace`，
-记录路由理由、工具查询、耗时、状态、来源与错误。路由模型接收最近 6 轮问答上下文（超窗时前置早期摘要），
-`source` 由程序设置；`verdict.judge` 与 `errors` 分别从路由来源和终态/trace 派生。
+归因不靠模型自述：trace 记录每次工具调用的查询、耗时、状态、来源与错误（`RouteTrace` 类型保留用于兼容历史 checkpoint）；`verdict.judge` 与 `errors` 分别从终态与 trace 派生。
 
 ### 6.4 与旧编排的关系
 
@@ -243,12 +234,12 @@ START → route ─┬─ policy ──(create_agent: 模型 ⇄ 4 工具循环)
 
 ## 8. 提示词体系
 
-在线提示词已全部收口于 `src/prompts/templates.py`（`PromptSpec` + 原生 LangChain `ChatPromptTemplate`），核心模板包括 `POLICY_ANSWER`、`ROUTE`、`ANSWER_REPAIR`、`ANSWER_VALIDATION_REPAIR`、`MEMORY_SUMMARY`。启动期通过 `validate_all()` 校验变量契约，`prompt_fingerprint()` 写入运行元数据做溯源。
+在线提示词已全部收口于 `src/prompts/templates.py`（`PromptSpec` + 原生 LangChain `ChatPromptTemplate`），精简为 `POLICY_ANSWER`（制度问答单循环系统提示词，含排版示范、效力优先与工具路由规则）与 `MEMORY_SUMMARY`（超窗早期轮次滚动摘要）2 个模板。启动期通过 `validate_all()` 校验变量契约，`prompt_fingerprint()` 写入运行元数据做溯源。
 
-**`POLICY_ANSWER` 的三条硬约束**（SHA-256 锁定，受 `tests/prompts/test_prompts.py` 保护）；工具使用规则由 `agents/prompt.py` 拼接并带版本号：
-1. 只使用证据内容，不足时明确说缺什么，不猜测、不用常识补齐
-2. 每条结论后标 `[编号]`，编号必须是证据序号，无对应证据的结论不写
-3. 版本冲突时先说明适用哪一版及依据，再给结论
+**`POLICY_ANSWER` 的核心护栏**（SHA-256 锁定，受 `tests/prompts/test_prompts.py` 保护）：
+1. 只使用工具返回的证据，无适用制度时明确说明缺失项，不猜测、不用常识补齐；无属地细则但适用全国通用规程时直接按全国规程作答
+2. 每条结论后标 `[编号]`，禁止反引号包裹或编造未出现编号；优先依据 `现行有效` 制度作答
+3. 严禁泄露内部工具名与系统术语，调用工具前不输出过渡语，按排版示范精炼输出 Markdown
 
 **`assess.md` 曾把语料特性编码进判据**（现仅作论文里的历史设计说明，复现脚本已清理）：
 
@@ -322,8 +313,8 @@ START → route ─┬─ policy ──(create_agent: 模型 ⇄ 4 工具循环)
 
 | 项 | 状态 |
 |---|---|
-| 离线链 / 六步检索（含 A10） / **4 工具 Agent** / 增量流式 + SSE `status` / 在线知识库热更新 / JWT 鉴权 / Token 双水位线滑窗+批量摘要 | **全部完成** |
-| 单元测试 **785 项**、`check_deps` exit 0、Ruff / format / mypy（**95 文件**）全过 | 实测通过（`uv` 环境） |
+| 离线链 / 六步检索（含 A10） / **单循环 4 工具 Agent** / 原生 Markdown 流式 + SSE `status` / 在线知识库热更新 / JWT 鉴权 / Token 双水位线滑窗+批量摘要 | **全部完成** |
+| 单元测试 **727 项**、`check_deps` exit 0、Ruff / format / mypy（**92 文件**）全过 | 实测通过（`uv` 环境） |
 | 真模型 40 题全量 E2E（`v2_a10`）+ 40 题独立裁判 RAGAS | **已完成**（引文 100%、Faithfulness 0.9707、Correctness 0.8651、Ctx Recall 0.9039） |
 | 块级可答性指标（C3） | **已并入 `evals/`**（`bench_450` `gold_hit 0.7254`） |
 | 多意图/多地域分解 | 已接线，合并题 +6.40pp、难集 +1.60pp、450 题零回归 |
@@ -340,7 +331,7 @@ START → route ─┬─ policy ──(create_agent: 模型 ⇄ 4 工具循环)
 ### 已闭环项（可写入论文与简历）
 1. **可归因检索与否证体系**：63.1% 近重复语料下的 22+ 条否证台账、A10 版本元通告（版本更新 strict `0.23 → 0.69`）、C3 块级可答性评测。
 2. **完整 40 题端到端与 RAGAS 评测**：独立裁判 `deepseek-flash`，严格逐块 `evidence` 口径，Faithfulness `0.9707` / Correctness `0.8651` / Context Recall `0.9039`。
-3. **工程化三大亮点**：4 工具 Policy Agent、增量 `AnswerDraft` 流式解析 + SSE `status` 进度条、在线知识库管理与原子零停机热更新。
+3. **工程化三大亮点**：极简单循环 4 工具 Policy Agent（高信噪比检索 + 渐进披露）、原生 Markdown 流式 + 后置引文核验与 SSE `status` 进度条、在线知识库管理与原子零停机热更新。
 
 ### 剩余边界（如实交代即可，不必为毕设过度扩展）
 - **单进程边界**：会话占用锁与 SQLite checkpointer 面向单进程部署；多 worker 需切换分布式锁与 PostgreSQL。

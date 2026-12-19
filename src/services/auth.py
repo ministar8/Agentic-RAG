@@ -26,7 +26,7 @@ from src.infra.security import (
 from src.services.dto import AuthTokenResponse, UserPublicResponse
 from src.services.errors import BadRequest, Conflict, Unauthorized
 from src.services.threads import run_db
-from src.stores.users import UserRecord, UserRole, UserStore
+from src.stores.users import DuplicateUsernameError, UserRecord, UserRole, UserStore
 
 logger = logging.getLogger(__name__)
 
@@ -126,16 +126,16 @@ class AuthService:
         )
         try:
             user = await run_db(self.users.create_user, clean_name, pwd_hash, role=forced_role)
+        except DuplicateUsernameError as exc:
+            raise Conflict("用户名已存在") from exc
         except ValueError as exc:
-            if "已存在" in str(exc):
-                raise Conflict("用户名已存在") from exc
             raise BadRequest(str(exc)) from exc
         return await self._issue_pair(user)
 
     async def login(self, username: str, password: str) -> tuple[AuthTokenResponse, str]:
         """校验用户名与密码并签发双 Token；失败统一返回中性 401 文案。"""
         clean_name = (username or "").strip()
-        if not clean_name or not password:
+        if not clean_name or len(clean_name) > 64 or not password or len(password) > _PASSWORD_MAX:
             raise Unauthorized("用户名或密码错误")
         user = await run_db(self.users.get_by_username, clean_name)
         stored_hash = user.password_hash if user is not None else _DUMMY_PASSWORD_HASH

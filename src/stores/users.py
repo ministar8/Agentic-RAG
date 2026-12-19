@@ -19,6 +19,11 @@ from src.stores.sessions import SqliteStoreBase, retry_readonly
 UserRole = Literal["user", "admin"]
 VALID_ROLES: frozenset[str] = frozenset({"user", "admin"})
 
+
+class DuplicateUsernameError(ValueError):
+    """用户名已被占用（继承 `ValueError` 以兼容底层通用校验捕获）。"""
+
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
     user_id       TEXT PRIMARY KEY,
@@ -167,6 +172,8 @@ class UserStore(SqliteStoreBase):
                 if role is not None:
                     assigned_role = role
                 else:
+                    # 显式抢占写锁，避免空库瞬间并发注册同时读到 0 而双双获得 admin。
+                    conn.execute("BEGIN IMMEDIATE")
                     row = conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()
                     assigned_role = (
                         "admin" if (row is not None and int(row["cnt"]) == 0) else "user"
@@ -178,7 +185,7 @@ class UserStore(SqliteStoreBase):
                     (uid, clean_name, password_hash, assigned_role, ts, ts),
                 )
         except sqlite3.IntegrityError as exc:
-            raise ValueError("用户名已存在") from exc
+            raise DuplicateUsernameError("用户名已存在") from exc
         return UserRecord(uid, clean_name, password_hash, ts, ts, role=assigned_role)
 
     @retry_readonly

@@ -206,6 +206,31 @@ class LifespanResourceTests(unittest.IsolatedAsyncioTestCase):
         close_cp.assert_not_awaited()
         reset_qdrant.assert_awaited_once()
 
+    async def test_lifespan_purges_expired_refresh_tokens(self):
+        user_store = UserStore(":memory:")
+        user_store.save_refresh_token(
+            jti="expired-jti",
+            user_id="u1",
+            token_hash="h1",
+            expires_at="2020-01-01T00:00:00.000+00:00",
+        )
+        with (
+            patch("src.main.setup_logging"),
+            patch("src.main.validate_prompts"),
+            patch("src.main.build_retrieval_context", return_value=object()),
+            patch("src.main.preflight", new=AsyncMock(return_value=[])),
+            patch("src.main.build_checkpointer", new=AsyncMock(return_value=object())),
+            patch("src.main.build_session_store", return_value=SessionStore(":memory:")),
+            patch("src.main.build_run_store", return_value=RunStore(":memory:")),
+            patch("src.main.build_user_store", return_value=user_store),
+            patch("src.main.resolve_jwt_secret", return_value="x" * 32),
+            patch("src.main.aclose_checkpointer", new=AsyncMock()),
+            patch("src.main.reset_async_client", new=AsyncMock()),
+        ):
+            async with lifespan(FastAPI()):
+                pass
+        self.assertIsNone(user_store.get_refresh_token("expired-jti"))
+
 
 class ServiceTests(unittest.TestCase):
     def _chat(self, body: dict, headers: dict | None = None, *, register: bool = True):

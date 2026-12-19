@@ -36,6 +36,7 @@ from src.services.health import preflight
 from src.services.health import report as report_preflight
 from src.services.knowledge import KnowledgeService
 from src.services.sessions import SessionService
+from src.services.threads import run_db
 from src.stores.runs import build_run_store
 from src.stores.sessions import build_session_store
 from src.stores.users import build_user_store
@@ -73,6 +74,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         cp = await build_checkpointer("sqlite")
         store = build_session_store()
         user_store = build_user_store()
+        purged_tokens = await run_db(user_store.purge_expired_tokens)
+        if purged_tokens:
+            logger.info("启动清理过期 Refresh Token：%d 条", purged_tokens)
         auth_service = AuthService(
             users=user_store,
             secret=resolve_jwt_secret(),

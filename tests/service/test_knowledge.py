@@ -155,6 +155,20 @@ class KnowledgeServiceTests(unittest.TestCase):
             with self.assertRaises(BadRequest):
                 await svc.upload_document(doc_id="bad id!", doc_title="标题", content="正文")
             with self.assertRaises(BadRequest):
+                await svc.upload_document(
+                    doc_id="A02", doc_title="标题", content="正文", version="V" * 33
+                )
+            with self.assertRaises(BadRequest):
+                await svc.upload_document(
+                    doc_id="A02", doc_title="标题", content="正文", family="族" * 65
+                )
+            with self.assertRaises(BadRequest):
+                await svc.upload_document(
+                    doc_id="A02", doc_title="标题", content="正文", effective_date="2" * 33
+                )
+            with self.assertRaises(BadRequest):
+                await svc.list_documents(keyword="k" * 101)
+            with self.assertRaises(BadRequest):
                 await svc.update_status("A01", "草稿")
             with self.assertRaises(NotFound):
                 await svc.delete_document("NON_EXISTENT")
@@ -173,6 +187,10 @@ class KnowledgeServiceTests(unittest.TestCase):
         r_list = client.get("/api/knowledge/documents")
         self.assertEqual(r_list.status_code, 200)
         self.assertEqual(r_list.json()["total_docs"], 1)
+
+        r_kw_too_long = client.get("/api/knowledge/documents", params={"keyword": "k" * 101})
+        self.assertEqual(r_kw_too_long.status_code, 422)
+        self.assertEqual(r_kw_too_long.json()["code"], "INVALID_ARGUMENT")
 
         r_up = client.post(
             "/api/knowledge/documents",

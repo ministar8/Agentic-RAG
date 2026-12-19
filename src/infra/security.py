@@ -202,15 +202,28 @@ def decode_jwt(
     return payload
 
 
+_MIN_JWT_SECRET_LEN = 32
+
+
+def _warn_if_weak_secret(secret: str) -> str:
+    if len(secret) < _MIN_JWT_SECRET_LEN:
+        logger.warning(
+            "JWT_SECRET 长度不足 %d 字符（当前 %d），生产环境建议使用至少 32 字节随机密钥",
+            _MIN_JWT_SECRET_LEN,
+            len(secret),
+        )
+    return secret
+
+
 def resolve_jwt_secret(secret_file: Path | None = None) -> str:
     """获取 JWT 签名密钥：优先环境变量 `JWT_SECRET`，未配置时持久化到本机密钥文件。"""
     if C.JWT_SECRET:
-        return C.JWT_SECRET
+        return _warn_if_weak_secret(C.JWT_SECRET)
     path = secret_file if secret_file is not None else C.JWT_SECRET_FILE
     if path.is_file():
         saved = path.read_text(encoding="utf-8").strip()
         if saved:
-            return saved
+            return _warn_if_weak_secret(saved)
     generated = secrets.token_hex(32)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(generated, encoding="utf-8")

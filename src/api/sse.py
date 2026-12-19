@@ -118,7 +118,7 @@ async def stream_frames(
     *,
     claim: bool = True,
 ) -> AsyncIterator[ServerSentEvent]:
-    """把聊天应用事件映射为 SSE 帧：start → delta* → (done | error)，共用一个 run_id。
+    """把聊天应用事件映射为 SSE 帧：start → (status | delta)* → (done | error)，共用一个 run_id。
 
     `claim` 透传给服务层：HTTP 端点填 False（占用已在依赖里完成）；测试直接调
     `ChatService.stream` 时保持默认，由服务层自己占用与释放。

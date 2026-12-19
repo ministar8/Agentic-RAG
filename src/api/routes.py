@@ -26,7 +26,6 @@ from src.api.contracts import (
     KnowledgeMutationResponse,
     KnowledgeStatusUpdate,
     MessageCreate,
-    ModelChannel,
     ModelDefaults,
     ModelsResponse,
     SessionCreate,
@@ -35,12 +34,17 @@ from src.api.contracts import (
     SessionMessagesResponse,
     SessionRename,
     SessionResponse,
+    ValidationErrorEnvelope,
 )
 from src.api.deps import (
     checked_message,
     checked_uuid,
     claimed_session,
     extract_bearer_token,
+    get_auth_service,
+    get_chat_service,
+    get_knowledge_service,
+    get_session_service,
     owner_of,
     require_admin,
 )
@@ -48,14 +52,21 @@ from src.api.errors import request_id_of
 from src.api.sse import stream_frames
 from src.services import run_control
 from src.services.auth import REFRESH_COOKIE_NAME, REFRESH_COOKIE_PATH, AuthService
-from src.services.chat import ChatCommand
-from src.services.errors import BadRequest, KnowledgeBackendError, Unauthorized
+from src.services.chat import ChatCommand, ChatService
+from src.services.errors import BadRequest, Unauthorized
 from src.services.health import preflight
 from src.services.knowledge import KnowledgeService
 from src.services.models import catalog
 from src.services.sessions import DEFAULT_LIST_LIMIT, SessionService
 
-router = APIRouter()
+router = APIRouter(
+    responses={
+        422: {
+            "model": ValidationErrorEnvelope,
+            "description": "请求参数校验失败（统一四键错误信封）",
+        }
+    }
+)
 
 # 历史分页默认页大小与上限（轮）。默认取「一屏多一点」，上限防一次拉爆整段历史。
 MESSAGE_PAGE_LIMIT = 20
@@ -94,9 +105,9 @@ async def register_user(
     body: AuthRegisterRequest,
     request: Request,
     response: Response,
+    auth: Annotated[AuthService, Depends(get_auth_service)],
 ) -> AuthTokenResponse:
     """注册新用户并返回 Access Token，同时通过 HttpOnly Cookie 下发 Refresh Token。"""
-    auth: AuthService = request.app.state.auth_service
     payload, refresh_token = await auth.register(body.username, body.password)
     _set_refresh_cookie(
         response,
@@ -112,9 +123,9 @@ async def login_user(
     body: AuthLoginRequest,
     request: Request,
     response: Response,
+    auth: Annotated[AuthService, Depends(get_auth_service)],
 ) -> AuthTokenResponse:
     """校验用户名与密码并签发双 Token（Refresh Token 写入 HttpOnly Cookie）。"""
-    auth: AuthService = request.app.state.auth_service
     payload, refresh_token = await auth.login(body.username, body.password)
     _set_refresh_cookie(
         response,
@@ -129,9 +140,9 @@ async def login_user(
 async def refresh_token(
     request: Request,
     response: Response,
+    auth: Annotated[AuthService, Depends(get_auth_service)],
 ) -> AuthTokenResponse:
     """凭 HttpOnly Refresh Cookie 轮换刷新双 Token。"""
-    auth: AuthService = request.app.state.auth_service
     raw_cookie = request.cookies.get(REFRESH_COOKIE_NAME)
     payload, next_refresh = await auth.refresh(raw_cookie)
     _set_refresh_cookie(
@@ -144,9 +155,11 @@ async def refresh_token(
 
 
 @router.post("/api/auth/logout", status_code=204)
-async def logout_user(request: Request) -> Response:
+async def logout_user(
+    request: Request,
+    auth: Annotated[AuthService, Depends(get_auth_service)],
+) -> Response:
     """吊销当前 Refresh Token 并清除 Cookie（幂等）。"""
-    auth: AuthService = request.app.state.auth_service
     await auth.logout(request.cookies.get(REFRESH_COOKIE_NAME))
     resp = Response(status_code=204)
     _clear_refresh_cookie(resp, secure=bool(getattr(request.app.state, "cookie_secure", False)))
@@ -160,13 +173,12 @@ async def auth_me(
 ) -> AuthMeResponse:
     """返回当前登录用户信息与服务端鉴权开关状态。"""
     auth_enabled = bool(getattr(request.app.state, "auth_enabled", True))
-    auth: AuthService = request.app.state.auth_service
     token = extract_bearer_token(authorization)
     if not token:
         if auth_enabled:
             raise Unauthorized("请先登录")
         return {"user": None, "auth_enabled": False}
-    user = await auth.current_user(token)
+    user = await get_auth_service(request).current_user(token)
     return {"user": user, "auth_enabled": auth_enabled}
 
 
@@ -176,8 +188,9 @@ async def send_message(
     body: Annotated[MessageCreate, Depends(checked_message)],
     sid: Annotated[str, Depends(claimed_session)],
     owner: Annotated[str, Depends(owner_of)],
+    chat_service: Annotated[ChatService, Depends(get_chat_service)],
 ) -> AsyncIterator[ServerSentEvent]:
-    """往会话里发一条消息：占用与归属通过后流式跑图，SSE 输出 start / delta / done / error。
+    """往会话发消息：占用与归属通过后流式跑图，SSE 输出 start/status/delta/done/error。
 
     错误分成两个通道，边界就是「响应头有没有发出」：
     - 依赖层（长度、模型选择、UUID、归属、占用）→ 真 HTTP 400/404/409，客户端拿到
@@ -195,7 +208,7 @@ async def send_message(
     )
     async for frame in stream_frames(
         command,
-        request.app.state.chat_service,
+        chat_service,
         owner,
         request_id_of(request),
         claim=False,
@@ -230,12 +243,8 @@ def models() -> ModelsResponse:
     `services.models.catalog()` 给出目录，这里只做形状映射——路由不读 `infra.settings`。
     """
     found = catalog()
-    channels: list[ModelChannel] = [
-        {"channel_id": c["channel_id"], "label": c["label"], "models": c["models"]}
-        for c in found["channels"]
-    ]
     default: ModelDefaults = {"is_stub": found["is_stub"], "model": found["default_model"]}
-    return {"channels": channels, "default": default}
+    return {"channels": found["channels"], "default": default}
 
 
 @router.get("/api/health")
@@ -268,9 +277,9 @@ async def health(request: Request) -> HealthResponse:
 )
 async def create_session(
     body: SessionCreate,
-    request: Request,
     response: Response,
     owner: Annotated[str, Depends(owner_of)],
+    session_service: Annotated[SessionService, Depends(get_session_service)],
 ) -> SessionResponse:
     """新建会话；首次 201，幂等命中 200。
 
@@ -279,7 +288,7 @@ async def create_session(
     「没有新建资源」，按幂等语义回 200，而不是 201 让客户端以为又建了一个。
     """
     tid = checked_uuid(body.session_id) if body.session_id is not None else None
-    meta, created = await request.app.state.session_service.create(owner, body.title, tid)
+    meta, created = await session_service.create(owner, body.title, tid)
     if not created:
         # 装饰器上的 201 是「默认路径」；幂等命中在这里改写。FastAPI 会把注入的
         # Response 上的状态码合并进最终响应，响应体仍走 response_model 序列化。
@@ -289,62 +298,58 @@ async def create_session(
 
 @router.get("/api/sessions")
 async def sessions(
-    request: Request,
     owner: Annotated[str, Depends(owner_of)],
-    limit: int = Query(DEFAULT_LIST_LIMIT, ge=1, le=200),
+    session_service: Annotated[SessionService, Depends(get_session_service)],
+    limit: Annotated[int, Query(ge=1, le=200)] = DEFAULT_LIST_LIMIT,
 ) -> SessionListResponse:
     """会话列表：标题 + 最后问题 + 活跃时间，最近活跃在前。"""
-    out = await request.app.state.session_service.list(owner, limit)
+    out = await session_service.list(owner, limit)
     return {"sessions": out}
 
 
 @router.get("/api/sessions/{session_id}")
 async def session(
     session_id: str,
-    request: Request,
     owner: Annotated[str, Depends(owner_of)],
+    session_service: Annotated[SessionService, Depends(get_session_service)],
 ) -> SessionDetailResponse:
     """单会话元数据（标题、轮次数、时间）；消息走 `/messages`。不存在返回 404。"""
-    service: SessionService = request.app.state.session_service
-    return await service.detail(owner, checked_uuid(session_id))
+    return await session_service.detail(owner, checked_uuid(session_id))
 
 
 @router.get("/api/sessions/{session_id}/messages")
 async def session_messages(
     session_id: str,
-    request: Request,
     owner: Annotated[str, Depends(owner_of)],
-    limit: int = Query(MESSAGE_PAGE_LIMIT, ge=1, le=MESSAGE_PAGE_MAX),
-    before: int | None = Query(None, ge=1),
+    session_service: Annotated[SessionService, Depends(get_session_service)],
+    limit: Annotated[int, Query(ge=1, le=MESSAGE_PAGE_MAX)] = MESSAGE_PAGE_LIMIT,
+    before: Annotated[int | None, Query(ge=1)] = None,
 ) -> SessionMessagesResponse:
     """历史消息分页：默认返回最新一页，传 `before=<next_cursor>` 按轮次严格往前翻页。
 
-    读取全量 `turns` 日志并按需回填条款证据，与模型输入的 8 轮去冗余滑窗无关。
+    读取全量 `turns` 日志并按需回填条款证据，与模型输入的 Token 双水位线去冗余滑窗无关。
     """
-    service: SessionService = request.app.state.session_service
     tid = checked_uuid(session_id)
-    return await service.messages(owner, tid, limit=limit, before=before)
+    return await session_service.messages(owner, tid, limit=limit, before=before)
 
 
 @router.patch("/api/sessions/{session_id}")
 async def rename_session(
     session_id: str,
     body: SessionRename,
-    request: Request,
     owner: Annotated[str, Depends(owner_of)],
+    session_service: Annotated[SessionService, Depends(get_session_service)],
 ) -> SessionResponse:
     """重命名会话；老 checkpoint 会话由 SessionService 补建元数据。"""
-    meta = await request.app.state.session_service.rename(
-        owner, checked_uuid(session_id), body.title
-    )
+    meta = await session_service.rename(owner, checked_uuid(session_id), body.title)
     return {"session": meta.as_dict()}
 
 
 @router.delete("/api/sessions/{session_id}", status_code=204)
 async def delete_session(
     session_id: str,
-    request: Request,
     owner: Annotated[str, Depends(owner_of)],
+    session_service: Annotated[SessionService, Depends(get_session_service)],
 ) -> Response:
     """删除会话：checkpoint、运行记录、元数据一起删，重复删除不会留下半死不活的状态。
 
@@ -352,36 +357,29 @@ async def delete_session(
     元数据仍在，重试从头再走一遍即可（各步本身幂等）。会话不存在或不属于当前用户都回
     404——不同状态码会变成「这个 UUID 有没有人用」的探针；正在回答回 409。
     """
-    await request.app.state.session_service.delete(owner, checked_uuid(session_id))
+    await session_service.delete(owner, checked_uuid(session_id))
     return Response(status_code=204)
-
-
-def _knowledge_service(request: Request) -> KnowledgeService:
-    svc: KnowledgeService | None = getattr(request.app.state, "knowledge_service", None)
-    if svc is None:
-        raise KnowledgeBackendError("知识库管理服务未初始化")
-    return svc
 
 
 @router.get("/api/knowledge/documents")
 async def list_knowledge_documents(
-    request: Request,
     _owner: Annotated[str, Depends(owner_of)],
+    knowledge: Annotated[KnowledgeService, Depends(get_knowledge_service)],
     status: Annotated[str | None, Query()] = None,
-    keyword: Annotated[str | None, Query()] = None,
+    keyword: Annotated[str | None, Query(max_length=100)] = None,
 ) -> KnowledgeListResponse:
     """列出知识库全部制度文档与统计（支持按状态与关键词筛选）。"""
-    return await _knowledge_service(request).list_documents(status=status, keyword=keyword)
+    return await knowledge.list_documents(status=status, keyword=keyword)
 
 
 @router.post("/api/knowledge/documents", status_code=201)
 async def upload_knowledge_document(
     body: KnowledgeDocumentUpsert,
-    request: Request,
     _admin: Annotated[str, Depends(require_admin)],
+    knowledge: Annotated[KnowledgeService, Depends(get_knowledge_service)],
 ) -> KnowledgeMutationResponse:
     """在线切分、向量化并增量写入 Qdrant，随后原子热刷新内存 BM25 与元数据（仅管理员）。"""
-    return await _knowledge_service(request).upload_document(
+    return await knowledge.upload_document(
         doc_id=body.doc_id,
         doc_title=body.doc_title,
         content=body.content,
@@ -396,21 +394,21 @@ async def upload_knowledge_document(
 async def update_knowledge_document_status(
     doc_id: str,
     body: KnowledgeStatusUpdate,
-    request: Request,
     _admin: Annotated[str, Depends(require_admin)],
+    knowledge: Annotated[KnowledgeService, Depends(get_knowledge_service)],
 ) -> KnowledgeMutationResponse:
     """在线切换制度文档状态（现行有效 / 已废止）并原子热刷新内存索引（仅管理员）。"""
-    return await _knowledge_service(request).update_status(doc_id, body.status)
+    return await knowledge.update_status(doc_id, body.status)
 
 
 @router.delete("/api/knowledge/documents/{doc_id}")
 async def delete_knowledge_document(
     doc_id: str,
-    request: Request,
     _admin: Annotated[str, Depends(require_admin)],
+    knowledge: Annotated[KnowledgeService, Depends(get_knowledge_service)],
 ) -> KnowledgeMutationResponse:
     """在线删除制度文档并原子热刷新内存索引（仅管理员）。"""
-    return await _knowledge_service(request).delete_document(doc_id)
+    return await knowledge.delete_document(doc_id)
 
 
 async def _unknown_api(rest: str) -> Response:

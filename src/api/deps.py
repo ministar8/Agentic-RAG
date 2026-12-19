@@ -9,15 +9,23 @@ from __future__ import annotations
 import re
 import uuid
 from collections.abc import AsyncIterator
-from typing import Annotated
+from typing import Annotated, cast
 
 from fastapi import Depends, Header, Request
 
 from src.api.contracts import MessageCreate
 from src.services.access import DEFAULT_OWNER, release, try_claim
 from src.services.auth import AuthService
-from src.services.chat import validate_model_choice
-from src.services.errors import BadRequest, Forbidden, SessionBusy, Unauthorized
+from src.services.chat import ChatService, validate_model_choice
+from src.services.errors import (
+    BadRequest,
+    Forbidden,
+    KnowledgeBackendError,
+    SessionBusy,
+    Unauthorized,
+)
+from src.services.knowledge import KnowledgeService
+from src.services.sessions import SessionService
 
 MAX_QUESTION = 2000
 _MAX_OWNER = 64
@@ -94,6 +102,32 @@ def require_admin(
     return owner_of(request, authorization=None, x_user_id=x_user_id)
 
 
+def get_auth_service(request: Request) -> AuthService:
+    """从应用状态提取 `AuthService`（可通过 `dependency_overrides` 在测试中替换）。"""
+    svc: AuthService | None = getattr(request.app.state, "auth_service", None)
+    if svc is None:
+        raise Unauthorized("认证服务未初始化")
+    return svc
+
+
+def get_chat_service(request: Request) -> ChatService:
+    """从应用状态提取 `ChatService`（可通过 `dependency_overrides` 在测试中替换）。"""
+    return cast(ChatService, request.app.state.chat_service)
+
+
+def get_session_service(request: Request) -> SessionService:
+    """从应用状态提取 `SessionService`（可通过 `dependency_overrides` 在测试中替换）。"""
+    return cast(SessionService, request.app.state.session_service)
+
+
+def get_knowledge_service(request: Request) -> KnowledgeService:
+    """从应用状态提取 `KnowledgeService`，未初始化时返回 503 领域异常。"""
+    svc: KnowledgeService | None = getattr(request.app.state, "knowledge_service", None)
+    if svc is None:
+        raise KnowledgeBackendError("知识库管理服务未初始化")
+    return svc
+
+
 def checked_uuid(value: str, field: str = "session_id") -> str:
     """UUID 格式校验；不合法直接 400，不让它变成一个永远读不到的会话。
 
@@ -106,13 +140,17 @@ def checked_uuid(value: str, field: str = "session_id") -> str:
         raise BadRequest(f"{field} 必须是 UUID") from e
 
 
-def _validate_message(body: MessageCreate, request: Request) -> None:
-    """校验消息长度、`user_message_id` 格式与模型可用性（空问题交由编排层返回 `empty_query`）。"""
+def _validate_message(body: MessageCreate, request: Request) -> MessageCreate:
+    """校验消息长度、`user_message_id` 格式与模型可用性（无副作用，返回归一化副本）。"""
     if len(body.question) > MAX_QUESTION:
         raise BadRequest(f"question 超长（上限 {MAX_QUESTION} 字符）")
+    normalized = body
     if body.user_message_id is not None:
-        body.user_message_id = checked_uuid(body.user_message_id, "user_message_id")
+        normalized_uid = checked_uuid(body.user_message_id, "user_message_id")
+        if normalized_uid != body.user_message_id:
+            normalized = body.model_copy(update={"user_message_id": normalized_uid})
     validate_model_choice(request.app.state.model_factory, body.channel_id, body.model)
+    return normalized
 
 
 def checked_message(body: MessageCreate, request: Request) -> MessageCreate:
@@ -121,21 +159,20 @@ def checked_message(body: MessageCreate, request: Request) -> MessageCreate:
     模型选择的合法性与「提前构造一次客户端」都在 `services.chat.validate_model_choice`
     里：渠道名或模型名错在这里就 400，而不是等已经发出 200 与 SSE 头之后才在流里报错。
     """
-    _validate_message(body, request)
-    return body
+    return _validate_message(body, request)
 
 
 async def claimed_session(
     session_id: str,
-    request: Request,
     owner: Annotated[str, Depends(owner_of)],
+    session_service: Annotated[SessionService, Depends(get_session_service)],
 ) -> AsyncIterator[str]:
     """响应前完成 UUID 校验、抢占会话与归属授权，流结束后在 `finally` 统一释放占用。"""
     sid = checked_uuid(session_id)
     if not try_claim(sid):
         raise SessionBusy("会话正在回答，请等这轮结束再发")
     try:
-        await request.app.state.session_service.authorize(owner, sid)
+        await session_service.authorize(owner, sid)
     except BaseException:
         # 授权失败就没有响应体要发了，这里必须立刻还回去，不能等 yield 之后的清理
         release(sid)

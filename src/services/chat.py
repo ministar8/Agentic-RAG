@@ -113,7 +113,7 @@ class ChatCommand:
 
 
 class ChatService:
-    """编排聊天用例，输出与传输无关的 token/done/error 事件。"""
+    """编排聊天用例，输出与传输无关的 start/status/token/done/error 事件。"""
 
     def __init__(
         self,
@@ -140,7 +140,7 @@ class ChatService:
     ) -> AsyncIterator[ChatEvent]:
         """先占用再裁决归属并登记会话，执行 Agent 并按序输出事件流。
 
-        事件序固定为 `start`（恰好一帧）→ `token*` → `done` 或 `error`（互斥且恰好一帧）。
+        事件序为 `start`（恰好一帧）→ `(status | token)*` → `done` 或 `error`（互斥且恰好一帧）。
         `claim=False` 表示调用方（如 HTTP 路由依赖）已提前占住会话，此时本方法不重复占用
         也不释放，由占用方统一释放。
         """

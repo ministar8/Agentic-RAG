@@ -227,6 +227,17 @@ class BadRequestContractTests(ApiContractCase):
                 self.assert_envelope(r, "INVALID_REQUEST", status=400)
                 self.assertEqual(r.text.count("event:"), 0, "400 不能先开流")
 
+    def test_unknown_extra_body_fields_are_rejected_with_422(self):
+        """未声明的多余字段（如前端拼写错误 channelId）不得静默忽略，必须返回 422。"""
+        sid = self.new_session()
+        r = self.client.post(
+            f"/api/sessions/{sid}/messages",
+            json={"question": "基本户怎么开", "channelId": "aliyun"},
+        )
+        body = self.assert_envelope(r, "INVALID_ARGUMENT", status=422, data_is_null=False)
+        self.assertEqual(body["data"]["errors"][0]["field"], "body.channelId")
+        self.assertEqual(r.text.count("event:"), 0, "422 不能先开流")
+
 
 class NotFoundContractTests(ApiContractCase):
     """404：不存在与「不属于我」必须同码，否则 UUID 会变成探针。"""
@@ -460,6 +471,19 @@ class CorsContractTests(unittest.TestCase):
             denied.headers.get("access-control-allow-origin"),
             "没配来源就不该挂中间件：同源部署多一个头都算契约变化",
         )
+
+
+class OpenApiContractTests(unittest.TestCase):
+    """OpenAPI 文档的 422 响应必须与真实四键错误信封一致，不暴露默认 HTTPValidationError。"""
+
+    def test_openapi_422_uses_custom_error_envelope(self):
+        schema = create_app().openapi()
+        schemas = schema["components"]["schemas"]
+        self.assertNotIn("HTTPValidationError", schemas)
+        self.assertIn("ValidationErrorEnvelope", schemas)
+        resp_422 = schema["paths"]["/api/sessions"]["post"]["responses"]["422"]
+        ref = resp_422["content"]["application/json"]["schema"]["$ref"]
+        self.assertEqual(ref, "#/components/schemas/ValidationErrorEnvelope")
 
 
 if __name__ == "__main__":

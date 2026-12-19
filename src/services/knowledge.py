@@ -34,6 +34,10 @@ _DOC_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 
 MAX_CONTENT_CHARS = 200_000
 MAX_TITLE_CHARS = 120
+MAX_VERSION_CHARS = 32
+MAX_FAMILY_CHARS = 64
+MAX_DATE_CHARS = 32
+MAX_KEYWORD_CHARS = 100
 
 
 class DocumentSummary(TypedDict):
@@ -205,6 +209,8 @@ class KnowledgeService:
             filtered = [d for d in filtered if d["status"] == target]
         if keyword and keyword.strip():
             kw = keyword.strip().lower()
+            if len(kw) > MAX_KEYWORD_CHARS:
+                raise BadRequest(f"keyword 超长（上限 {MAX_KEYWORD_CHARS} 字符）")
             filtered = [
                 d
                 for d in filtered
@@ -243,6 +249,14 @@ class KnowledgeService:
             raise BadRequest(f"content 超长（上限 {MAX_CONTENT_CHARS} 字符）")
         clean_status = _validate_status(status)
         clean_version = version.strip() or "V1.0"
+        if len(clean_version) > MAX_VERSION_CHARS:
+            raise BadRequest(f"version 超长（上限 {MAX_VERSION_CHARS} 字符）")
+        clean_family = family.strip()
+        if len(clean_family) > MAX_FAMILY_CHARS:
+            raise BadRequest(f"family 超长（上限 {MAX_FAMILY_CHARS} 字符）")
+        clean_date = effective_date.strip()
+        if len(clean_date) > MAX_DATE_CHARS:
+            raise BadRequest(f"effective_date 超长（上限 {MAX_DATE_CHARS} 字符）")
 
         chunks = chunk_markdown(
             doc_id=clean_id,
@@ -250,8 +264,8 @@ class KnowledgeService:
             content=content,
             status=clean_status,
             version=clean_version,
-            family=family.strip(),
-            effective_date=effective_date.strip(),
+            family=clean_family,
+            effective_date=clean_date,
         )
         try:
             vectors = await self._embed([c["text"] for c in chunks])

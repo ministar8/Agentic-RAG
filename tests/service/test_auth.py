@@ -419,6 +419,16 @@ class JwtAuthApiTests(unittest.TestCase):
         self.client.cookies.clear()
         self.assertEqual(self.client.post("/api/auth/logout").status_code, 204)
 
+    def test_login_rejects_oversized_password_before_scrypt(self) -> None:
+        self._register("dos_guard_user", "Pass123456")
+        with patch("src.services.auth.verify_password") as mock_verify:
+            resp = self.client.post(
+                "/api/auth/login",
+                json={"username": "dos_guard_user", "password": "A" * 129},
+            )
+        self.assertEqual(resp.status_code, 401)
+        mock_verify.assert_not_called()
+
 
 class AuthDisabledCompatTests(unittest.TestCase):
     """AUTH_ENABLED=False 调试兼容模式：允许匿名访问与 X-User-Id 回退。"""
@@ -447,6 +457,32 @@ class AuthDisabledCompatTests(unittest.TestCase):
 
                 sessions = client.get("/api/sessions", headers={"X-User-Id": "dev-1"})
                 self.assertEqual(sessions.status_code, 200)
+
+    def test_weak_jwt_secret_logs_warning(self) -> None:
+        from src.infra.security import resolve_jwt_secret
+
+        with patch("src.infra.security.C.JWT_SECRET", "short-secret"):
+            with self.assertLogs("src.infra.security", level="WARNING") as cm:
+                secret = resolve_jwt_secret()
+        self.assertEqual(secret, "short-secret")
+        self.assertTrue(any("长度不足 32" in msg for msg in cm.output))
+
+    def test_concurrent_first_registrations_grant_single_admin(self) -> None:
+        import tempfile
+        from concurrent.futures import ThreadPoolExecutor
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = UserStore(Path(tmp) / "race.db")
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                users = list(
+                    pool.map(
+                        lambda i: store.create_user(f"user_{i}", "scrypt$hash"),
+                        range(4),
+                    )
+                )
+            admins = [u for u in users if u.role == "admin"]
+            self.assertEqual(len(admins), 1)
 
 
 if __name__ == "__main__":

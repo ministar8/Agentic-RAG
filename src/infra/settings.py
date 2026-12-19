@@ -186,11 +186,16 @@ JWT_COOKIE_SECURE = _bool("JWT_COOKIE_SECURE", False)
 JWT_SECRET_FILE = DATA / ".jwt_secret"
 
 # ---------------------------------------------------------------- 对话长记忆
-# 同会话送给回答模型的最近轮数（含当前问题；历史轮次剥离旧检索正文，只留问答）
-MEMORY_CONTEXT_TURNS = _int("MEMORY_CONTEXT_TURNS", 8, minimum=1, maximum=30)
+# 同会话业务轮次双水位线 Token 预算：
+# 未摘要业务轮次累计达到高水位（TRIGGER）时触发一次批量滚动摘要，保留低水位（KEEP）
+# 且不少于 MIN_RECENT_TURNS 轮完整原文，更早批次一次性压入 summary；MAX_TURNS 作为极短对话安全帽。
+MEMORY_TRIGGER_TOKENS = _int("MEMORY_TRIGGER_TOKENS", 3000, minimum=100, maximum=100000)
+MEMORY_KEEP_TOKENS = _int("MEMORY_KEEP_TOKENS", 1500, minimum=50, maximum=100000)
+MEMORY_MIN_RECENT_TURNS = _int("MEMORY_MIN_RECENT_TURNS", 2, minimum=0, maximum=20)
+MEMORY_MAX_TURNS = _int("MEMORY_MAX_TURNS", 20, minimum=1, maximum=100)
 # 意图路由看到的最近历史轮数
 MEMORY_ROUTER_TURNS = _int("MEMORY_ROUTER_TURNS", 6, minimum=1, maximum=20)
-# 超出滑窗的早期轮次是否开启增量滚动摘要（持久化到 checkpoint，零新增表）
+# 超出高水位的早期轮次是否开启批量滚动摘要（持久化到 checkpoint，零新增表）
 MEMORY_SUMMARY_ENABLED = _bool("MEMORY_SUMMARY_ENABLED", True)
 # 滚动摘要最大字符数上限，防止长对话摘要自身失控膨胀
 MEMORY_SUMMARY_MAX_CHARS = _int("MEMORY_SUMMARY_MAX_CHARS", 800, minimum=100, maximum=4000)
@@ -316,7 +321,10 @@ if __name__ == "__main__":
         ("JWT_ACCESS_TTL_SECONDS", JWT_ACCESS_TTL_SECONDS),
         ("JWT_REFRESH_TTL_SECONDS", JWT_REFRESH_TTL_SECONDS),
         ("JWT_COOKIE_SECURE", JWT_COOKIE_SECURE),
-        ("MEMORY_CONTEXT_TURNS", MEMORY_CONTEXT_TURNS),
+        ("MEMORY_TRIGGER_TOKENS", MEMORY_TRIGGER_TOKENS),
+        ("MEMORY_KEEP_TOKENS", MEMORY_KEEP_TOKENS),
+        ("MEMORY_MIN_RECENT_TURNS", MEMORY_MIN_RECENT_TURNS),
+        ("MEMORY_MAX_TURNS", MEMORY_MAX_TURNS),
         ("MEMORY_ROUTER_TURNS", MEMORY_ROUTER_TURNS),
         ("MEMORY_SUMMARY_ENABLED", MEMORY_SUMMARY_ENABLED),
         ("MEMORY_SUMMARY_MAX_CHARS", MEMORY_SUMMARY_MAX_CHARS),

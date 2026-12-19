@@ -2,8 +2,8 @@
 
 核心约定：
 1. `messages` 是对话唯一真源并全量持久化；policy 节点通过 `build_policy_context_messages()`
-   剥离历史轮次冗余检索正文，保留最近 `MEMORY_CONTEXT_TURNS` 轮问答并按需注入 `summary`，
-   问题、答案与证据均从当前轮消息派生；
+   过滤闲聊/拒答轮并剥离历史检索正文，按 Token 水位线与 `summarized_turn` 保留未摘要业务问答
+   并按需注入 `summary`，问题、答案与证据均从当前轮消息派生；
 2. `turns` 按 `turn` 去重后全量保存轮次记录，供历史分页与滚动摘要读取；
 3. `summary` / `summarized_turn` 持久化超窗早期轮次的滚动摘要，随外层 checkpoint 落盘；
 4. `trace` 记录本轮节点轨迹（每轮由 `route_node` 覆写），`status` 由 `finalize_node`

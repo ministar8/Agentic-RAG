@@ -12,6 +12,7 @@ from langchain_core.runnables import RunnableConfig
 from src.agents.contracts import AgentConfigurable, HistoryItem
 from src.retrieval.contracts import EvidencePack
 from src.tools.contracts import (
+    RouteAction,
     ToolErrorTrace,
     ToolSuccessTrace,
     ToolTrace,
@@ -112,7 +113,8 @@ def finalize_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
     messages = list(state.get("messages") or [])
     pack = latest_evidence_pack(messages)
     answer = last_answer_text(current_turn_messages(messages))
-    status = _derive_status(str(state.get("route") or ""), records, pack, answer)
+    route_name = str(state.get("route") or "")
+    status = _derive_status(route_name, records, pack, answer)
     sources = list(pack.get("sources") or []) if pack is not None else []
     n_evidence = len(pack.get("evidence") or []) if pack is not None else 0
     trace = list(state.get("trace") or []) + _record_trace(records, turn)
@@ -122,6 +124,8 @@ def finalize_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
         "answer": answer,
         "sources": sources,
     }
+    if route_name in ("policy", "smalltalk", "offtopic"):
+        entry["route"] = cast(RouteAction, route_name)
     logger.info(
         "第 %d 轮终态：status=%s 证据=%d 工具调用=%d", turn, status, n_evidence, len(records)
     )

@@ -115,6 +115,8 @@ def make_policy_node(policy: PolicyAgentGraph, repair_model: BaseChatModel) -> A
         window = build_policy_context_messages(
             state.get("messages") or [],
             summary=str(state.get("summary") or ""),
+            summarized_turn=int(state.get("summarized_turn") or 0),
+            turns=state.get("turns") or [],
         )
         policy_input = cast(InputAgentState, {"messages": window})
         result: dict[str, Any] = {}

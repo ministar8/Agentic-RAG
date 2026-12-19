@@ -18,6 +18,8 @@ OFFTOPIC_REPLY = (
     "这个问题超出制度知识库的范围。我只能依据制度文档回答对公账户相关的业务问题；"
     "如需其他领域结论，请咨询对应专业人士。"
 )
+NON_POLICY_ROUTES: frozenset[str] = frozenset({"smalltalk", "offtopic"})
+NON_POLICY_REPLIES: frozenset[str] = frozenset({SMALLTALK_REPLY, OFFTOPIC_REPLY})
 
 
 class AgentNode(Protocol):
@@ -31,9 +33,13 @@ class AgentNode(Protocol):
 
 def smalltalk_node(state: AgentState) -> dict[str, Any]:
     """闲聊固定回复：不调模型、不调检索，成本与延迟都可预期。"""
-    return {"messages": [AIMessage(content=SMALLTALK_REPLY)]}
+    return {
+        "messages": [AIMessage(content=SMALLTALK_REPLY, additional_kwargs={"route": "smalltalk"})]
+    }
 
 
 def offtopic_node(state: AgentState) -> dict[str, Any]:
     """超范围固定拒答：说明边界与可回答范围，不给专业建议。"""
-    return {"messages": [AIMessage(content=OFFTOPIC_REPLY)]}
+    return {
+        "messages": [AIMessage(content=OFFTOPIC_REPLY, additional_kwargs={"route": "offtopic"})]
+    }

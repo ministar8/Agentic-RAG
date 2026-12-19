@@ -3,7 +3,7 @@
 拓扑（模型驱动的部分只有一格）：
 
 ```
-START → route ─┬─ policy（8 轮去冗余滑窗 + 滚动摘要 → create_agent）→ finalize → END
+START → route ─┬─ policy（Token 双水位线去冗余滑窗 + 批量摘要 → create_agent）→ finalize → END
                ├─ smalltalk（固定回复）────────────────────────→ finalize → END
                └─ offtopic（固定拒答）────────────────────→ finalize → END
 ```

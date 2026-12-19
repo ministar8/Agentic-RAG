@@ -180,13 +180,13 @@ START → route ─┬─ policy ──(create_agent: 模型 ⇄ 4 工具循环)
 - 模型自主决定调哪个工具、要不要换问法；`tool_call_budget` 将同一轮工具调用硬限制为 2 次，框架级 `RECURSION_LIMIT=25` 兜底；
 - 多次调用按 `chunk_id` 去重，`rank` 跨工具连续，二次空结果不会丢弃首次有效证据；
 - policy 最终答案使用 `AnswerDraft` 结构化输出，通过 `stream_draft.py`（`DraftStreamParser`）增量流式推送正文 `delta` 并实时过滤越界 `[n]`，原始 JSON 不进入 SSE；子图未返回 `AnswerDraft` 或 rank 校验失败时，仅用已有消息做一次无检索结构化修复；
-- policy 包装节点通过 `build_policy_context_messages` 仅把最近 8 轮（默认 `MEMORY_CONTEXT_TURNS=8`，剥离历史轮次 `ToolMessage` 检索原文）与超窗早期滚动摘要传给模型，checkpointer 仍保存全部原始消息供历史条款抽屉投影；
+- policy 包装节点通过 `build_policy_context_messages` 过滤闲聊/拒答轮、剥离历史 `ToolMessage` 检索原文，并按 Token 水位线（`MEMORY_TRIGGER_TOKENS=3000` / `MEMORY_KEEP_TOKENS=1500` / `MEMORY_MIN_RECENT_TURNS=2`）与 `summarized_turn` 只把未摘要业务问答及早期滚动摘要传给模型，checkpointer 仍保存全部原始消息供历史条款抽屉投影；
 - `create_agent` 是子图，流式开启 `subgraphs=True` 与 `stream_mode=["messages", "custom", "values"]`；
 - 观测走类型化 `AgentConfigurable["trace_recorder"]`，不进 state。
 
 ### 6.3 终态与归因
 
-`finalize` 写 `status` / `trace` / `history` / `turns`，并在已完成轮次超出 `MEMORY_CONTEXT_TURNS - 1` 时通过 `summarize.py`（`nostream` + 规则降级）增量更新 `summary` / `summarized_turn`；答案与证据从当前轮 messages / ToolMessage artifact 派生。
+`finalize` 写 `status` / `trace` / `turns`（含 `route`），并在未摘要业务轮累计达 `MEMORY_TRIGGER_TOKENS` 时通过 `summarize.py`（`nostream` + 规则降级）批量更新 `summary` / `summarized_turn`；答案与证据从当前轮 messages / ToolMessage artifact 派生。
 `status` 九态：`ok` / `empty_query` / `no_retrieval` / `retrieval_error` / `no_evidence` /
 `insufficient_evidence` / `citation_invalid` / `generate_error` / `offtopic`。其中 **`no_retrieval` 是模型驱动特有的失败形态**——模型一次工具都没调；
 `insufficient_evidence` 表示有证据但模型明确承认不足以回答；`citation_invalid` 表示答案引用编号超出当前证据范围。
@@ -221,7 +221,7 @@ START → route ─┬─ policy ──(create_agent: 模型 ⇄ 4 工具循环)
 - **会话两层真源**：消息/trace 在 checkpoint；标题与归属在 `sessions` 表（`stores/sessions.py`），
   列表是并集；消息接口先 `touch()` 更新标题与活跃时间，删会话同时清两处
 - **历史分页 ≠ 模型窗口**：checkpoint 里保留 `history`（reducer 裁到最近 3 轮，兼容旧读路径）、
-  `turns`（全量按轮日志，给 `GET /api/sessions/{id}/messages` 分页与摘要数据源）及 `summary` / `summarized_turn`（同会话超窗滚动摘要）；模型上下文走 8 轮去冗余滑窗 + 早期摘要。详情接口只回元数据；
+  `turns`（全量按轮日志，给 `GET /api/sessions/{id}/messages` 分页与摘要数据源）及 `summary` / `summarized_turn`（同会话 Token 双水位线批量滚动摘要）；模型上下文走去冗余滑窗 + 早期摘要。详情接口只回元数据；
   分页游标是本页最小 `turn`，页内升序，前端整页 prepend 即可
 - **统一异常**：`services/errors.py` 只定义领域错误（`code` + 默认文案）；`api/errors.py` 的
   `_STATUS_BY_ERROR` + `status_for()` 按 MRO 映射成 400/404/409/499，未登记者 500。四类 handler
@@ -322,14 +322,14 @@ START → route ─┬─ policy ──(create_agent: 模型 ⇄ 4 工具循环)
 
 | 项 | 状态 |
 |---|---|
-| 离线链 / 六步检索（含 A10） / **4 工具 Agent** / 增量流式 + SSE `status` / 在线知识库热更新 / JWT 鉴权 / 8 轮滑窗+滚动摘要 | **全部完成** |
+| 离线链 / 六步检索（含 A10） / **4 工具 Agent** / 增量流式 + SSE `status` / 在线知识库热更新 / JWT 鉴权 / Token 双水位线滑窗+批量摘要 | **全部完成** |
 | 单元测试 **767 项**、`check_deps` exit 0、Ruff / format / mypy（**98 文件**）全过 | 实测通过 |
 | 真模型 40 题全量 E2E（`v2_a10`）+ 40 题独立裁判 RAGAS | **已完成**（引文 100%、Faithfulness 0.9707、Correctness 0.8651、Ctx Recall 0.9039） |
 | 块级可答性指标（C3） | **已并入 `evals/`**（`bench_450` `gold_hit 0.7254`） |
 | 多意图/多地域分解 | 已接线，合并题 +6.40pp、难集 +1.60pp、450 题零回归 |
 | **LLM 判据（ISSUP）** | 已随 workflow 删除；报告结论保留，复现脚本已清理 |
 | 改写干预 / 启发式判据 / hedging 判据 / 补充通知共现召回（B26） | 均已否证 |
-| 长期记忆（跨会话） | 未实现（同会话已实现 8 轮去冗余滑窗 + 超窗增量滚动摘要） |
+| 长期记忆（跨会话） | 未实现（同会话已实现 Token 双水位线去冗余滑窗 + 过滤闲聊 + 批量滚动摘要） |
 | 前端渲染与构建 | 已接入 SSE 进度条与知识库热更新抽屉（交付前在本地运行 `npm run build` 生成 `frontend/dist/`） |
 | 产品化缺口 | 细粒度 RBAC、分布式限流、多 worker 锁/Postgres、OTel 可观测、计费配额未实现；单机生产化核心能力（双 Token JWT、热更新、流式取消）已落地 |
 

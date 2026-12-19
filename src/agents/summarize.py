@@ -1,10 +1,12 @@
-"""同会话滚动摘要：将滑出上下文窗口的早期轮次增量压缩并持久化进 checkpoint。
+"""同会话批量滚动摘要：基于 Token 双水位线将超预算的早期轮次批量压缩并持久化进 checkpoint。
 
 设计约束：
-1. 仅当已完成轮次超过 `MEMORY_CONTEXT_TURNS - 1` 且存在未摘要轮次（`turn > summarized_turn`）
-   时触发；短对话（前 7 轮）零额外调用、零延迟、零费用；
-2. 模型调用统一打 `nostream` 标签，绝不向 SSE 答案流推送摘要文本；
-3. 离线 `stub` 模型或真实模型调用异常时自动降级为确定性规则摘要，绝不阻断主回答收尾。
+1. 仅当未摘要业务轮次（`turn > summarized_turn`）累计达到高水位 `MEMORY_TRIGGER_TOKENS`
+   （或超过最大轮数安全帽 `MEMORY_MAX_TURNS`）时才触发一次批量压缩，保留低水位
+   `MEMORY_KEEP_TOKENS` 且不少于 `MEMORY_MIN_RECENT_TURNS` 轮完整原文；
+2. 闲聊（`smalltalk`）与超范围拒答（`offtopic`）既不计入 Token 水位线也不参与摘要；
+3. 模型调用统一打 `nostream` 标签，绝不向 SSE 答案流推送摘要文本；
+4. 离线 `stub` 模型或真实模型调用异常时自动降级为确定性规则摘要，绝不阻断主回答收尾。
 """
 
 from __future__ import annotations
@@ -17,6 +19,8 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.runnables import RunnableConfig
 
 from src.agents.contracts import HistoryItem
+from src.agents.messages import turn_tokens
+from src.agents.nodes import NON_POLICY_REPLIES, NON_POLICY_ROUTES
 from src.infra import settings as C
 from src.prompts.templates import MEMORY_SUMMARY
 
@@ -53,23 +57,81 @@ def _tagged_turns(turns: Sequence[HistoryItem]) -> list[tuple[int, HistoryItem]]
     return [(t, by_turn[t]) for t in sorted(by_turn)]
 
 
+def _is_non_policy_item(item: HistoryItem) -> bool:
+    """判断轮次记录是否为闲聊或超范围拒答（不计入业务记忆窗口与滚动摘要）。"""
+    route = item.get("route")
+    if isinstance(route, str) and route in NON_POLICY_ROUTES:
+        return True
+    return str(item.get("answer") or "").strip() in NON_POLICY_REPLIES
+
+
 def collect_overflow_turns(
     turns: Sequence[HistoryItem],
     *,
-    context_turns: int,
     summarized_turn: int,
+    trigger_tokens: int | None = None,
+    keep_tokens: int | None = None,
+    min_recent_turns: int | None = None,
+    max_turns: int | None = None,
 ) -> list[tuple[int, HistoryItem]]:
-    """筛选已滑出下一轮模型窗口且尚未纳入摘要的早期轮次。
+    """按 Token 双水位线筛选需要批量压缩的早期业务轮次（攒批滚）。
 
-    下一轮提问时，回答模型窗口会保留 `context_turns - 1` 轮已完成对话 + 1 轮新提问；
-    因此超出 `context_turns - 1` 的更早轮次将在下一轮掉出滑窗，需在此处增量摘要。
+    规则：
+    1. 过滤掉闲聊（`smalltalk`）与超范围拒答（`offtopic`），仅统计 `turn > summarized_turn`
+       的未摘要业务轮次；
+    2. 仅当累计 token 达到高水位 `trigger_tokens`（或未摘要轮数超过 `max_turns`）时触发压缩，
+       否则返回空列表（零额外 LLM 调用）；
+    3. 触发压缩时，从最新轮次往前保留完整原文：至少保底 `min_recent_turns` 轮，并在
+       低水位 `keep_tokens` 内尽量多保留；更早的整批轮次一次性返回用于合并进 `summary`。
     """
-    if isinstance(context_turns, bool) or context_turns < 1:
-        raise ValueError("context_turns 必须为正整数")
-    tagged = _tagged_turns(turns)
-    keep_recent = max(0, context_turns - 1)
-    overflow_pool = tagged[:-keep_recent] if keep_recent > 0 else tagged
-    return [(t, item) for t, item in overflow_pool if t > summarized_turn]
+    trigger = C.MEMORY_TRIGGER_TOKENS if trigger_tokens is None else trigger_tokens
+    keep = C.MEMORY_KEEP_TOKENS if keep_tokens is None else keep_tokens
+    min_recent = C.MEMORY_MIN_RECENT_TURNS if min_recent_turns is None else min_recent_turns
+    turn_cap = C.MEMORY_MAX_TURNS if max_turns is None else max_turns
+    if isinstance(trigger, bool) or trigger < 1:
+        raise ValueError("trigger_tokens 必须大于 0")
+    if isinstance(keep, bool) or keep < 0:
+        raise ValueError("keep_tokens 必须非负")
+    if isinstance(min_recent, bool) or min_recent < 0:
+        raise ValueError("min_recent_turns 必须非负")
+    if isinstance(turn_cap, bool) or turn_cap < 1:
+        raise ValueError("max_turns 必须大于 0")
+
+    unsummarized = [
+        (t, item)
+        for t, item in _tagged_turns(turns)
+        if t > summarized_turn and not _is_non_policy_item(item)
+    ]
+    min_keep = min(min_recent, turn_cap)
+    if len(unsummarized) <= min_keep:
+        return []
+
+    costs = [
+        turn_tokens(str(item.get("question") or ""), str(item.get("answer") or ""))
+        for _, item in unsummarized
+    ]
+    total_tokens = sum(costs)
+    hit_token_trigger = total_tokens >= trigger
+    hit_turn_cap = len(unsummarized) > turn_cap
+    if not hit_token_trigger and not hit_turn_cap:
+        return []
+
+    effective_keep = min(keep, trigger)
+    # 若仅由超长极短轮数安全帽触发，回落至 max_turns // 2 以维持攒批压缩节奏
+    retain_turn_limit = turn_cap if hit_token_trigger else max(min_keep, turn_cap // 2)
+    kept_count = 0
+    kept_tokens = 0
+    for cost in reversed(costs):
+        if kept_count < min_keep:
+            kept_count += 1
+            kept_tokens += cost
+        elif kept_count < retain_turn_limit and kept_tokens + cost <= effective_keep:
+            kept_count += 1
+            kept_tokens += cost
+        else:
+            break
+
+    return unsummarized[: len(unsummarized) - kept_count]
 
 
 def format_turns_for_summary(overflow: Sequence[tuple[int, HistoryItem]]) -> str:
@@ -145,18 +207,27 @@ async def maybe_update_summary(
     summarized_turn: int,
     model: BaseChatModel,
     config: RunnableConfig,
-    context_turns: int | None = None,
+    trigger_tokens: int | None = None,
+    keep_tokens: int | None = None,
+    min_recent_turns: int | None = None,
+    max_turns: int | None = None,
     max_chars: int | None = None,
     enabled: bool | None = None,
 ) -> tuple[str, int]:
-    """按需增量更新早期对话滚动摘要，返回 `(new_summary, new_summarized_turn)`。"""
+    """按 Token 双水位线批量更新早期对话滚动摘要，返回 `(new_summary, new_summarized_turn)`。"""
     is_enabled = C.MEMORY_SUMMARY_ENABLED if enabled is None else enabled
     if not is_enabled:
         return existing_summary, summarized_turn
 
-    win = C.MEMORY_CONTEXT_TURNS if context_turns is None else context_turns
     limit = C.MEMORY_SUMMARY_MAX_CHARS if max_chars is None else max_chars
-    overflow = collect_overflow_turns(turns, context_turns=win, summarized_turn=summarized_turn)
+    overflow = collect_overflow_turns(
+        turns,
+        summarized_turn=summarized_turn,
+        trigger_tokens=trigger_tokens,
+        keep_tokens=keep_tokens,
+        min_recent_turns=min_recent_turns,
+        max_turns=max_turns,
+    )
     if not overflow:
         return existing_summary, summarized_turn
 

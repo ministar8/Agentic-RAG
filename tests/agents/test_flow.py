@@ -17,7 +17,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from src.agents.contracts import AgentMeta
 from src.agents.finalize_node import _record_trace, finalize_node
 from src.agents.graph import _next_branch, build_graph
-from src.agents.messages import MODEL_CONTEXT_TURNS, last_answer_text
+from src.agents.messages import last_answer_text
 from src.agents.nodes import OFFTOPIC_REPLY, SMALLTALK_REPLY
 from src.agents.response import ChatResponse, empty_response, to_response
 from src.agents.route_node import make_route_node
@@ -26,6 +26,7 @@ from src.agents.router import (
     RouteResult,
 )
 from src.agents.run import arun, astream
+from src.infra import settings as C
 from src.infra.llm import StubChat
 from src.memory.sessions import list_sessions
 from src.prompts.templates import POLICY_ANSWER
@@ -134,10 +135,18 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
         checkpointer = InMemorySaver()
         model = RecordingChat()
         graph = build_graph(model, checkpointer)
-        questions = [f"开户问题{i}" for i in range(1, MODEL_CONTEXT_TURNS + 3)]
+        # 每轮问题+回答约 25 tokens；高水位=80、低水位=45、保底=2 轮：
+        # 第 1~3 轮 < 80 不压缩；第 4 轮达高水位批量压缩第 1~2 轮，回落留第 3~4 轮
+        questions = [f"开户制度材料问题{i}说明" for i in range(1, 7)]
         config = {"configurable": {"thread_id": "context-thread"}}
 
-        with patch("src.tools.agent_tools.aretrieve", new=AsyncMock(return_value=PACK)):
+        with (
+            patch.object(C, "MEMORY_TRIGGER_TOKENS", 80),
+            patch.object(C, "MEMORY_KEEP_TOKENS", 45),
+            patch.object(C, "MEMORY_MIN_RECENT_TURNS", 2),
+            patch.object(C, "MEMORY_SUMMARY_ENABLED", True),
+            patch("src.tools.agent_tools.aretrieve", new=AsyncMock(return_value=PACK)),
+        ):
             for question in questions:
                 out = await graph.ainvoke(
                     {"messages": [HumanMessage(content=question)]},
@@ -145,12 +154,12 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
                 )
 
         self.assertEqual(len(model.policy_inputs), len(questions) * 2)
-        for index, seen in enumerate(model.policy_inputs):
-            turn_index = index // 2
-            expected = questions[max(0, turn_index - MODEL_CONTEXT_TURNS + 1) : turn_index + 1]
-            self.assertEqual(
-                [message.text for message in seen if message.type == "human"], expected
-            )
+        # 攒批压缩：6 轮对话只触发批量摘要（明显少于逐轮压缩），最后一轮滑窗只含未摘要轮次
+        self.assertGreaterEqual(len(model.summary_inputs), 1)
+        self.assertLess(len(model.summary_inputs), len(questions) - 2)
+        last_seen_humans = [m.text for m in model.policy_inputs[-2] if m.type == "human"]
+        self.assertEqual(last_seen_humans[-1], questions[-1])
+        self.assertLess(len(last_seen_humans), len(questions))
 
         snapshot = await graph.aget_state(config)
         messages = snapshot.values["messages"]
@@ -160,10 +169,7 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(messages), len(questions) * 4)
         self.assertEqual(len({message.id for message in messages}), len(messages))
         self.assertTrue(snapshot.values.get("summary"))
-        self.assertEqual(
-            snapshot.values.get("summarized_turn"), len(questions) - MODEL_CONTEXT_TURNS + 1
-        )
-        self.assertGreaterEqual(len(model.summary_inputs), 1)
+        self.assertGreaterEqual(snapshot.values.get("summarized_turn", 0), 2)
 
         response = to_response(out)
         self.assertEqual(response["answer"], f"回答：{questions[-1]}[1]")

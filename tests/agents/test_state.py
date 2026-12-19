@@ -25,7 +25,6 @@ from src.agents.contracts import (
     ResponseQueryClues,
 )
 from src.agents.messages import (
-    MODEL_CONTEXT_TURNS,
     build_policy_context_messages,
     current_turn_messages,
     last_answer_text,
@@ -33,7 +32,9 @@ from src.agents.messages import (
     latest_evidence_pack,
     project_turn_evidence,
     recent_dialogue_context,
+    turn_tokens,
 )
+from src.agents.nodes import OFFTOPIC_REPLY, SMALLTALK_REPLY
 from src.agents.schemas import AgentState, merge_turns
 from src.tools.contracts import ToolConfigurable
 
@@ -66,7 +67,7 @@ class RemainingContractTests(unittest.TestCase):
     def test_history_and_meta_allow_legacy_partial_dicts(self):
         self.assertEqual(set(HistoryItem.__required_keys__), set())
         self.assertEqual(
-            set(HistoryItem.__optional_keys__), {"turn", "question", "answer", "sources"}
+            set(HistoryItem.__optional_keys__), {"turn", "route", "question", "answer", "sources"}
         )
         self.assertEqual(set(AgentMeta.__required_keys__), set())
         self.assertEqual(
@@ -243,6 +244,33 @@ class MessageBoundaryTests(unittest.TestCase):
         self.assertIn("基本户怎么开？", tight)
         self.assertNotIn("更早对话摘要：", tight)
 
+    def test_recent_dialogue_context_skips_smalltalk_and_offtopic_turns(self):
+        messages = [
+            HumanMessage(content="北京基本户材料"),
+            AIMessage(content="需要营业执照。"),
+            HumanMessage(content="谢谢"),
+            AIMessage(content=SMALLTALK_REPLY, additional_kwargs={"route": "smalltalk"}),
+            HumanMessage(content="帮我写个爬虫"),
+            AIMessage(content=OFFTOPIC_REPLY),  # 模拟旧 checkpoint 无 route 标记的固定拒答
+            HumanMessage(content="那变更呢？"),
+        ]
+        context = recent_dialogue_context(messages, n=2, max_chars=500)
+        self.assertEqual(context, "用户：北京基本户材料\n助手：需要营业执照。")
+        self.assertNotIn("谢谢", context)
+        self.assertNotIn("爬虫", context)
+
+        # 全部历史均为闲聊时回落到摘要（无摘要则为空串）
+        only_smalltalk = [
+            HumanMessage(content="你好"),
+            AIMessage(content=SMALLTALK_REPLY, additional_kwargs={"route": "smalltalk"}),
+            HumanMessage(content="开户流程"),
+        ]
+        self.assertEqual(recent_dialogue_context(only_smalltalk), "")
+        self.assertEqual(
+            recent_dialogue_context(only_smalltalk, summary="客户位于上海。", max_chars=100),
+            "更早对话摘要：客户位于上海。",
+        )
+
     def test_latest_evidence_pack_ignores_other_tools_and_non_dict_artifacts(self):
         messages = [
             HumanMessage(content="问题"),
@@ -288,19 +316,40 @@ class ModelContextTests(unittest.TestCase):
             )
         return messages
 
-    def test_default_window_keeps_last_model_context_turns(self):
-        total = MODEL_CONTEXT_TURNS + 2
-        messages = self._turns(total)
-        window = build_policy_context_messages(messages)
+    def test_token_budget_and_min_recent_turns_cap_history(self):
+        # 每轮中文约 40 tokens（问 20 字 + 答 20 字），共 6 轮（5 轮历史 + 当前第 6 轮）
+        messages: list[BaseMessage] = []
+        for idx in range(6):
+            messages.extend(
+                [
+                    HumanMessage(content=f"问题{idx}" + "甲" * 17),
+                    AIMessage(content=f"回答{idx}" + "乙" * 17),
+                ]
+            )
+        # 预算 85 tokens：最多装 2 轮历史（80 <= 85）+ 当前第 6 轮
+        window = build_policy_context_messages(messages, max_tokens=85, min_recent_turns=1)
         self.assertEqual(
-            [message.text for message in window if isinstance(message, HumanMessage)],
-            [f"q{i}" for i in range(total - MODEL_CONTEXT_TURNS, total)],
+            [m.text[:3] for m in window if isinstance(m, HumanMessage)],
+            ["问题3", "问题4", "问题5"],
         )
-        # 历史轮次已剥离旧检索块，仅最后一轮保留完整工具消息
-        self.assertEqual(len([m for m in window if isinstance(m, ToolMessage)]), 1)
-        self.assertEqual(len(messages), total * 4)
 
-    def test_build_policy_context_strips_prior_tools_and_injects_summary(self):
+        # 即使单轮超预算，min_recent_turns=2 仍保底保留最近 2 轮完整历史 + 当前轮
+        guaranteed = build_policy_context_messages(messages, max_tokens=10, min_recent_turns=2)
+        self.assertEqual(
+            [m.text[:3] for m in guaranteed if isinstance(m, HumanMessage)],
+            ["问题3", "问题4", "问题5"],
+        )
+
+        # max_turns 限制历史业务轮上限
+        capped = build_policy_context_messages(
+            messages, max_tokens=10000, min_recent_turns=1, max_turns=2
+        )
+        self.assertEqual(
+            [m.text[:3] for m in capped if isinstance(m, HumanMessage)],
+            ["问题3", "问题4", "问题5"],
+        )
+
+    def test_build_policy_context_strips_prior_tools_and_skips_summarized_turns(self):
         messages = self._turns(4)
         # 模拟当前第 5 轮已发起一次检索
         messages.extend(
@@ -313,11 +362,21 @@ class ModelContextTests(unittest.TestCase):
                 ToolMessage(content="本轮证据", tool_call_id="call-4", name="rag_search"),
             ]
         )
-        built = build_policy_context_messages(messages, n=3, summary="前两轮讨论了北京基本户开立。")
+        turns: list[HistoryItem] = [
+            {"turn": i + 1, "route": "policy", "question": f"q{i}", "answer": f"a{i}"}
+            for i in range(4)
+        ]
+        built = build_policy_context_messages(
+            messages,
+            max_tokens=3000,
+            summary="前两轮讨论了北京基本户开立。",
+            summarized_turn=2,
+            turns=turns,
+        )
         self.assertIsInstance(built[0], SystemMessage)
         self.assertIn("更早对话摘要", built[0].text)
         self.assertIn("北京基本户开立", built[0].text)
-        # 窗口保留最近 3 轮：q2（净问答）、q3（净问答）、q4（当前轮完整工具消息）
+        # 前两轮（q0/q1）已进摘要被跳过，滑窗保留 q2/q3（净问答）+ q4（当前轮完整工具消息）
         self.assertEqual(
             [m.text for m in built if isinstance(m, HumanMessage)],
             ["q2", "q3", "q4"],
@@ -328,22 +387,55 @@ class ModelContextTests(unittest.TestCase):
         # 原消息列表保持完整，不被原地修改
         self.assertEqual(len([m for m in messages if isinstance(m, ToolMessage)]), 5)
 
-    def test_build_policy_context_rejects_invalid_window_and_missing_human(self):
+    def test_build_policy_context_rejects_invalid_budget_and_missing_human(self):
         with self.assertRaises(ValueError):
-            build_policy_context_messages(self._turns(1), n=0)
+            build_policy_context_messages(self._turns(1), max_tokens=0)
         with self.assertRaises(ValueError):
-            build_policy_context_messages(self._turns(1), n=True)  # type: ignore[arg-type]
+            build_policy_context_messages(self._turns(1), max_tokens=True)  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            build_policy_context_messages(self._turns(1), min_recent_turns=-1)
+        with self.assertRaises(ValueError):
+            build_policy_context_messages(self._turns(1), max_turns=0)
         for bad_messages in ([], [AIMessage(content="无用户消息")]):
             with self.subTest(messages=bad_messages), self.assertRaises(ValueError):
                 build_policy_context_messages(bad_messages)
 
     def test_short_context_keeps_all_turns(self):
         messages = self._turns(2)
-        built = build_policy_context_messages(messages, n=3)
+        built = build_policy_context_messages(messages, max_tokens=3000)
         self.assertEqual(
             [m.text for m in built if isinstance(m, HumanMessage)],
             ["q0", "q1"],
         )
+        self.assertGreater(turn_tokens("开立基本户", "需营业执照"), 0)
+
+    def test_build_policy_context_skips_smalltalk_and_offtopic_turns(self):
+        messages: list[BaseMessage] = [
+            HumanMessage(content="q1 基本户"),
+            AIMessage(content="a1 营业执照"),
+            HumanMessage(content="你好"),
+            AIMessage(content=SMALLTALK_REPLY, additional_kwargs={"route": "smalltalk"}),
+            HumanMessage(content="q2 一般户"),
+            AIMessage(content="a2 基本户开户许可证"),
+            HumanMessage(content="推荐股票"),
+            AIMessage(content=OFFTOPIC_REPLY),  # 兼容无 route 标记的旧消息
+            HumanMessage(content="q3 销户"),
+        ]
+        # 2 轮业务历史（q1/q2）应完整保住，不被闲聊与拒答挤出
+        built = build_policy_context_messages(
+            messages, max_tokens=3000, min_recent_turns=2, max_turns=2
+        )
+        self.assertEqual(
+            [m.text for m in built if isinstance(m, HumanMessage)],
+            ["q1 基本户", "q2 一般户", "q3 销户"],
+        )
+        self.assertEqual(
+            [m.text for m in built if isinstance(m, AIMessage)],
+            ["a1 营业执照", "a2 基本户开户许可证"],
+        )
+        # min_recent_turns=0 且预算极小时，仅保留当前轮不带历史
+        only_current = build_policy_context_messages(messages, max_tokens=1, min_recent_turns=0)
+        self.assertEqual([m.text for m in only_current], ["q3 销户"])
 
 
 class RecentTurnsTests(unittest.TestCase):

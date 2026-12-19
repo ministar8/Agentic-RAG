@@ -14,7 +14,7 @@ from typing import Protocol, TypedDict
 from langchain_core.language_models.chat_models import BaseChatModel
 
 from src.retrieval.contracts import RetrievalRoute, TimeMode
-from src.tools.contracts import RouteSource, ToolConfigurable
+from src.tools.contracts import RouteAction, RouteSource, ToolConfigurable
 
 
 class ChatModelFactory(Protocol):
@@ -65,9 +65,10 @@ class AgentMeta(TypedDict, total=False):
 
 
 class HistoryItem(TypedDict, total=False):
-    """侧栏历史快照；旧 checkpoint 可能缺少 turn 等字段。"""
+    """侧栏历史快照；旧 checkpoint 可能缺少 turn / route 等字段。"""
 
     turn: int
+    route: RouteAction
     question: str
     answer: str
     sources: list[str]

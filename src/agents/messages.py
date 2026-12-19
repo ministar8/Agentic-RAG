@@ -15,14 +15,20 @@ from langchain_core.messages import (
 )
 
 from src.agents.contracts import HistoryEvidenceItem, HistoryItem, HistoryTurnItem
+from src.agents.nodes import NON_POLICY_REPLIES, NON_POLICY_ROUTES
 from src.infra import settings as C
 from src.retrieval.contracts import EvidencePack
+from src.retrieval.corpus import est_tokens
 from src.tools.contracts import POLICY_TOOL_NAMES
 
-MODEL_CONTEXT_TURNS = C.MEMORY_CONTEXT_TURNS
 ROUTER_CONTEXT_MAX_CHARS = 2400
 
 _SUMMARY_HEADER = "【更早对话摘要（仅作指代与背景参考，制度结论仍须以本轮检索证据为准）】"
+
+
+def turn_tokens(question: str, answer: str) -> int:
+    """估算单轮问答（用户提问 + 助手回答）的 token 数，供滑窗预算与批量摘要共用。"""
+    return est_tokens(question) + est_tokens(answer)
 
 
 def _is_human(message: BaseMessage) -> bool:
@@ -71,44 +77,144 @@ def _fit_turn_block(
     return _truncate_line(lines[0], budget)
 
 
+def _is_non_policy_turn(turn_body: Sequence[BaseMessage]) -> bool:
+    """判断已完成历史轮次是否为闲聊或超范围拒答（不进入业务短期记忆窗口）。"""
+    for message in reversed(turn_body):
+        if message.type != "ai" or getattr(message, "tool_calls", None):
+            continue
+        extra = getattr(message, "additional_kwargs", None)
+        if isinstance(extra, Mapping) and extra.get("route") in NON_POLICY_ROUTES:
+            return True
+        text = _message_text(message).strip()
+        if text:
+            return text in NON_POLICY_REPLIES
+    return False
+
+
+def _is_non_policy_history_item(item: HistoryItem) -> bool:
+    """判断 `HistoryItem` 是否为闲聊或超范围拒答。"""
+    route = item.get("route")
+    if isinstance(route, str) and route in NON_POLICY_ROUTES:
+        return True
+    return str(item.get("answer") or "").strip() in NON_POLICY_REPLIES
+
+
+def _skip_summarized_history(
+    eligible: list[tuple[BaseMessage, str]],
+    *,
+    summarized_turn: int,
+    turns: Sequence[HistoryItem] | None,
+) -> list[tuple[BaseMessage, str]]:
+    """跳过已并入滚动摘要的早期业务轮次，确保滑窗原文与 `summary` 零重叠。"""
+    if summarized_turn <= 0 or not turns or not eligible:
+        return eligible
+    summarized_rows: list[tuple[int, str, str]] = []
+    for item in turns:
+        t = item.get("turn")
+        if (
+            isinstance(t, int)
+            and not isinstance(t, bool)
+            and 1 <= t <= summarized_turn
+            and not _is_non_policy_history_item(item)
+        ):
+            summarized_rows.append(
+                (t, str(item.get("question") or "").strip(), str(item.get("answer") or "").strip())
+            )
+    if not summarized_rows:
+        return eligible
+    summarized_rows.sort(key=lambda row: row[0])
+    summarized_pairs = [(q, a) for _, q, a in summarized_rows]
+
+    remaining: list[tuple[BaseMessage, str]] = []
+    cursor = 0
+    total_skip = len(summarized_pairs)
+    for human_msg, answer in eligible:
+        if cursor < total_skip:
+            q_text = _message_text(human_msg).strip()
+            exp_q, exp_a = summarized_pairs[cursor]
+            if q_text == exp_q and (answer == exp_a or not exp_a):
+                cursor += 1
+                continue
+        remaining.append((human_msg, answer))
+    return remaining
+
+
 def build_policy_context_messages(
     messages: Sequence[BaseMessage],
     *,
-    n: int | None = None,
+    max_tokens: int | None = None,
+    min_recent_turns: int | None = None,
+    max_turns: int | None = None,
     summary: str = "",
+    summarized_turn: int = 0,
+    turns: Sequence[HistoryItem] | None = None,
 ) -> list[BaseMessage]:
-    """构造送入 policy Agent 的长记忆上下文消息列表。
+    """构造送入 policy Agent 的长记忆上下文消息列表（按 Token 预算与摘要游标裁剪）。
 
-    1. 历史轮次（当前问题之前）剥离 `AIMessage(tool_calls)` 与冗余 `ToolMessage` 检索原文，
-       仅保留纯净的「用户问题 + 助手最终回答」，大幅降低 Token 消耗并杜绝跨轮引用编号串位；
-    2. 当前最新轮次完整保留，支持本轮内工具调用与修复；
-    3. 若存在超窗早期轮次的滚动摘要 `summary`，在头部插入一条带护栏边界的 `SystemMessage`。
+    1. 历史轮次（当前问题之前）过滤掉闲聊（`smalltalk`）与超范围拒答（`offtopic`），
+       跳过已并入 `summary` 的早期业务轮次（`turn <= summarized_turn`），并剥离旧的
+       `AIMessage(tool_calls)` 与 `ToolMessage` 检索原文，只留纯净业务问答；
+    2. 对剩余未摘要的历史业务轮次应用 Token 预算上限（`max_tokens`）与轮数上限
+       （`max_turns`），同时至少保底保留最近 `min_recent_turns` 轮完整业务原文；
+    3. 当前最新轮次完整保留，支持本轮内工具调用与修复；
+    4. 若存在早期滚动摘要 `summary`，在头部插入一条带护栏边界的 `SystemMessage`。
     """
-    window = C.MEMORY_CONTEXT_TURNS if n is None else n
-    if isinstance(window, bool) or window < 1:
-        raise ValueError("轮次窗口必须大于 0")
+    token_budget = C.MEMORY_TRIGGER_TOKENS if max_tokens is None else max_tokens
+    min_recent = C.MEMORY_MIN_RECENT_TURNS if min_recent_turns is None else min_recent_turns
+    turn_cap = C.MEMORY_MAX_TURNS if max_turns is None else max_turns
+    if isinstance(token_budget, bool) or token_budget < 1:
+        raise ValueError("max_tokens 必须大于 0")
+    if isinstance(min_recent, bool) or min_recent < 0:
+        raise ValueError("min_recent_turns 必须非负")
+    if isinstance(turn_cap, bool) or turn_cap < 1:
+        raise ValueError("max_turns 必须大于 0")
     starts = [index for index, message in enumerate(messages) if _is_human(message)]
     if not starts:
         raise ValueError("消息上下文缺少用户轮次边界")
 
-    selected_starts = starts[max(0, len(starts) - window) :]
     out: list[BaseMessage] = []
 
     clean_summary = (summary or "").strip()
     if clean_summary:
         out.append(SystemMessage(content=f"{_SUMMARY_HEADER}\n{clean_summary}"))
 
-    # 历史已完成轮次：剥离旧检索块，只留问答原文
-    for idx in range(len(selected_starts) - 1):
-        start = selected_starts[idx]
-        end = selected_starts[idx + 1]
-        out.append(messages[start])
-        answer = last_answer_text(messages[start + 1 : end])
-        if answer:
-            out.append(AIMessage(content=answer))
+    # 历史已完成轮次：过滤非业务轮次 → 跳过已摘要轮次 → 按 Token 预算与保底轮数从最新往前保留
+    if len(starts) > 1:
+        eligible_history: list[tuple[BaseMessage, str]] = []
+        for idx in range(len(starts) - 1):
+            start = starts[idx]
+            end = starts[idx + 1]
+            body = messages[start + 1 : end]
+            if _is_non_policy_turn(body):
+                continue
+            eligible_history.append((messages[start], last_answer_text(body)))
+
+        unsummarized = _skip_summarized_history(
+            eligible_history,
+            summarized_turn=summarized_turn,
+            turns=turns,
+        )
+        min_keep = min(min_recent, turn_cap)
+        kept: list[tuple[BaseMessage, str]] = []
+        used_tokens = 0
+        for human_msg, answer in reversed(unsummarized):
+            cost = turn_tokens(_message_text(human_msg), answer)
+            if len(kept) < min_keep:
+                kept.append((human_msg, answer))
+                used_tokens += cost
+            elif len(kept) < turn_cap and used_tokens + cost <= token_budget:
+                kept.append((human_msg, answer))
+                used_tokens += cost
+            else:
+                break
+        kept.reverse()
+        for human_msg, answer in kept:
+            out.append(human_msg)
+            if answer:
+                out.append(AIMessage(content=answer))
 
     # 当前最新轮次：完整保留（含尚未收尾的工具消息或用户问题）
-    out.extend(messages[selected_starts[-1] :])
+    out.extend(messages[starts[-1] :])
     return out
 
 
@@ -139,26 +245,31 @@ def recent_dialogue_context(
         raise ValueError("最大字符数必须大于 0")
     starts = [index for index, message in enumerate(messages) if _is_human(message)]
     clean_summary = (summary or "").strip()
-    if len(starts) < 2:
+
+    turns: list[tuple[str, str]] = []
+    if len(starts) >= 2:
+        current = starts[-1]
+        for idx in range(len(starts) - 1):
+            start = starts[idx]
+            end = starts[idx + 1] if idx + 1 < len(starts) - 1 else current
+            body = messages[start + 1 : end]
+            if _is_non_policy_turn(body):
+                continue
+            q_text = _message_text(messages[start]).strip()
+            user_line = f"用户：{q_text}" if q_text else ""
+            a_text = last_answer_text(body)
+            assistant_line = f"助手：{a_text}" if a_text else ""
+            if user_line or assistant_line:
+                turns.append((user_line, assistant_line))
+        turns = turns[-window:]
+
+    if not turns:
         if not clean_summary:
             return ""
         prefix = "更早对话摘要："
         if max_chars <= len(prefix):
             return _truncate_line(clean_summary, max_chars)
         return f"{prefix}{_truncate_line(clean_summary, max_chars - len(prefix))}"
-
-    window_starts = starts[max(0, len(starts) - 1 - window) : -1]
-    current = starts[-1]
-
-    turns: list[tuple[str, str]] = []
-    for idx, start in enumerate(window_starts):
-        end = window_starts[idx + 1] if idx + 1 < len(window_starts) else current
-        q_text = _message_text(messages[start]).strip()
-        user_line = f"用户：{q_text}" if q_text else ""
-        a_text = last_answer_text(messages[start + 1 : end])
-        assistant_line = f"助手：{a_text}" if a_text else ""
-        if user_line or assistant_line:
-            turns.append((user_line, assistant_line))
 
     kept: list[str] = []
     used = 0

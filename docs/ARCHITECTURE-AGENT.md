@@ -20,7 +20,7 @@
    2. 拓扑
 
 ```text
-START → route ─┬─ policy（8 轮去冗余滑窗 + 滚动摘要 → create_agent）→ finalize → END
+START → route ─┬─ policy（Token 双水位线去冗余滑窗 + 批量摘要 → create_agent）→ finalize → END
                ├─ smalltalk（固定回复）────────────────→ finalize → END
                └─ offtopic（固定拒答）────────────→ finalize → END
 ```
@@ -40,7 +40,7 @@ START → route ─┬─ policy（8 轮去冗余滑窗 + 滚动摘要 → creat
 | `src/agents/answer.py` | `AnswerDraft` / `AnswerClaim` 结构化答案、rank 校验渲染与 `bad_citations` |
 | `src/agents/router.py` | 规则 + Structured Output + 原始 JSON 回退 + 兜底升格 |
 | `src/agents/route_node.py` | 路由 trace、SSE `status` 进度推送与模型溯源 |
-| `src/agents/policy_node.py` | 8 轮去冗余滑窗 + 滚动摘要注入、`answer_system_prompt`、增量流式解析、结构化校验与回写 |
+| `src/agents/policy_node.py` | Token 水位线去冗余滑窗 + 滚动摘要注入、`answer_system_prompt`、增量流式解析、结构化校验与回写 |
 | `src/agents/stream_draft.py` | `DraftStreamParser` 增量 JSON 状态机与 `emit_stream_event` 自定义流事件 |
 | `src/agents/summarize.py` | 超窗早期轮次增量滚动摘要（`nostream` + 规则降级） |
 | `src/agents/finalize_node.py` | status / trace / turns 收尾与按需滚动摘要 |
@@ -77,7 +77,7 @@ summary / summarized_turn
 ```
 
 - `messages` 是完整对话唯一真源，跨轮累积并持久化（完整保留各轮 `ToolMessage` 供历史证据抽屉回溯）。
-- policy 节点用 `build_policy_context_messages` 取最近 8 轮（`MEMORY_CONTEXT_TURNS`，可配置）：剥离历史已完成轮次的 `AIMessage(tool_calls)` 与大体积 `ToolMessage` 检索原文，仅保留纯净问答对；当前轮完整保留；若存在超窗滚动摘要 `summary`，在头部以带护栏边界的 `SystemMessage` 注入。
+- policy 节点用 `build_policy_context_messages` 按 Token 预算（`MEMORY_TRIGGER_TOKENS=3000` / `MEMORY_MIN_RECENT_TURNS=2` / `MEMORY_MAX_TURNS=20`）与 `summarized_turn` 构造窗口：过滤闲聊/拒答轮，跳过已并入 `summary` 的早期业务轮，剥离历史 `AIMessage(tool_calls)` 与大体积 `ToolMessage` 检索原文，仅保留纯净业务问答；当前轮完整保留；若存在早期滚动摘要 `summary`，在头部以带护栏边界的 `SystemMessage` 注入。
 - 子图显式 `checkpointer=False`；包装节点只保留检索消息，并把 AnswerDraft 校验后的文本作为最终 AIMessage 回写。
 - `turns` 按轮去重累加，供 `GET /api/sessions/{id}/messages` 分页与超窗摘要数据源；长会话记忆由 `build_policy_context_messages` 与 `summary` 承担。
 - 问题：最近一条 HumanMessage。
@@ -98,7 +98,7 @@ summary / summarized_turn
 - `verdict.judge` 随路由来源取 `rule` / `model` / `fallback`；`errors` 从终态与工具 trace 派生。
 - `AgentConfigurable` 扩展 `thread_id` / `channel_id`；`thread_id` 是 LangGraph 的键名，业务层统一称 `session_id`，只在 `agents/run.py`、`memory/sessions.py`、`session_access.py` 构造 `configurable` 时映射。
 - `ChatModelFactory` 是 Protocol：`(channel_id, model) -> BaseChatModel`。
-- 会话轮次日志统一写入 `turns`（按轮去重累加，供 `GET /api/sessions/{id}/messages` 分页与超窗摘要数据源），并在已完成轮次超过 `MEMORY_CONTEXT_TURNS - 1` 时按需增量更新 `summary` / `summarized_turn`（短对话零额外 LLM 调用）。读路径 `memory/sessions.py` 仍保留对老 checkpoint `history` 字段的只读回退。
+- 会话轮次日志统一写入 `turns`（按轮去重累加并记录 `route`，供 `GET /api/sessions/{id}/messages` 分页与摘要数据源），并在未摘要业务轮累计达到高水位 `MEMORY_TRIGGER_TOKENS`（默认 `3000`）时批量压缩回落至低水位 `MEMORY_KEEP_TOKENS`（默认 `1500`，且至少保留 `MEMORY_MIN_RECENT_TURNS=2` 轮完整原文），更新 `summary` / `summarized_turn`（未达高水位零额外 LLM 调用）。读路径 `memory/sessions.py` 仍保留对老 checkpoint `history` 字段的只读回退。
 
    7. 执行与 SSE
 
@@ -196,6 +196,6 @@ LLM_PROVIDER=stub python -m src.agents.run "企业开立基本存款账户需要
 
 - 会话占用锁只在单进程有效；多 worker 需分布式锁或数据库约束。
 - checkpointer 生产服务固定使用 `sqlite`（WAL 模式）；`memory` 仅测试显式使用。
-- 模型上下文按 8 轮去冗余滑窗 + 早期滚动摘要压缩（支持通过 `MEMORY_*` 环境变量调节），但 checkpoint 仍保存完整消息供历史条款溯源，单会话存储会随轮次增长。
+- 模型上下文按 Token 双水位线去冗余滑窗 + 早期批量滚动摘要压缩（支持通过 `MEMORY_*` 环境变量调节），但 checkpoint 仍保存完整消息供历史条款溯源，单会话存储会随轮次增长。
 - 已完成 `v2_a10` 40 题真模型全链路与 40 题独立裁判 RAGAS 评测（`0.9707 / 0.8651 / 0.9039`），详见 `data/eval/reports/overview/thesis_experiment_summary.md`；4 工具与在线知识库热更新已完成单测与端到端实测验证。
 - 前端源码与构建产物统一收口在 `frontend/`（React + Ant Design + Vite MPA，输出到 `frontend/dist/`），由 FastAPI 同源托管在 `/`；支持双 Token JWT 登录拦截与自动刷新、SSE 阶段进度条与增量流式、停止生成、刷新后历史条款原文抽屉、以及在线知识库管理抽屉。

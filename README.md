@@ -3,7 +3,7 @@
 面向**银行对公账户运营制度**的端到端 Agentic RAG 系统（语料来源：[bank-rag-benchmark](https://github.com/sjtu-suzhou-ai-zhiwei-tech/bank-rag-benchmark)，100 份制度 PDF / 450 条标注案例，CC BY 4.0）。
 
 ### 核心特性
-- **多工具 Agent 编排与同会话长记忆（LangGraph）**：外层 `route → policy / smalltalk / offtopic → finalize`，业务问题由 `create_agent` 自主调度 **4 工具矩阵**（`rag_search` 语义检索、`list_policy_catalog` 制度目录查询、`get_policy_document` 原文/章节精读、`compare_policy_versions` 版本对比，每轮上限 2 次）；上下文采用 **8 轮去冗余滑窗**（剥离历史轮次大体积检索块）+ **超窗增量滚动摘要**（持久化进 SQLite checkpoint，短对话零额外调用）。
+- **多工具 Agent 编排与同会话长记忆（LangGraph）**：外层 `route → policy / smalltalk / offtopic → finalize`，业务问题由 `create_agent` 自主调度 **4 工具矩阵**（`rag_search` 语义检索、`list_policy_catalog` 制度目录查询、`get_policy_document` 原文/章节精读、`compare_policy_versions` 版本对比，每轮上限 2 次）；上下文采用 **Token 双水位线去冗余滑窗**（过滤闲聊/拒答轮并剥离历史检索块，高水位 `3000` tokens 触发、保留低水位 `1500` tokens 且保底最近 `2` 轮原文）+ **批量滚动摘要**（持久化进 SQLite checkpoint，未达高水位零额外调用）。
 - **增量流式输出与 SSE 阶段反馈**：自研 `DraftStreamParser` 增量 JSON 状态机，在不牺牲 `AnswerDraft` 结构化引文校验的前提下实时流式推送正文 `delta`（零原始 JSON 泄漏，强制校验 `[n]` 不越界），同时通过 SSE `status` 帧实时展示路由/检索/目录/精读/对比进度。
 - **零框架六步检索链（`src/retrieval/`）**：查询归一 → 多意图/多地域拆分 → Qdrant 语义 + 本地 BM25 双路召回 → RRF 融合 → TEI Cross-Encoder 重排 + 条件化版本过滤 → 模板降权、文档分组与版本元通告动态补全（A10）；完全不依赖 LangChain / FastAPI，可独立评测替换。
 - **在线知识库管理与零停机热更新**：支持 `.md`/`.txt` 在线上传自动切分向量化写入 Qdrant、一键切换现行/废止状态及删除文档；`CorpusStore.reload()` 采用单飞锁 + 局部构建后原子指针替换，毫秒级热生效且不中断线上问答。

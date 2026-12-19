@@ -255,11 +255,16 @@ function renderInline(
     const token = match[0];
     const link = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(token);
     if (link) {
-      nodes.push(
-        <a key={match.index} href={link[2]} target="_blank" rel="noreferrer">
-          {link[1]}
-        </a>,
-      );
+      const safeHref = sanitizeHref(link[2]);
+      if (safeHref) {
+        nodes.push(
+          <a key={match.index} href={safeHref} target="_blank" rel="noopener noreferrer">
+            {link[1]}
+          </a>,
+        );
+      } else {
+        nodes.push(link[1]);
+      }
     } else if (token.startsWith('**')) {
       nodes.push(
         <strong key={match.index}>
@@ -290,6 +295,25 @@ function renderInline(
   }
   if (lastIndex < text.length) nodes.push(text.slice(lastIndex));
   return nodes;
+}
+
+function sanitizeHref(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed, 'https://placeholder.local');
+    if (
+      (trimmed.startsWith('http://') ||
+        trimmed.startsWith('https://') ||
+        trimmed.startsWith('mailto:')) &&
+      (parsed.protocol === 'http:' || parsed.protocol === 'https:' || parsed.protocol === 'mailto:')
+    ) {
+      return trimmed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 function escapeRegExp(value: string): string {

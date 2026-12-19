@@ -35,6 +35,7 @@ interface KnowledgeDrawerProps {
   open: boolean;
   canManage?: boolean;
   onClose: () => void;
+  onChanged?: () => void;
 }
 
 interface UploadFormValues {
@@ -46,7 +47,12 @@ interface UploadFormValues {
   content: string;
 }
 
-export function KnowledgeDrawer({ open, canManage = false, onClose }: KnowledgeDrawerProps) {
+export function KnowledgeDrawer({
+  open,
+  canManage = false,
+  onClose,
+  onChanged,
+}: KnowledgeDrawerProps) {
   const [data, setData] = useState<KnowledgeListDto | null>(null);
   const [loading, setLoading] = useState(false);
   const [statusFilter, setStatusFilter] = useState<string>('');
@@ -87,6 +93,7 @@ export function KnowledgeDrawer({ open, canManage = false, onClose }: KnowledgeD
         `${doc.doc_id} 已切换为「${nextStatus}」（索引已刷新 ${res.reload_ms}ms）`,
       );
       await load();
+      onChanged?.();
     } catch (reason) {
       message.error(reason instanceof Error ? reason.message : '切换状态失败');
     } finally {
@@ -102,6 +109,7 @@ export function KnowledgeDrawer({ open, canManage = false, onClose }: KnowledgeD
         `已删除 ${doc.doc_id}（移除 ${res.n_chunks} 块，热更新 ${res.reload_ms}ms）`,
       );
       await load();
+      onChanged?.();
     } catch (reason) {
       message.error(reason instanceof Error ? reason.message : '删除文档失败');
     } finally {
@@ -142,6 +150,7 @@ export function KnowledgeDrawer({ open, canManage = false, onClose }: KnowledgeD
       setUploadOpen(false);
       form.resetFields();
       await load();
+      onChanged?.();
     } catch (reason) {
       message.error(reason instanceof Error ? reason.message : '上传入库失败');
     } finally {
@@ -183,17 +192,7 @@ export function KnowledgeDrawer({ open, canManage = false, onClose }: KnowledgeD
           </Space>
         }
       >
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
-            gap: 12,
-            marginBottom: 16,
-            padding: 12,
-            borderRadius: 8,
-            background: '#f7f9fc',
-          }}
-        >
+        <div className="knowledge-stats">
           <Statistic title="制度总数" value={data?.total_docs ?? 0} />
           <Statistic title="现行有效" value={data?.active_docs ?? 0} />
           <Statistic title="已废止" value={data?.obsolete_docs ?? 0} />
@@ -205,6 +204,7 @@ export function KnowledgeDrawer({ open, canManage = false, onClose }: KnowledgeD
             <Input.Search
               allowClear
               placeholder="按编号 / 标题 / 业务族搜索"
+              maxLength={100}
               style={{ width: 280 }}
               value={keywordInput}
               onChange={(e) => {
@@ -308,10 +308,16 @@ export function KnowledgeDrawer({ open, canManage = false, onClose }: KnowledgeD
             <Form.Item
               name="doc_id"
               label="制度编号"
-              rules={[{ required: true, message: '请输入制度编号（如 A101）' }]}
+              rules={[
+                { required: true, message: '请输入制度编号（如 A101）' },
+                {
+                  pattern: /^[A-Za-z0-9_-]{1,32}$/,
+                  message: '仅允许 1–32 位字母、数字、_ 或 -',
+                },
+              ]}
               style={{ width: 160 }}
             >
-              <Input placeholder="如 A101" />
+              <Input placeholder="如 A101" maxLength={32} />
             </Form.Item>
             <Form.Item
               name="version"
@@ -319,7 +325,7 @@ export function KnowledgeDrawer({ open, canManage = false, onClose }: KnowledgeD
               initialValue="V1.0"
               style={{ width: 110 }}
             >
-              <Input placeholder="V1.0" />
+              <Input placeholder="V1.0" maxLength={32} />
             </Form.Item>
             <Form.Item
               name="status"
@@ -335,7 +341,7 @@ export function KnowledgeDrawer({ open, canManage = false, onClose }: KnowledgeD
               />
             </Form.Item>
             <Form.Item name="family" label="版本族（可选）" style={{ width: 160 }}>
-              <Input placeholder="同名制度归族" />
+              <Input placeholder="同名制度归族" maxLength={64} />
             </Form.Item>
           </Space>
 
@@ -344,7 +350,7 @@ export function KnowledgeDrawer({ open, canManage = false, onClose }: KnowledgeD
             label="制度名称"
             rules={[{ required: true, message: '请输入制度名称' }]}
           >
-            <Input placeholder="如：绿色金融专用存款账户操作细则" />
+            <Input placeholder="如：绿色金融专用存款账户操作细则" maxLength={120} />
           </Form.Item>
 
           <Form.Item

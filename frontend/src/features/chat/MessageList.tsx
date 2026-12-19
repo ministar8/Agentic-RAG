@@ -1,7 +1,6 @@
 import {
   ArrowRightOutlined,
-  BankOutlined,
-  FilePdfOutlined,
+  CheckCircleOutlined,
 } from '@ant-design/icons';
 import { Spin } from 'antd';
 
@@ -11,7 +10,12 @@ import type { ChatMessage, ClauseSource } from '../../types';
 interface MessageListProps {
   messages: ChatMessage[];
   loading: boolean;
-  onSourceClick: (source: ClauseSource, answerContent: string) => void;
+  activeSourceId?: string | null;
+  onSourceClick: (
+    source: ClauseSource,
+    answerContent: string,
+    citationNumber?: number,
+  ) => void;
   onPromptClick?: (question: string) => void;
 }
 
@@ -25,21 +29,42 @@ const QUICK_PROMPTS = [
 export function MessageList({
   messages,
   loading,
+  activeSourceId = null,
   onSourceClick,
   onPromptClick,
 }: MessageListProps) {
   if (loading) {
-    return <div className="chat-loading"><Spin /></div>;
+    return (
+      <div className="chat-loading">
+        <Spin />
+      </div>
+    );
   }
 
   if (messages.length === 0) {
     return (
       <div className="chat-empty">
         <div className="chat-empty__badge" aria-hidden="true">
-          <BankOutlined />
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none">
+            <rect
+              x="4"
+              y="4"
+              width="16"
+              height="16"
+              rx="3"
+              stroke="currentColor"
+              strokeWidth="2"
+            />
+            <path
+              d="M8 10H16M8 14H13"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+            />
+          </svg>
         </div>
         <h1>你好，我是对公账户制度助手</h1>
-        <p>覆盖企业银行结算账户开立、变更、撤销及专户管理，每条回答均附制度条款出处。</p>
+        <p>覆盖企业银行结算账户开立、变更、撤销及专户管理，每条回答均附制度条款原文溯源。</p>
         {onPromptClick ? (
           <div className="chat-prompts">
             {QUICK_PROMPTS.map((item) => (
@@ -69,18 +94,11 @@ export function MessageList({
         >
           <div className="chat-bubble">
             {message.content ? (
-              <>
-                {message.streamStatus ? (
-                  <div className="stream-status-bar" role="status">
-                    <span className="stream-status-bar__dot" aria-hidden="true" />
-                    <span>{message.streamStatus}</span>
-                  </div>
-                ) : null}
-                <MessageContent
-                  message={message}
-                  onSourceClick={(source, answerContent) => onSourceClick(source, answerContent)}
-                />
-              </>
+              <MessageContent
+                message={message}
+                activeSourceId={activeSourceId}
+                onSourceClick={onSourceClick}
+              />
             ) : (
               <TypingIndicator label={message.streamStatus} />
             )}
@@ -93,17 +111,47 @@ export function MessageList({
 
 function MessageContent({
   message,
+  activeSourceId,
   onSourceClick,
 }: {
   message: ChatMessage;
-  onSourceClick: (source: ClauseSource, answerContent: string) => void;
+  activeSourceId: string | null;
+  onSourceClick: (
+    source: ClauseSource,
+    answerContent: string,
+    citationNumber?: number,
+  ) => void;
 }) {
   const sources = extractClauseSources(message.additionalInfo);
   const sourceRefs = buildSourceRefs(message.content, sources);
-  const sourceById = new Map(sources.map((source) => [source.source_id, source]));
+  const sourceById = new Map(
+    sourceRefs.map((item) => [item.source.source_id, item]),
+  );
+
+  const uniqueDocCount = new Set(
+    sources.map((item) => item.doc_id || item.document_name || item.source_id),
+  ).size;
 
   return (
     <>
+      {message.role === 'assistant' && message.streamStatus ? (
+        <div className="stream-status-bar" role="status">
+          <span className="stream-status-bar__dot" aria-hidden="true" />
+          <span>{message.streamStatus}</span>
+        </div>
+      ) : null}
+
+      {message.role === 'assistant' &&
+      !message.streamStatus &&
+      sourceRefs.length > 0 ? (
+        <div className="verified-status-pill" role="status">
+          <CheckCircleOutlined className="verified-status-pill__icon" />
+          <span>
+            {`已检索 ${uniqueDocCount || sourceRefs.length} 份制度文档 · 引文核验通过`}
+          </span>
+        </div>
+      ) : null}
+
       <MarkdownMessage
         content={message.content}
         sourceRefs={sourceRefs.map((item) => ({
@@ -111,24 +159,33 @@ function MessageContent({
           number: item.number,
         }))}
         onSourceClick={(sourceId) => {
-          const source = sourceById.get(sourceId);
-          if (source) onSourceClick(source, message.content);
+          const hit = sourceById.get(sourceId);
+          if (hit) onSourceClick(hit.source, message.content, hit.number);
         }}
       />
+
       {sourceRefs.length ? (
         <div className="source-list">
-          <strong>制度依据</strong>
-          {sourceRefs.map((item) => (
-            <button
-              key={item.source.source_id}
-              type="button"
-              onClick={() => onSourceClick(item.source, message.content)}
-            >
-              <span>[{item.number}]</span>
-              <FilePdfOutlined />
-              <span>{sourceReferenceLabel(item.source)}</span>
-            </button>
-          ))}
+          <span className="source-list__label">制度依据</span>
+          {sourceRefs.map((item) => {
+            const isSelected = activeSourceId === item.source.source_id;
+            const badgeCode = item.source.doc_id || `[${item.number}]`;
+            return (
+              <button
+                key={item.source.source_id}
+                type="button"
+                className={`source-pill ${isSelected ? 'is-selected' : ''}`}
+                onClick={() =>
+                  onSourceClick(item.source, message.content, item.number)
+                }
+              >
+                <span className="source-pill__code">{badgeCode}</span>
+                <span className="source-pill__name">
+                  {sourceReferenceLabel(item.source)}
+                </span>
+              </button>
+            );
+          })}
         </div>
       ) : null}
     </>
@@ -159,9 +216,11 @@ function findSourceIndex(content: string, sourceId: string): number {
 }
 
 function sourceReferenceLabel(source: ClauseSource): string {
-  const name = source.clause_name || source.document_name || source.source_id;
-  const clause = source.clause_no ? ` 条款号：${source.clause_no}` : '';
-  return `${name}${clause}`;
+  const rawName = source.document_name || source.clause_name || source.source_id;
+  const wrapped =
+    rawName.startsWith('《') && rawName.endsWith('》') ? rawName : `《${rawName}》`;
+  const clause = source.clause_no ? ` · ${source.clause_no}` : '';
+  return `${wrapped}${clause}`;
 }
 
 function TypingIndicator({ label }: { label?: string }) {

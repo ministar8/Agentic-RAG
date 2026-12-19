@@ -1,4 +1,4 @@
-import { ArrowLeftOutlined, BankOutlined, LockOutlined, UserOutlined } from '@ant-design/icons';
+import { ArrowLeftOutlined, LockOutlined, UserOutlined } from '@ant-design/icons';
 import { Alert, Button, Form, Input, Segmented } from 'antd';
 import { useState } from 'react';
 
@@ -45,7 +45,25 @@ export function AuthCard({ onSuccess, onBack, embedded = false, notice }: AuthCa
   const cardBody = (
     <div className={embedded ? 'auth-card auth-card--embedded' : 'auth-card'}>
       <div className="auth-card__brand">
-        <span className="brand__mark"><BankOutlined /></span>
+        <span className="brand__mark" aria-hidden="true">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none">
+            <rect
+              x="4"
+              y="4"
+              width="16"
+              height="16"
+              rx="3"
+              stroke="currentColor"
+              strokeWidth="2"
+            />
+            <path
+              d="M8 10H16M8 14H13"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+            />
+          </svg>
+        </span>
         <div>
           <h2>账户通 · 制度问答</h2>
           <p>{mode === 'login' ? '登录后可保存与同步您的历史会话' : '创建账号以启用专属会话空间'}</p>

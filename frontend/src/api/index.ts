@@ -14,7 +14,7 @@ export {
   listChatThreads,
   renameChatThread,
 } from './threads';
-export { cancelRun, streamChat } from './chat';
+export { cancelRun, listModels, streamChat } from './chat';
 export {
   clauseSourcesFromEvidence,
   type AuthMeResponseDto,
@@ -24,5 +24,8 @@ export {
   type ChatErrorPayload,
   type ChatStartPayload,
   type EvidenceDto,
+  type ModelChannelDto,
+  type ModelDefaultsDto,
+  type ModelsResponseDto,
   type UserPublicDto,
 } from './contracts';

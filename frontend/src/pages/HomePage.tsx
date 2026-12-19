@@ -1,11 +1,9 @@
 import {
-  BankOutlined,
   CheckCircleOutlined,
   CustomerServiceOutlined,
-  DownOutlined,
   LoginOutlined,
   LogoutOutlined,
-  UserOutlined,
+  SafetyCertificateOutlined,
 } from '@ant-design/icons';
 import { Button, Dropdown, Empty, Modal, Segmented, Tag } from 'antd';
 import { useMemo, useState } from 'react';
@@ -69,7 +67,25 @@ export function HomePage({
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
           >
-            <span className="brand__mark"><BankOutlined /></span>
+            <span className="brand__mark" aria-hidden="true">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none">
+                <rect
+                  x="4"
+                  y="4"
+                  width="16"
+                  height="16"
+                  rx="3"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                />
+                <path
+                  d="M8 10H16M8 14H13"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                />
+              </svg>
+            </span>
             <span><strong>账户通</strong><small>对公账户制度助手</small></span>
           </a>
           <nav className="site-nav" aria-label="主导航">
@@ -110,12 +126,11 @@ export function HomePage({
                 >
                   <button
                     type="button"
-                    className="user-menu-btn"
+                    className="advisor-user-pill"
                     aria-label={`账号菜单：${user.username}`}
                   >
-                    <span className="user-menu-btn__avatar"><UserOutlined /></span>
-                    <span className="user-menu-btn__name">{user.username}</span>
-                    <DownOutlined className="user-menu-btn__caret" />
+                    <SafetyCertificateOutlined className="advisor-user-pill__icon" />
+                    <span>{`${user.username} · ${user.role === 'admin' ? '管理员' : '普通用户'}`}</span>
                   </button>
                 </Dropdown>
               ) : (

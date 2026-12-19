@@ -1,11 +1,11 @@
 import {
   ArrowDownOutlined,
-  ArrowLeftOutlined,
-  BankOutlined,
-  DatabaseOutlined,
+  LogoutOutlined,
+  MenuUnfoldOutlined,
+  SafetyCertificateOutlined,
 } from '@ant-design/icons';
-import { Alert, Button, Input, Modal } from 'antd';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Alert, Button, Dropdown, Input, Modal } from 'antd';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 
 import {
   cancelRun,
@@ -14,23 +14,49 @@ import {
   deleteChatThread,
   getChatHistory,
   listChatThreads,
+  listModels,
   renameChatThread,
   streamChat,
   type ChatDonePayload,
+  type ModelsResponseDto,
+  type UserPublicDto,
 } from '../api';
-import { Composer } from '../features/chat/Composer';
+import { listKnowledgeDocuments, type KnowledgeListDto } from '../api/knowledge';
+import { Composer, type SelectedModel } from '../features/chat/Composer';
 import { MessageList } from '../features/chat/MessageList';
 import { SourceDrawer, type SelectedSource } from '../features/chat/SourceDrawer';
 import { ThreadSidebar } from '../features/chat/ThreadSidebar';
-import { KnowledgeDrawer } from '../features/knowledge/KnowledgeDrawer';
 import type { ChatMessage, ChatThread } from '../types';
 
+const KnowledgeDrawer = lazy(() =>
+  import('../features/knowledge/KnowledgeDrawer').then((mod) => ({
+    default: mod.KnowledgeDrawer,
+  })),
+);
+
+const TOOL_STATUS_STAGES = new Set([
+  'retrieving',
+  'catalog',
+  'reading',
+  'comparing',
+  'retrieved',
+]);
+
 interface AdvisorPageProps {
+  user?: UserPublicDto | null;
+  authEnabled?: boolean;
   canManageKnowledge?: boolean;
+  onLogout?: () => void;
   onBack: () => void;
 }
 
-export function AdvisorPage({ canManageKnowledge = false, onBack }: AdvisorPageProps) {
+export function AdvisorPage({
+  user = null,
+  authEnabled = false,
+  canManageKnowledge = false,
+  onLogout,
+  onBack,
+}: AdvisorPageProps) {
   const [threads, setThreads] = useState<ChatThread[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -47,16 +73,39 @@ export function AdvisorPage({ canManageKnowledge = false, onBack }: AdvisorPageP
   const [renameTitle, setRenameTitle] = useState('');
   const [selectedSource, setSelectedSource] = useState<SelectedSource | null>(null);
   const [knowledgeOpen, setKnowledgeOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [knowledgeSummary, setKnowledgeSummary] = useState<Pick<
+    KnowledgeListDto,
+    'total_docs' | 'active_docs' | 'obsolete_docs'
+  > | null>(null);
+  const [modelCatalog, setModelCatalog] = useState<ModelsResponseDto | null>(null);
+  const [selectedModel, setSelectedModel] = useState<SelectedModel | null>(null);
   const [showJumpToBottom, setShowJumpToBottom] = useState(false);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const stickToBottomRef = useRef(true);
   const activeRunIdRef = useRef<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
 
+  const roleLabel = user?.role === 'admin' ? '管理员' : '普通用户';
+
+  const refreshKnowledgeSummary = useCallback(async () => {
+    try {
+      const data = await listKnowledgeDocuments();
+      setKnowledgeSummary({
+        total_docs: data.total_docs,
+        active_docs: data.active_docs,
+        obsolete_docs: data.obsolete_docs,
+      });
+    } catch {
+      // 摘要查询失败不影响主聊天流程，侧栏会降级显示静态文案。
+    }
+  }, []);
+
   const loadMessages = useCallback(async (threadId: string) => {
     setLoadingMessages(true);
     setError(null);
     setMessages([]);
+    setSelectedSource(null);
     try {
       const history = await getChatHistory(threadId);
       setMessages(history.messages);
@@ -67,19 +116,23 @@ export function AdvisorPage({ canManageKnowledge = false, onBack }: AdvisorPageP
     }
   }, []);
 
-  const openThread = useCallback(async (threadId: string) => {
-    if (sending || loadingMessages) return;
-    stickToBottomRef.current = true;
-    setShowJumpToBottom(false);
-    setActiveThreadId(threadId);
-    await loadMessages(threadId);
-  }, [loadMessages, loadingMessages, sending]);
+  const openThread = useCallback(
+    async (threadId: string) => {
+      if (sending || loadingMessages) return;
+      stickToBottomRef.current = true;
+      setShowJumpToBottom(false);
+      setActiveThreadId(threadId);
+      await loadMessages(threadId);
+    },
+    [loadMessages, loadingMessages, sending],
+  );
 
   const createThread = useCallback(async () => {
     const thread = await createChatThread();
     setThreads((current) => [thread, ...current]);
     setActiveThreadId(thread.id);
     setMessages([]);
+    setSelectedSource(null);
     return thread;
   }, []);
 
@@ -93,6 +146,7 @@ export function AdvisorPage({ canManageKnowledge = false, onBack }: AdvisorPageP
       setShowJumpToBottom(false);
       setActiveThreadId(thread.id);
       setMessages([]);
+      setSelectedSource(null);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '新建会话失败');
     }
@@ -126,6 +180,7 @@ export function AdvisorPage({ canManageKnowledge = false, onBack }: AdvisorPageP
         const nextActive = nextThreads[0];
         setActiveThreadId(nextActive?.id ?? null);
         setMessages([]);
+        setSelectedSource(null);
         if (nextActive) await loadMessages(nextActive.id);
       }
     } catch (reason) {
@@ -161,10 +216,20 @@ export function AdvisorPage({ canManageKnowledge = false, onBack }: AdvisorPageP
       }
     }
     void loadThreads();
+    void refreshKnowledgeSummary();
+    void listModels()
+      .then((catalog) => {
+        if (ignore) return;
+        setModelCatalog(catalog);
+        setSelectedModel(pickInitialModel(catalog));
+      })
+      .catch(() => {
+        // 模型目录加载失败时回落服务端默认模型。
+      });
     return () => {
       ignore = true;
     };
-  }, [loadMessages]);
+  }, [loadMessages, refreshKnowledgeSummary]);
 
   useEffect(() => {
     if (!stickToBottomRef.current) return;
@@ -176,6 +241,12 @@ export function AdvisorPage({ canManageKnowledge = false, onBack }: AdvisorPageP
     if (window.location.search) {
       window.history.replaceState({}, '', window.location.pathname);
     }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
   }, []);
 
   function handleChatScroll() {
@@ -218,15 +289,22 @@ export function AdvisorPage({ canManageKnowledge = false, onBack }: AdvisorPageP
         threadId,
         {
           question: content,
+          channel_id: selectedModel?.channel_id,
+          model: selectedModel?.model,
           signal: controller.signal,
         },
         {
           onStart: (payload) => {
             if (payload.run_id) activeRunIdRef.current = payload.run_id;
-            updateAssistantStatus('正在分析问题意图…');
+            updateAssistantStatus('正在思考并查阅制度…');
           },
           onStatus: (payload) => {
-            if (payload.label) updateAssistantStatus(payload.label);
+            const resetContent = Boolean(
+              payload.stage && TOOL_STATUS_STAGES.has(payload.stage),
+            );
+            if (payload.label || resetContent) {
+              updateAssistantStatus(payload.label ?? '', resetContent);
+            }
           },
           onMessage: appendAssistantChunk,
           onDone: finishAssistantMessage,
@@ -259,7 +337,7 @@ export function AdvisorPage({ canManageKnowledge = false, onBack }: AdvisorPageP
         markAssistantStopped();
       } else {
         setError(reason instanceof Error ? reason.message : '消息发送失败');
-        setMessages((current) => current.filter((item) => item.content !== ''));
+        removeEmptyAssistantMessage();
       }
     } finally {
       activeRunIdRef.current = null;
@@ -287,12 +365,16 @@ export function AdvisorPage({ canManageKnowledge = false, onBack }: AdvisorPageP
     }
   }
 
-  function updateAssistantStatus(label: string) {
+  function updateAssistantStatus(label: string, resetContent = false) {
     setMessages((current) => {
       const next = [...current];
       const last = next[next.length - 1];
       if (last?.role === 'assistant') {
-        next[next.length - 1] = { ...last, streamStatus: label };
+        next[next.length - 1] = {
+          ...last,
+          content: resetContent ? '' : last.content,
+          streamStatus: label || last.streamStatus,
+        };
       }
       return next;
     });
@@ -354,90 +436,187 @@ export function AdvisorPage({ canManageKnowledge = false, onBack }: AdvisorPageP
     });
   }
 
+  const previewLabel = selectedSource
+    ? selectedSource.source.doc_id ||
+      selectedSource.source.clause_no ||
+      selectedSource.source.source_id
+    : null;
+
   return (
-    <div className="advisor-page">
-      <header className="advisor-header">
-        <div className="brand">
-          <span className="brand__mark"><BankOutlined /></span>
-          <span><strong>账户通</strong><small>制度问答</small></span>
-        </div>
-        <div className="advisor-header__actions">
-          <Button
-            type="text"
-            icon={<DatabaseOutlined />}
-            disabled={sending}
-            onClick={() => setKnowledgeOpen(true)}
-          >
-            {canManageKnowledge ? '知识库管理' : '知识库目录'}
-          </Button>
-          <Button
-            type="text"
-            className="advisor-back-btn"
-            icon={<ArrowLeftOutlined />}
-            disabled={sending}
-            onClick={onBack}
-          >
-            返回首页
-          </Button>
-        </div>
-      </header>
+    <div className="advisor-shell">
+      <ThreadSidebar
+        threads={threads}
+        activeThreadId={activeThreadId}
+        loading={loadingThreads}
+        busy={sending}
+        collapsed={sidebarCollapsed}
+        user={user}
+        authEnabled={authEnabled}
+        canManageKnowledge={canManageKnowledge}
+        knowledgeSummary={knowledgeSummary}
+        onCollapse={() => setSidebarCollapsed(true)}
+        onOpenKnowledge={() => setKnowledgeOpen(true)}
+        onLogout={onLogout}
+        onBack={onBack}
+        onSelect={(threadId) => void openThread(threadId)}
+        onCreate={() => void startNewThread()}
+        onRename={(thread) => {
+          if (sending) return;
+          setRenamingThread(thread);
+          setRenameTitle(thread.title);
+        }}
+        onDelete={(thread) => void deleteThread(thread)}
+      />
 
-      <main className="advisor-workspace">
-        <ThreadSidebar
-          threads={threads}
-          activeThreadId={activeThreadId}
-          loading={loadingThreads}
-          busy={sending}
-          onSelect={(threadId) => void openThread(threadId)}
-          onCreate={() => void startNewThread()}
-          onRename={(thread) => {
-            if (sending) return;
-            setRenamingThread(thread);
-            setRenameTitle(thread.title);
-          }}
-          onDelete={(thread) => void deleteThread(thread)}
-        />
-
-        <section className="chat-panel" aria-busy={sending}>
-          {error ? (
-            <Alert
-              className="chat-alert"
-              type="error"
-              showIcon
-              closable
-              message={error}
-              onClose={() => setError(null)}
-            />
-          ) : null}
-          <div className="chat-scroll" ref={chatScrollRef} onScroll={handleChatScroll}>
-            <MessageList
-              messages={messages}
-              loading={loadingMessages}
-              onSourceClick={(source, answerContent) => setSelectedSource({ source, answerContent })}
-              onPromptClick={(question) => void sendMessage(question)}
-            />
+      <div className="advisor-stage">
+        <header className="advisor-topbar">
+          <div className="advisor-topbar__left">
+            {sidebarCollapsed ? (
+              <button
+                type="button"
+                className="sidebar-icon-btn"
+                aria-label="展开侧边栏"
+                title="展开侧边栏"
+                onClick={() => setSidebarCollapsed(false)}
+              >
+                <MenuUnfoldOutlined />
+              </button>
+            ) : null}
+            <nav className="advisor-nav" aria-label="主导航">
+              <button
+                type="button"
+                className="advisor-nav__item"
+                disabled={sending}
+                onClick={onBack}
+              >
+                账户产品
+              </button>
+              <button
+                type="button"
+                className="advisor-nav__item is-active"
+                aria-current="page"
+              >
+                制度问答
+              </button>
+              <button
+                type="button"
+                className="advisor-nav__item"
+                disabled={sending}
+                onClick={() => setKnowledgeOpen(true)}
+              >
+                {canManageKnowledge ? '知识库管理' : '知识库目录'}
+              </button>
+            </nav>
           </div>
-          {showJumpToBottom ? (
-            <Button
-              className="chat-jump"
-              shape="circle"
-              icon={<ArrowDownOutlined />}
-              title="回到底部"
-              aria-label="回到底部"
-              onClick={jumpToBottom}
+
+          <div className="advisor-topbar__right">
+            {previewLabel ? (
+              <span className="preview-status-pill">
+                {`正在预览引用：${previewLabel} 条款原文`}
+              </span>
+            ) : null}
+
+            {authEnabled && user && onLogout ? (
+              <Dropdown
+                trigger={['click']}
+                placement="bottomRight"
+                disabled={sending}
+                menu={{
+                  items: [
+                    {
+                      key: 'account',
+                      label: `当前账号：${user.username}（${roleLabel}）`,
+                      disabled: true,
+                    },
+                    { type: 'divider' },
+                    {
+                      key: 'logout',
+                      icon: <LogoutOutlined />,
+                      label: '退出登录',
+                      danger: true,
+                      onClick: onLogout,
+                    },
+                  ],
+                }}
+              >
+                <button
+                  type="button"
+                  className="advisor-user-pill"
+                  disabled={sending}
+                  aria-label={`账号菜单：${user.username}`}
+                >
+                  <SafetyCertificateOutlined className="advisor-user-pill__icon" />
+                  <span>{`${user.username} · ${roleLabel}`}</span>
+                </button>
+              </Dropdown>
+            ) : null}
+          </div>
+        </header>
+
+        <main className="advisor-main">
+          <section className="chat-panel" aria-busy={sending}>
+            {error ? (
+              <Alert
+                className="chat-alert"
+                type="error"
+                showIcon
+                closable
+                message={error}
+                onClose={() => setError(null)}
+              />
+            ) : null}
+            <div
+              className="chat-scroll"
+              ref={chatScrollRef}
+              onScroll={handleChatScroll}
+            >
+              <MessageList
+                messages={messages}
+                loading={loadingMessages}
+                activeSourceId={selectedSource?.source.source_id ?? null}
+                onSourceClick={(source, answerContent, citationNumber) =>
+                  setSelectedSource({ source, answerContent, citationNumber })
+                }
+                onPromptClick={(question) => void sendMessage(question)}
+              />
+            </div>
+            {showJumpToBottom ? (
+              <Button
+                className="chat-jump"
+                shape="circle"
+                icon={<ArrowDownOutlined />}
+                title="回到底部"
+                aria-label="回到底部"
+                onClick={jumpToBottom}
+              />
+            ) : null}
+            <Composer
+              value={input}
+              sending={sending}
+              stopping={stopping}
+              disabled={loadingMessages}
+              modelCatalog={modelCatalog}
+              selectedModel={selectedModel}
+              canManageKnowledge={canManageKnowledge}
+              onModelChange={(next) => {
+                setSelectedModel(next);
+                saveSelectedModel(next);
+              }}
+              onNewThread={() => void startNewThread()}
+              onOpenKnowledge={() => setKnowledgeOpen(true)}
+              onChange={setInput}
+              onSend={() => void sendMessage()}
+              onStop={() => void stopGeneration()}
             />
-          ) : null}
-          <Composer
-            value={input}
-            sending={sending}
-            stopping={stopping}
-            disabled={loadingMessages}
-            onChange={setInput}
-            onSend={() => void sendMessage()}
-            onStop={() => void stopGeneration()}
+          </section>
+
+          <SourceDrawer
+            selected={selectedSource}
+            onClose={() => setSelectedSource(null)}
+            onOpenKnowledge={() => setKnowledgeOpen(true)}
           />
-        </section>
-      </main>
+        </main>
+      </div>
 
       <Modal
         open={renamingThread !== null}
@@ -461,20 +640,61 @@ export function AdvisorPage({ canManageKnowledge = false, onBack }: AdvisorPageP
         />
       </Modal>
 
-      <KnowledgeDrawer
-        open={knowledgeOpen}
-        canManage={canManageKnowledge}
-        onClose={() => setKnowledgeOpen(false)}
-      />
-
-      <SourceDrawer
-        selected={selectedSource}
-        onClose={() => setSelectedSource(null)}
-      />
+      {knowledgeOpen ? (
+        <Suspense fallback={null}>
+          <KnowledgeDrawer
+            open={knowledgeOpen}
+            canManage={canManageKnowledge}
+            onClose={() => setKnowledgeOpen(false)}
+            onChanged={() => void refreshKnowledgeSummary()}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }
 
 function isGenericThreadTitle(title: string): boolean {
   return title === '账户制度咨询' || title === '新会话';
+}
+
+const MODEL_STORAGE_KEY = 'agentic-rag-selected-model';
+
+function pickInitialModel(catalog: ModelsResponseDto): SelectedModel | null {
+  try {
+    const raw = window.localStorage.getItem(MODEL_STORAGE_KEY);
+    if (raw === 'default') return null;
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<SelectedModel>;
+      const match = catalog.channels.find(
+        (ch) =>
+          ch.channel_id === parsed.channel_id &&
+          typeof parsed.model === 'string' &&
+          ch.models.includes(parsed.model),
+      );
+      if (match && parsed.model) {
+        return { channel_id: match.channel_id, model: parsed.model };
+      }
+    }
+  } catch {
+    // 忽略本地存储异常，自动回落默认选择。
+  }
+
+  const firstChannel = catalog.channels.find((ch) => ch.models.length > 0);
+  if (firstChannel) {
+    return { channel_id: firstChannel.channel_id, model: firstChannel.models[0] };
+  }
+  return null;
+}
+
+function saveSelectedModel(next: SelectedModel | null): void {
+  try {
+    if (!next) {
+      window.localStorage.setItem(MODEL_STORAGE_KEY, 'default');
+    } else {
+      window.localStorage.setItem(MODEL_STORAGE_KEY, JSON.stringify(next));
+    }
+  } catch {
+    // 忽略隐私模式下 localStorage 写入失败。
+  }
 }

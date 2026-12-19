@@ -28,10 +28,16 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: true,
+    chunkSizeWarningLimit: 800,
     rollupOptions: {
       input: {
         main: resolve(process.cwd(), 'index.html'),
         advisor: resolve(process.cwd(), 'advisor/index.html'),
+      },
+      output: {
+        manualChunks: {
+          'react-vendor': ['react', 'react-dom'],
+        },
       },
     },
   },

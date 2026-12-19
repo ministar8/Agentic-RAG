@@ -4,6 +4,7 @@ import type {
   ChatErrorPayload,
   ChatStartPayload,
   ChatStatusPayload,
+  ModelsResponseDto,
 } from './contracts';
 import { ApiError, fetchWithAuth, readErrorMessage, request } from './http';
 
@@ -20,6 +21,12 @@ export interface StreamChatInput {
   channel_id?: string;
   model?: string;
   signal?: AbortSignal;
+}
+
+export async function listModels(): Promise<ModelsResponseDto> {
+  return request<ModelsResponseDto>('/models', undefined, {
+    retryOnUnauthorized: false,
+  });
 }
 
 export async function cancelRun(runId: string): Promise<CancelRunResponseDto> {

@@ -35,6 +35,10 @@ export interface ClauseSource {
   clause_no?: string | null;
   content?: string | null;
   score?: number | null;
+  doc_id?: string | null;
+  version?: string | null;
+  status?: string | null;
+  page_start?: number | null;
   [key: string]: unknown;
 }
 

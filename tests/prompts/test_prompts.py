@@ -93,6 +93,9 @@ class ProductionTemplatesTests(unittest.TestCase):
         self.assertIn("[1]", guide)
         self.assertIn("现行有效", guide)
         self.assertIn("排版示范", guide)
+        self.assertNotIn("`现行有效`", guide)
+        self.assertNotIn("`已废止`", guide)
+        self.assertNotIn("`[1]`", guide)
         for tool_name in (
             "rag_search",
             "list_policy_catalog",

@@ -101,7 +101,7 @@
 | `memory/` | 2 | sessions checkpoint 投影 | 不另建消息索引表 |
 | `main.py` | 1 | 组合根：选实现、装中间件、生命周期 | 唯一可同时 import 三层的位置 |
 
-测试：40 个测试文件（48 个 Python 文件）/ **727 项**；评测脚本 13 个；`mypy src scripts evals` **92 文件零错误**；依赖由 `uv`（`pyproject.toml` + `uv.lock`）管理。
+测试：40 个测试文件（48 个 Python 文件）/ **729 项**；评测脚本 13 个；`mypy src scripts evals` **92 文件零错误**；依赖由 `uv`（`pyproject.toml` + `uv.lock`）管理。
 `check_deps.py` 检查 **68 个在线链文件**、**13 个 retrieval 文件**。
 
 **分层铁律**：`api → services → stores` 单向。服务异常只带 `code` 与默认文案；
@@ -314,7 +314,7 @@ START → policy ──(create_agent: 模型 ⇄ 4 工具循环)──→ finali
 | 项 | 状态 |
 |---|---|
 | 离线链 / 六步检索（含 A10） / **单循环 4 工具 Agent** / 原生 Markdown 流式 + SSE `status` / 在线知识库热更新 / JWT 鉴权 / Token 双水位线滑窗+批量摘要 | **全部完成** |
-| 单元测试 **727 项**、`check_deps` exit 0、Ruff / format / mypy（**92 文件**）全过 | 实测通过（`uv` 环境） |
+| 单元测试 **729 项**、`check_deps` exit 0、Ruff / format / mypy（**92 文件**）全过 | 实测通过（`uv` 环境） |
 | 真模型 40 题全量 E2E（`v2_a10`）+ 40 题独立裁判 RAGAS | **已完成**（引文 100%、Faithfulness 0.9707、Correctness 0.8651、Ctx Recall 0.9039） |
 | 块级可答性指标（C3） | **已并入 `evals/`**（`bench_450` `gold_hit 0.7254`） |
 | 多意图/多地域分解 | 已接线，合并题 +6.40pp、难集 +1.60pp、450 题零回归 |

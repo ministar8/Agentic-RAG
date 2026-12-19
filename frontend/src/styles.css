@@ -1370,6 +1370,21 @@ a {
   color: var(--muted);
 }
 
+.markdown-message blockquote p {
+  margin: 0 0 6px;
+  color: inherit;
+}
+
+.markdown-message blockquote p:last-child {
+  margin-bottom: 0;
+}
+
+.markdown-message hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 14px 0;
+}
+
 .markdown-table-wrap {
   overflow-x: auto;
 }
@@ -1474,7 +1489,7 @@ a {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 260px;
+  max-width: 300px;
 }
 
 /* ---------- bottom floating composer ---------- */

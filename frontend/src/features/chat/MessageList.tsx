@@ -169,7 +169,9 @@ function MessageContent({
           <span className="source-list__label">制度依据</span>
           {sourceRefs.map((item) => {
             const isSelected = activeSourceId === item.source.source_id;
-            const badgeCode = item.source.doc_id || `[${item.number}]`;
+            const badgeCode = item.source.doc_id
+              ? `[${item.number}] ${item.source.doc_id}`
+              : `[${item.number}]`;
             return (
               <button
                 key={item.source.source_id}
@@ -219,7 +221,8 @@ function sourceReferenceLabel(source: ClauseSource): string {
   const rawName = source.document_name || source.clause_name || source.source_id;
   const wrapped =
     rawName.startsWith('《') && rawName.endsWith('》') ? rawName : `《${rawName}》`;
-  const clause = source.clause_no ? ` · ${source.clause_no}` : '';
+  const detail = source.clause_no || source.section_path;
+  const clause = detail ? ` · ${detail}` : '';
   return `${wrapped}${clause}`;
 }
 

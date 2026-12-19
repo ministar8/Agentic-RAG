@@ -31,16 +31,18 @@ export function MarkdownMessage({
 type MarkdownBlock =
   | { type: 'heading'; level: 1 | 2 | 3 | 4 | 5 | 6; text: string }
   | { type: 'paragraph'; text: string }
-  | { type: 'quote'; text: string }
+  | { type: 'quote'; lines: string[] }
   | { type: 'list'; ordered: boolean; items: string[] }
   | { type: 'code'; text: string }
-  | { type: 'table'; headers: string[]; rows: string[][] };
+  | { type: 'table'; headers: string[]; rows: string[][] }
+  | { type: 'hr' };
 
 function parseBlocks(markdown: string): MarkdownBlock[] {
   const lines = markdown.replace(/\r\n/g, '\n').split('\n');
   const blocks: MarkdownBlock[] = [];
   let paragraph: string[] = [];
   let list: { ordered: boolean; items: string[] } | null = null;
+  let quoteLines: string[] | null = null;
   let code: string[] | null = null;
 
   function flushParagraph() {
@@ -55,11 +57,21 @@ function parseBlocks(markdown: string): MarkdownBlock[] {
     list = null;
   }
 
+  function flushQuote() {
+    if (!quoteLines) return;
+    const cleaned = quoteLines.filter((item) => item.trim().length > 0);
+    if (cleaned.length > 0) {
+      blocks.push({ type: 'quote', lines: cleaned });
+    }
+    quoteLines = null;
+  }
+
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
     if (line.trim().startsWith('```')) {
       flushParagraph();
       flushList();
+      flushQuote();
       if (code) {
         blocks.push({ type: 'code', text: code.join('\n') });
         code = null;
@@ -76,6 +88,15 @@ function parseBlocks(markdown: string): MarkdownBlock[] {
     if (!line.trim()) {
       flushParagraph();
       flushList();
+      flushQuote();
+      continue;
+    }
+
+    if (/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
+      flushParagraph();
+      flushList();
+      flushQuote();
+      blocks.push({ type: 'hr' });
       continue;
     }
 
@@ -83,6 +104,7 @@ function parseBlocks(markdown: string): MarkdownBlock[] {
     if (table) {
       flushParagraph();
       flushList();
+      flushQuote();
       blocks.push({ type: 'table', headers: table.headers, rows: table.rows });
       index = table.nextIndex - 1;
       continue;
@@ -92,6 +114,7 @@ function parseBlocks(markdown: string): MarkdownBlock[] {
     if (heading) {
       flushParagraph();
       flushList();
+      flushQuote();
       blocks.push({
         type: 'heading',
         level: heading[1].length as 1 | 2 | 3 | 4 | 5 | 6,
@@ -101,9 +124,10 @@ function parseBlocks(markdown: string): MarkdownBlock[] {
     }
 
     const unordered = /^\s*[-*]\s+(.+)$/.exec(line);
-    const ordered = /^\s*\d+[.)]\s+(.+)$/.exec(line);
+    const ordered = /^\s*\d+(?:[.)]\s+|、\s*)(.+)$/.exec(line);
     if (unordered || ordered) {
       flushParagraph();
+      flushQuote();
       const isOrdered = Boolean(ordered);
       if (!list || list.ordered !== isOrdered) {
         flushList();
@@ -113,21 +137,24 @@ function parseBlocks(markdown: string): MarkdownBlock[] {
       continue;
     }
 
-    const quote = /^\s*>\s?(.+)$/.exec(line);
+    const quote = /^\s*>\s?(.*)$/.exec(line);
     if (quote) {
       flushParagraph();
       flushList();
-      blocks.push({ type: 'quote', text: quote[1] });
+      if (!quoteLines) quoteLines = [];
+      quoteLines.push(quote[1]);
       continue;
     }
 
     flushList();
+    flushQuote();
     paragraph.push(line);
   }
 
   if (code) blocks.push({ type: 'code', text: code.join('\n') });
   flushParagraph();
   flushList();
+  flushQuote();
   return blocks;
 }
 
@@ -150,7 +177,17 @@ function renderBlock(
         </p>
       );
     case 'quote':
-      return <blockquote key={index}>{renderInline(block.text, sourceRefs, onSourceClick)}</blockquote>;
+      return (
+        <blockquote key={index}>
+          {block.lines.map((line, lineIndex) => (
+            <p key={`${index}-q-${lineIndex}`}>
+              {renderInline(line, sourceRefs, onSourceClick)}
+            </p>
+          ))}
+        </blockquote>
+      );
+    case 'hr':
+      return <hr key={index} />;
     case 'list': {
       const Tag = block.ordered ? 'ol' : 'ul';
       return (
@@ -244,7 +281,7 @@ function renderInline(
         .join('|')
     : '';
   const pattern = new RegExp(
-    `(\\[[^\\]]+\\]\\([^)]+\\)|\\*\\*[^*]+\\*\\*|\`[^\`]+\`${sourcePattern ? `|\\[(?:${sourcePattern})\\]` : ''})`,
+    `(\\[[^\\]]+\\]\\([^)]+\\)|\\*\\*[^*]+\\*\\*|\\*(?!\\s)[^*\\n]+(?<!\\s)\\*|\`[^\`]+\`${sourcePattern ? `|\\[(?:${sourcePattern})\\]` : ''})`,
     'g',
   );
   let lastIndex = 0;
@@ -270,6 +307,12 @@ function renderInline(
         <strong key={match.index}>
           {renderInline(token.slice(2, -2), sourceRefs, onSourceClick)}
         </strong>,
+      );
+    } else if (token.startsWith('*')) {
+      nodes.push(
+        <em key={match.index}>
+          {renderInline(token.slice(1, -1), sourceRefs, onSourceClick)}
+        </em>,
       );
     } else if (token.startsWith('`')) {
       nodes.push(<code key={match.index}>{token.slice(1, -1)}</code>);

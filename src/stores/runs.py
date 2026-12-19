@@ -100,7 +100,7 @@ def _state_error(status: Status, trace: list[ToolTrace]) -> str | None:
 def record_from_state(
     state: AgentState, *, run_id: str, session_id: str, latency_ms: int
 ) -> RunRecord:
-    """从 `AgentState` 终态投影运行记录；`tool_calls` 统计本轮全部 `rag_search` 调用。"""
+    """从 `AgentState` 终态投影运行记录；`tool_calls` 统计本轮全部政策工具调用。"""
     trace = list(state.get("trace") or [])
     meta = dict(state.get("meta") or {})
     status: Status = state.get("status") or "generate_error"
@@ -237,12 +237,13 @@ class RunStore(SqliteStoreBase):
 
     @retry_readonly
     def _setup(self) -> None:
-        """幂等建表与索引；若检测到旧列 `thread_id` 则先改名为 `session_id`。"""
+        """幂等建表与索引；迁移旧列 `thread_id` 并清理遗留重复索引 `idx_runs_thread`。"""
         with self._conn() as conn:
             if self._mem is None:
                 conn.execute("PRAGMA journal_mode=WAL")
             if "thread_id" in _columns(conn, "runs"):
                 conn.execute("ALTER TABLE runs RENAME COLUMN thread_id TO session_id")
+            conn.execute("DROP INDEX IF EXISTS idx_runs_thread")
             conn.executescript(_SCHEMA)
 
     @staticmethod

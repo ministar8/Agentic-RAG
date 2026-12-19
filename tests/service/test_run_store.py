@@ -213,6 +213,36 @@ class SharedFileTests(unittest.TestCase):
             self.assertEqual(version, 99, "库级版本不被改写")
             self.assertEqual(scope, 2)
 
+    def test_v1_runs_migration_drops_legacy_thread_index(self):
+        """旧版 `runs` 表改名迁移后清理遗留 `idx_runs_thread`，避免与 `idx_runs_session` 重复。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "sessions.db"
+            conn = sqlite3.connect(path)
+            conn.executescript(
+                "CREATE TABLE runs ("
+                " run_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, turn INTEGER NOT NULL,"
+                " status TEXT NOT NULL, route TEXT NOT NULL, model TEXT, channel_id TEXT,"
+                " prompt_sha TEXT, latency_ms INTEGER NOT NULL, tool_calls INTEGER NOT NULL,"
+                " input_tokens INTEGER, output_tokens INTEGER, error TEXT,"
+                " trace_json TEXT NOT NULL, created_at TEXT NOT NULL);"
+                "CREATE INDEX idx_runs_thread ON runs(thread_id, created_at);"
+            )
+            conn.commit()
+            conn.close()
+            RunStore(path)
+            conn = sqlite3.connect(path)
+            try:
+                indexes = {
+                    row[0]
+                    for row in conn.execute(
+                        "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='runs'"
+                    )
+                }
+            finally:
+                conn.close()
+            self.assertIn("idx_runs_session", indexes)
+            self.assertNotIn("idx_runs_thread", indexes)
+
     def test_build_run_store_targets_session_db(self):
         with (
             tempfile.TemporaryDirectory() as tmp,

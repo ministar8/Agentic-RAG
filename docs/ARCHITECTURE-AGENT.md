@@ -175,21 +175,21 @@ checkpointer 无删除能力时整次删除失败。
    10. 验证
 
 ```bash
-python -m unittest discover -s tests -t tests
-ruff check .
-ruff format --check .
-python scripts/check_deps.py
-mypy src scripts evals
+uv run python -m unittest discover -s tests -t tests
+uv run ruff check .
+uv run ruff format --check .
+uv run python scripts/check_deps.py
+uv run mypy src scripts evals
 ```
 
 stub 编排验证：
 
 ```bash
-LLM_PROVIDER=stub python -m src.agents.run "企业开立基本存款账户需要什么材料？" --stream
+LLM_PROVIDER=stub uv run python -m src.agents.run "企业开立基本存款账户需要什么材料？" --stream
 ```
 
-需要真实检索时先确保 Qdrant / TEI 已启动，并运行 `python -m src.services.health`。
-启动服务用 `python -m src.main --host 127.0.0.1 --port 8000`（`src/main.py` 是唯一组合根）。
+需要真实检索时先确保 Qdrant / TEI 已启动，并运行 `uv run python -m src.services.health`。
+启动服务用 `uv run python -m src.main --host 127.0.0.1 --port 8000`（`src/main.py` 是唯一组合根）。
 真实模型探针与评测可能计费，必须先获批准。
 
    11. 已知边界

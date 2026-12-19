@@ -88,11 +88,11 @@
 
 ---
 
-## 4. 代码分层（src 82 文件 / 15,045 行）
+## 4. 代码分层（src 79 文件 / 15,359 行）
 
 | 层 | 文件数 | 关键模块 | 边界 |
 |---|---|---|---|
-| `infra/` | 10 | llm / vectorstore / embeddings / reranker / adapters / checkpointer / security | 禁 import 上层；`__init__.py` 无 import |
+| `infra/` | 11 | llm / vectorstore / embeddings / reranker / adapters / checkpointer / chunker / security / settings / logging | 禁 import 上层；`__init__.py` 无 import |
 | `ingestion/` | 6 | loaders / chunking / contract / checks / indexer | 只用于离线链 |
 | `retrieval/` | 13 | contracts / ports / context / corpus（含原子 `reload`） / bootstrap / chain / 策略模块 | 零框架；策略不直接 import infra |
 | `tools/` | 4 | agent_tools / policy_tools / contracts | 模型 4 工具能力面（检索 / 目录 / 精读 / 版本对比） |
@@ -100,12 +100,12 @@
 | `agents/` | 15 | contracts / schemas / messages / answer / stream_draft / summarize / router / route_node / policy_node / finalize_node / nodes / graph / response / run | 模型自主调 4 工具；路由与答案 Structured Output + 增量流式解析 |
 | `api/` | 6 | `__init__` / routes / deps / sse / contracts / errors | 只管 HTTP：19 个端点、依赖、帧映射、状态码、信封 |
 | `services/` | 12 | `__init__` / auth / chat / sessions / knowledge / access / run_control / health / models / errors / dto / threads | 用例与事务（含知识库热更新）；不 import `api`、不知道状态码 |
-| `stores/` | 4 | `__init__` / sessions / runs / users | 只管 SQL；不 import 上层 |
+| `stores/` | 5 | `__init__` / base / sessions / runs / users | 只管 SQL；不 import 上层 |
 | `memory/` | 2 | sessions checkpoint 投影 | 不另建消息索引表 |
 | `main.py` | 1 | 组合根：选实现、装中间件、生命周期 | 唯一可同时 import 三层的位置 |
 
-测试：43 个 Python 文件 / **767 项** / 约 12 秒；评测脚本 13 个；`mypy src scripts evals` **98 文件零错误**。
-`check_deps.py` 检查 **74 个在线链文件**、**13 个 retrieval 文件**。
+测试：42 个测试文件（50 个 Python 文件）/ **785 项**；评测脚本 13 个；`mypy src scripts evals` **95 文件零错误**；依赖由 `uv`（`pyproject.toml` + `uv.lock`）管理。
+`check_deps.py` 检查 **71 个在线链文件**、**13 个 retrieval 文件**。
 
 **分层铁律**：`api → services → stores` 单向。服务异常只带 `code` 与默认文案；
 HTTP 状态码只在 `api/errors.py` 的 `_STATUS_BY_ERROR` 出现一次（按 MRO 查，未登记者 500）。
@@ -323,7 +323,7 @@ START → route ─┬─ policy ──(create_agent: 模型 ⇄ 4 工具循环)
 | 项 | 状态 |
 |---|---|
 | 离线链 / 六步检索（含 A10） / **4 工具 Agent** / 增量流式 + SSE `status` / 在线知识库热更新 / JWT 鉴权 / Token 双水位线滑窗+批量摘要 | **全部完成** |
-| 单元测试 **767 项**、`check_deps` exit 0、Ruff / format / mypy（**98 文件**）全过 | 实测通过 |
+| 单元测试 **785 项**、`check_deps` exit 0、Ruff / format / mypy（**95 文件**）全过 | 实测通过（`uv` 环境） |
 | 真模型 40 题全量 E2E（`v2_a10`）+ 40 题独立裁判 RAGAS | **已完成**（引文 100%、Faithfulness 0.9707、Correctness 0.8651、Ctx Recall 0.9039） |
 | 块级可答性指标（C3） | **已并入 `evals/`**（`bench_450` `gold_hit 0.7254`） |
 | 多意图/多地域分解 | 已接线，合并题 +6.40pp、难集 +1.60pp、450 题零回归 |

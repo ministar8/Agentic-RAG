@@ -63,7 +63,7 @@ Agentic-RAG/
 │   ├── prompts/             在线提示词模板、变量契约校验与 SHA-256 指纹（3 文件）
 │   ├── agents/              LangGraph 图装配、路由/策略/收尾节点、增量流式解析、滚动摘要与校验（15 文件）
 │   ├── memory/              checkpoint 历史分页投影（2 文件）
-│   ├── stores/              SQLite 业务表：sessions / runs / users & refresh_tokens（4 文件）
+│   ├── stores/              SQLite 业务表底座与 sessions / runs / users & refresh_tokens（5 文件）
 │   ├── services/            用例层：auth / chat / sessions / knowledge / access / run_control / health / models（12 文件）
 │   └── api/                 HTTP 路由、JWT 依赖、SSE 编码、统一异常信封（6 文件）
 ├── frontend/                React + Ant Design 前端源码（构建至 frontend/dist/）
